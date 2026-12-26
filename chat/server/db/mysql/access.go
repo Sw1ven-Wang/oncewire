@@ -3,8 +3,10 @@
 package mysql
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/tinode/chat/server/store"
 	t "github.com/tinode/chat/server/store/types"
@@ -21,9 +23,10 @@ const visible = `m.delid=0 AND m.deletedat IS NULL AND NOT EXISTS
 
 // Limit visible rows inside each subscription before grouping by user or topic.
 // No sort is needed, since only the cardinality matters.
-const unreadFrom = ` FROM subscriptions s
- JOIN topics t ON t.name=IF(LEFT(s.topic,3)='chn',CONCAT('grp',SUBSTRING(s.topic,4)),s.topic)
- JOIN LATERAL (
+const unreadSubs = ` FROM subscriptions s
+ JOIN topics t ON t.name=IF(LEFT(s.topic,3)='chn',CONCAT('grp',SUBSTRING(s.topic,4)),s.topic)`
+
+const unreadRows = ` LATERAL (
  SELECT m.seqid FROM messages m FORCE INDEX(messages_topic_seqid)
  WHERE m.topic=t.name AND m.seqid>s.readseqid AND m.` + "`from`" + `<>s.userid
  AND ` + visible + ` LIMIT 1000
@@ -31,7 +34,17 @@ const unreadFrom = ` FROM subscriptions s
  WHERE s.userid IN (?) AND t.state<>? AND (LEFT(s.topic,3)<>'chn' OR t.usebt=1)
  AND ` + reader
 
-const unreadQuery = "SELECT s.userid, COUNT(*)" + unreadFrom + " GROUP BY s.userid"
+const unreadQuery = "SELECT s.userid, COUNT(*)" + unreadSubs + " JOIN" + unreadRows + " GROUP BY s.userid"
+
+// A late count is of no use: clients do without it. Independent of the timeout
+// of other queries, which is much longer.
+const topicCountsTimeout = time.Second
+
+// A single statement reads a single snapshot, so the count belongs to these
+// positions. Topics without unread messages are included, but not the ones the
+// user cannot read.
+const topicCountsQuery = "SELECT /*+ MAX_EXECUTION_TIME(1000) */ s.topic,COALESCE(t.seqid,0),COALESCE(s.readseqid,0),COUNT(unread.seqid)" +
+	unreadSubs + " LEFT JOIN" + unreadRows
 
 const fileAccessQuery = `SELECT EXISTS(SELECT 1 FROM fileuploads WHERE id=? AND userid=?)
  OR EXISTS(SELECT 1 FROM filemsglinks WHERE fileid=? AND (userid IS NOT NULL OR topic IS NOT NULL))
@@ -86,28 +99,25 @@ func (a *adapter) FileClaimAvatar(uid, fid t.Uid) (bool, error) {
 }
 
 // UnreadByTopic returns an account's badges, optionally for a single topic.
-// Missing rows count as zero, including when the last unread item was deleted.
-func (a *adapter) UnreadByTopic(uid t.Uid, topic string) (map[string]int, error) {
-	ctx, cancel := a.getContext()
-	if cancel != nil {
-		defer cancel()
-	}
-	query := "SELECT s.topic,COUNT(*)" + unreadFrom
+func (a *adapter) UnreadByTopic(uid t.Uid, topic string) (map[string]t.TopicCounts, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), topicCountsTimeout)
+	defer cancel()
+	query := topicCountsQuery
 	args := []any{store.DecodeUid(uid), int(t.StateDeleted)}
 	if topic != "" {
 		query += " AND s.topic=?"
 		args = append(args, topic)
 	}
-	rows, err := a.db.QueryContext(ctx, query+" GROUP BY s.topic", args...)
+	rows, err := a.db.QueryContext(ctx, query+" GROUP BY s.topic,t.seqid,s.readseqid", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	counts := make(map[string]int)
+	counts := make(map[string]t.TopicCounts)
 	for rows.Next() {
 		var name string
-		var count int
-		if err := rows.Scan(&name, &count); err != nil {
+		var count t.TopicCounts
+		if err := rows.Scan(&name, &count.SeqId, &count.ReadSeqId, &count.Unread); err != nil {
 			return nil, err
 		}
 		counts[name] = count

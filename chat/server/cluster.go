@@ -325,7 +325,7 @@ func (n *ClusterNode) reconnect() {
 		case <-n.done:
 			return
 		case <-n.redial:
-		case <-time.After(reconnectDelay(attempt)):
+		case <-time.After(reconnectDelay(attempt, n.critical())):
 		}
 		conn, err := net.DialTimeout("tcp", n.address, clusterNetworkTimeout)
 		if err == nil {
@@ -362,13 +362,60 @@ func (n *ClusterNode) reconnect() {
 }
 
 // reconnectDelay grows exponentially and is randomized, so that nodes do not
-// dial each other in lockstep and a link which keeps failing calms down.
-func reconnectDelay(attempt int) time.Duration {
+// dial each other in lockstep and a link which keeps failing calms down. If this
+// node has no majority without the link, the lease has to be renewed in time.
+func reconnectDelay(attempt int, critical bool) time.Duration {
 	if attempt <= 0 {
 		return rand.N(clusterDefaultReconnectTime / 2)
 	}
-	pause := min(clusterDefaultReconnectTime<<min(attempt-1, 8), clusterMaxReconnectTime)
+	longest := clusterMaxReconnectTime
+	if critical {
+		longest = clusterLease / 2
+	}
+	pause := min(clusterDefaultReconnectTime<<min(attempt-1, 8), longest)
 	return pause/2 + rand.N(pause/2)
+}
+
+// critical tells if this node together with the other connected peers is not a majority.
+func (n *ClusterNode) critical() bool {
+	c := n.owner
+	if c == nil {
+		return false
+	}
+	live := 1
+	for _, peer := range c.nodes {
+		if peer == n {
+			continue
+		}
+		peer.lock.Lock()
+		if peer.connected {
+			live++
+		}
+		peer.lock.Unlock()
+	}
+	return live <= (len(c.nodes)+1)/2
+}
+
+// hurry ends the current pauses of the other peers which are being reconnected:
+// they were chosen while there still was a majority without them.
+func (n *ClusterNode) hurry() {
+	if !n.critical() {
+		return
+	}
+	for _, peer := range n.owner.nodes {
+		if peer == n {
+			continue
+		}
+		peer.lock.Lock()
+		waiting := peer.reconnecting
+		peer.lock.Unlock()
+		if waiting {
+			select {
+			case peer.redial <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 
 func (n *ClusterNode) ping(gen uint64) *ClusterPing {
@@ -410,6 +457,7 @@ func (n *ClusterNode) disconnect(endpoint *rpc.Client) {
 		default:
 		}
 		go func() {
+			n.hurry()
 			// Requests in flight, including leaves, are lost in either
 			// direction. The peer does the same when it sees our next
 			// generation, so neither side has to reset the other's link.
@@ -629,8 +677,10 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 	}
 
 	leave := msg.ReqType == ProxyReqLeave
-	if msess != nil && msess.closing.Load() || msess == nil && leave {
-		// The proxy is about to learn that its subscriptions are gone.
+	update := msg.ReqType == ProxyReqMeUserAgent || msg.ReqType == ProxyReqBgSession
+	if msess != nil && msess.closing.Load() || msess == nil && (leave || update) {
+		// The proxy is about to learn that its subscriptions are gone. Only new
+		// requests of clients may start another multiplexing session.
 		*rejected = true
 		return nil
 	}
@@ -737,10 +787,13 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 		}
 
 	case ProxyReqBgSession, ProxyReqMeUserAgent:
-		// sess could be nil
 		if t := globals.hub.topicGet(msg.RcptTo); t != nil {
-			if t.supd == nil {
-				logs.Err.Panicln("cluster: invalid topic category in session update", t.name, msg.ReqType)
+			// The queue is created while the topic is being loaded. Until then the
+			// topic is inactive, so check it first.
+			if t.isInactive() || t.supd == nil || sess == nil {
+				logs.Warn.Println("cluster: dropped session update, topic is not ready", t.name, msg.ReqType)
+				*rejected = true
+				return nil
 			}
 			su := &sessionUpdate{}
 			if msg.ReqType == ProxyReqBgSession {
@@ -1181,6 +1234,7 @@ func clusterInit(configString json.RawMessage, self *string) int {
 	gob.Register(map[string]int{})
 	gob.Register(map[string]string{})
 	gob.Register(MsgAccessMode{})
+	gob.Register(json.RawMessage{})
 
 	if config.NumProxyEventGoRoutines != 0 {
 		logs.Warn.Println("Cluster config: field num_proxy_event_goroutines is deprecated.")
@@ -1402,6 +1456,7 @@ func (sess *Session) clusterWriteLoop(forTopic string) {
 				sess.finishMux()
 				return
 			}
+			historyMemory.free(sess.unsent[0].Batch...)
 			sess.unsent[0] = nil
 			sess.unsent = sess.unsent[1:]
 			sent++
@@ -1514,7 +1569,9 @@ func (sess *Session) clusterBatch(batch []*ServerComMessage, forTopic string) []
 	for len(batch) > 0 {
 		count, size := 0, 0
 		for count < len(batch) && count < clusterBatchCount {
-			size += contentSize(batch[count].Data)
+			if data := batch[count].Data; data != nil {
+				size += historySize(data.Head, data.Content)
+			}
 			if count > 0 && size > clusterBatchBytes {
 				break
 			}
@@ -1529,27 +1586,22 @@ func (sess *Session) clusterBatch(batch []*ServerComMessage, forTopic string) []
 	return parts
 }
 
-// contentSize estimates how much a message adds to a batch.
-func contentSize(data *MsgServerData) int {
-	if data == nil {
-		return 0
-	}
-	var size func(v any) int
-	size = func(v any) int {
-		total := 16
-		switch v := v.(type) {
-		case string:
-			total += len(v)
-		case []any:
-			for _, item := range v {
-				total += size(item)
-			}
-		case map[string]any:
-			for key, item := range v {
-				total += len(key) + size(item)
-			}
+// contentSize estimates how much memory a value takes.
+func contentSize(v any) int {
+	total := 16
+	switch v := v.(type) {
+	case string:
+		total += len(v)
+	case json.RawMessage:
+		total += len(v)
+	case []any:
+		for _, item := range v {
+			total += contentSize(item)
 		}
-		return total
+	case map[string]any:
+		for key, item := range v {
+			total += len(key) + contentSize(item)
+		}
 	}
-	return size(data.Content) + size(data.Head)
+	return total
 }

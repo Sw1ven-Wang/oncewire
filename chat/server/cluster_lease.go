@@ -92,6 +92,16 @@ func (c *Cluster) fence() {
 	}
 }
 
+// unloaded records completion of an unload. Unloads may complete in any order.
+func (l *clusterLeaseState) unloaded(request uint64) {
+	for {
+		done := l.fenceDone.Load()
+		if request <= done || l.fenceDone.CompareAndSwap(done, request) {
+			return
+		}
+	}
+}
+
 func (c *Cluster) fenced() bool {
 	return c.lease.fenceWant.Load() != c.lease.fenceDone.Load()
 }

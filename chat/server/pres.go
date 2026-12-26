@@ -433,6 +433,7 @@ func (t *Topic) presSubsOnlineDirect(what string, params *presParams, filter *pr
 // All topics of a node go down at once, and only this event tells the client about it.
 // It must neither get lost nor overflow the queue, which would disconnect the client.
 func (s *Session) presTermDirect(subs []string) {
+	s.historyReqs.detached(subs)
 	s.termsLock.Lock()
 	defer s.termsLock.Unlock()
 	s.terms = append(s.terms, subs...)

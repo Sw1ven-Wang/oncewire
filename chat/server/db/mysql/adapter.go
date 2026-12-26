@@ -2796,7 +2796,16 @@ func (a *adapter) MessageGetAll(topic string, forUser t.Uid, opts *t.QueryOpt) (
 			break
 		}
 		msg.From = common.EncodeUidString(msg.From).String()
-		msg.Content = common.FromJSON(msg.Content)
+		if raw, ok := msg.Content.([]byte); ok && opts != nil && opts.RawContent {
+			msg.Content = json.RawMessage(raw)
+		} else {
+			msg.Content = common.FromJSON(msg.Content)
+		}
+		if opts != nil && opts.Admit != nil {
+			if err = opts.Admit(&msg); err != nil {
+				return nil, err
+			}
+		}
 		msgs = append(msgs, msg)
 	}
 	if err == nil {

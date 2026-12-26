@@ -141,6 +141,13 @@ type Session struct {
 	// 1 = true
 	terminating int32
 
+	// Requests for message history in progress. Client sessions only.
+	historyReqs historyRequests
+	// The client is being disconnected because it does not read replies.
+	disconnecting atomic.Bool
+	// Closed to disconnect a gRPC client.
+	hangup chan struct{}
+
 	// Topics which the client has yet to be told to join again, see presTermDirect.
 	termsLock    sync.Mutex
 	terms        []string
@@ -320,6 +327,7 @@ func (s *Session) finishMux() {
 		n.lock.Unlock()
 	}
 	globals.sessionStore.Delete(s)
+	historyMemory.close(s)
 	for _, sub := range subs {
 		leave := &ClientComMessage{sess: s, init: false}
 		select {
@@ -510,6 +518,7 @@ func (s *Session) purgeChannels() {
 func (s *Session) cleanUp(expired bool) {
 	atomic.StoreInt32(&s.terminating, 1)
 	s.purgeChannels()
+	historyMemory.close(s)
 	s.inflightReqs.Wait()
 	s.inflightReqs = nil
 	if !expired {
@@ -724,6 +733,10 @@ func (s *Session) subscribe(msg *ClientComMessage) {
 			s.queueOut(resp)
 			return
 		}
+	}
+
+	if msg.Sub.Get != nil && parseMsgClientMeta(msg.Sub.Get.What)&constMsgMetaData != 0 && !s.beginHistory(msg) {
+		return
 	}
 
 	s.inflightReqs.Add(1)
@@ -1215,6 +1228,9 @@ func (s *Session) get(msg *ClientComMessage) {
 		s.queueOut(ErrMalformedReply(msg, msg.Timestamp))
 		logs.Warn.Println("s.get: invalid Get message action", msg.Get.What)
 	} else if sub != nil {
+		if msg.MetaWhat&constMsgMetaData != 0 && !s.beginHistory(msg) {
+			return
+		}
 		select {
 		case sub.meta <- msg:
 		default:

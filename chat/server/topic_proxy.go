@@ -16,6 +16,7 @@ import (
 
 func (t *Topic) runProxy(hub *Hub) {
 	defer close(t.done)
+	defer t.dropHistory()
 
 	killTimer := time.NewTimer(time.Hour)
 	killTimer.Stop()
@@ -74,6 +75,10 @@ func (t *Topic) runProxy(hub *Hub) {
 		case upd := <-t.supd:
 			// Either an update to 'me' user agent from one of the sessions or
 			// background session comes to foreground.
+			if len(t.sessions) == 0 {
+				// The sender has been detached since.
+				continue
+			}
 			req := ProxyReqMeUserAgent
 			tmpSess := &Session{userAgent: upd.userAgent}
 			if upd.sess != nil {
@@ -237,7 +242,7 @@ func (t *Topic) syncMaster(killTimer *time.Timer) {
 		return
 	}
 	t.masterNode, t.masterLink = node, link
-	t.history = nil
+	t.dropHistory()
 	t.invalidateProxySessions()
 	killTimer.Reset(idleProxyTopicTimeout)
 }
@@ -285,21 +290,64 @@ func (t *Topic) leaveMaster(sess *Session, uid types.Uid, original string) {
 func (t *Topic) addHistory(msg *ClusterResp) {
 	sess := globals.sessionStore.Get(msg.OrigSid)
 	if sess == nil {
+		// Its memory has been returned when the session ended.
 		delete(t.history, msg.OrigSid)
 		return
 	}
-	if t.history == nil {
-		t.history = make(map[string][]*ServerComMessage)
+	parts := t.history[msg.OrigSid]
+	if parts == nil {
+		parts = &historyParts{reply: historyMemory.open(sess)}
+		if t.history == nil {
+			t.history = make(map[string]*historyParts)
+		}
+		t.history[msg.OrigSid] = parts
 	}
-	batch := append(t.history[msg.OrigSid], msg.Batch...)
+	for _, m := range msg.Batch {
+		if parts.refused {
+			break
+		}
+		if m.Data == nil {
+			continue
+		}
+		m.history = parts.reply
+		if err := historyMemory.add(parts.reply, historySize(m.Data.Head, m.Data.Content)); err != nil {
+			logs.Warn.Printf("proxy topic[%s]: %s - sid %s", t.name, err, sess.sid)
+			parts.refuse()
+		}
+	}
+	if !parts.refused {
+		parts.msgs = append(parts.msgs, msg.Batch...)
+	}
 	if msg.More {
-		t.history[msg.OrigSid] = batch
+		return
+	}
+	if !parts.refused && !sess.queueOutBatch(parts.msgs) {
+		logs.Err.Printf("proxy topic[%s]: history does not fit the queue - sid %s", t.name, sess.sid)
+		parts.refuse()
+	}
+	if !parts.refused {
+		delete(t.history, msg.OrigSid)
+	}
+}
+
+// confirmHistory replaces the confirmation of a reply which has not been passed on.
+// It is the next {ctrl} for the session: the master sends both in a row.
+func (t *Topic) confirmHistory(msg *ClusterResp) {
+	parts := t.history[msg.OrigSid]
+	if parts == nil || !parts.refused || msg.SrvMsg.Ctrl == nil || msg.SrvMsg.Ctrl.Code != http.StatusAlreadyReported {
 		return
 	}
 	delete(t.history, msg.OrigSid)
-	if !sess.queueOutBatch(batch) {
-		logs.Err.Printf("proxy topic[%s]: history does not fit the queue - sid %s", t.name, sess.sid)
+	ctrl := msg.SrvMsg.Ctrl
+	msg.SrvMsg = ErrServiceUnavailableExplicitTs(ctrl.Id, ctrl.Topic, types.TimeNow(), ctrl.Timestamp)
+}
+
+// dropHistory forgets incomplete replies: the rest of them is not going to come.
+func (t *Topic) dropHistory() {
+	for _, parts := range t.history {
+		historyMemory.drop(parts.reply)
 	}
+	t.history = nil
 }
 
 // proxyMasterResponse at proxy topic processes a master topic response to an earlier request.
@@ -338,6 +386,7 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 		default:
 		}
 	} else {
+		t.confirmHistory(msg)
 		sess := globals.sessionStore.Get(msg.OrigSid)
 		if sess == nil {
 			logs.Warn.Printf("proxy topic[%s]: session %s not found; already terminated?", t.name, msg.OrigSid)
@@ -399,6 +448,14 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 		default:
 			logs.Err.Printf("proxy topic[%s] received response referencing unexpected request type %d",
 				t.name, msg.OrigReqType)
+		}
+
+		if msg.SrvMsg.Meta.isCounts() && sess != nil {
+			// The master does not know when a session of this node leaves until
+			// it is told, nor which protocol the session uses.
+			if _, attached := t.sessions[sess]; !attached || sess.proto == GRPC {
+				return
+			}
 		}
 
 		if sess != nil && !sess.queueOut(msg.SrvMsg) {

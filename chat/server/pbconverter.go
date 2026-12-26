@@ -970,7 +970,7 @@ func pbTopicSubSerialize(sub *MsgTopicSub) *pbx.TopicSub {
 		UpdatedAt: timeToInt64(sub.UpdatedAt),
 		DeletedAt: timeToInt64(sub.DeletedAt),
 		Online:    sub.Online,
-		Acs:       pbAccessModeSerialize(&sub.Acs),
+		Acs:       pbAccessModeSerialize(sub.Acs),
 		ReadId:    int32(sub.ReadSeqId),
 		RecvId:    int32(sub.RecvSeqId),
 		Public:    interfaceToBytes(sub.Public),
@@ -1010,9 +1010,10 @@ func pbTopicSubSliceDeserialize(subs []*pbx.TopicSub) []MsgTopicSub {
 			TouchedAt: int64ToTime(subs[i].GetTouchedAt()),
 			SeqId:     int(subs[i].GetSeqId()),
 			DelId:     int(subs[i].GetDelId()),
+			Acs:       &MsgAccessMode{},
 		}
-		if acs := subs[i].GetAcs(); acs != nil {
-			out[i].Acs = *pbAccessModeDeserialize(acs)
+		if acs := pbAccessModeDeserialize(subs[i].GetAcs()); acs != nil {
+			out[i].Acs = acs
 		}
 		if subs[i].GetLastSeenTime() > 0 {
 			out[i].LastSeen = &MsgLastSeenInfo{

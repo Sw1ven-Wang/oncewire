@@ -1,6 +1,11 @@
 # 三节点集群：共享 MySQL 与文件卷，统一入口 HTTP_PORT，节点直连端口 +1/+2/+3（仅本机）。
+# 升级或回滚必须先停掉全部节点；仅支持 MySQL。见 README.md。
 x-node: &node
   image: ${IMAGE}
+  # 话题卸载超时等情况下节点会主动退出，须自动拉起。
+  restart: on-failure
+  # 接近容器上限时加紧回收内存，给历史回复限额（见 README.md）留出余量。
+  environment: { GOMEMLIMIT: 300MiB }
   volumes: ["./tinode-cluster.conf:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
   mem_limit: 384m
   depends_on: { init: { condition: service_completed_successfully } }

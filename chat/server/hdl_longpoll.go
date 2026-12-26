@@ -48,6 +48,7 @@ func (sess *Session) writeOnce(wrt http.ResponseWriter, req *http.Request) {
 				if !sess.sendMessageLp(wrt, w) {
 					return
 				}
+				sess.written(v)
 			default: // serialized message
 				if !sess.sendMessageLp(wrt, v) {
 					return

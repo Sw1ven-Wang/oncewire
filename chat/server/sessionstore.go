@@ -101,6 +101,7 @@ func (ss *SessionStore) NewSession(conn any, sid string) (*Session, int) {
 	case pbx.Node_MessageLoopServer:
 		s.proto = GRPC
 		s.grpcnode = c
+		s.hangup = make(chan struct{})
 	default:
 		logs.Err.Panicln("session: unknown connection type", conn)
 	}
@@ -191,6 +192,22 @@ func (ss *SessionStore) Delete(s *Session) {
 	}
 
 	statsSet("LiveSessions", int64(len(ss.sessCache)))
+}
+
+// remove deletes the session unless somebody else has already done it.
+func (ss *SessionStore) remove(s *Session) bool {
+	ss.lock.Lock()
+	defer ss.lock.Unlock()
+
+	if ss.sessCache[s.sid] != s {
+		return false
+	}
+	delete(ss.sessCache, s.sid)
+	if s.proto == LPOLL {
+		ss.lru.Remove(s.lpTracker)
+	}
+	statsSet("LiveSessions", int64(len(ss.sessCache)))
+	return true
 }
 
 // Range calls given function for all sessions. It stops if the function returns false.

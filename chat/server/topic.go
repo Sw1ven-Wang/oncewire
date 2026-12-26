@@ -45,7 +45,10 @@ type Topic struct {
 	// Signals the proxy topic to check if the two above are still current. Buffered = 1.
 	masterReset chan struct{}
 	// Incomplete history replies by session ID. Proxy topic only.
-	history map[string][]*ServerComMessage
+	history map[string]*historyParts
+	// Finished counts of unread messages and all which have not been sent yet.
+	counted  chan *countsRequest
+	counting map[*countsRequest]struct{}
 
 	// Time when the topic was first created.
 	created time.Time
@@ -805,10 +808,15 @@ func (t *Topic) runLocal(hub *Hub) {
 	t.callEstablishmentTimer = time.NewTimer(time.Second)
 	t.callEstablishmentTimer.Stop()
 
+	t.counted = make(chan *countsRequest, cap(metaCounts))
+
 	for {
 		select {
 		case msg := <-t.reg:
 			t.registerSession(msg)
+
+		case req := <-t.counted:
+			t.replyCounts(req)
 
 		case msg := <-t.unreg:
 			t.unregisterSession(msg)
@@ -1686,6 +1694,7 @@ func (t *Topic) handleNote(msg *ClientComMessage, visibleUnread bool) {
 
 // handlePresence processes a {pres} request and fans it out to topic recipients.
 func (t *Topic) handlePresence(msg *ServerComMessage) {
+	t.accessChanged(msg.Pres)
 	what := t.procPresReq(msg.Pres.Src, msg.Pres.What, msg.Pres.WantReply)
 	if t.xoriginal != msg.Pres.Topic || what == "" {
 		// This is just a request for status, don't forward it to sessions
@@ -2628,17 +2637,9 @@ func (t *Topic) replyGetDesc(sess *Session, asUid types.Uid, _ bool, opts *MsgGe
 		}
 	}
 
-	reply := &ServerComMessage{Meta: &MsgServerMeta{Id: id, Topic: msg.Original, Desc: desc, Timestamp: &now}}
-	send := func() { sess.queueOut(reply) }
-	if unreadTopic != "" && store.VisibleUnread() {
-		metaCounts.run(func() {
-			if counts := store.UnreadByTopic(asUid, unreadTopic); counts != nil {
-				desc.Unread = counts[unreadTopic]
-			}
-			send()
-		}, send)
-	} else {
-		send()
+	sess.queueOut(&ServerComMessage{Meta: &MsgServerMeta{Id: id, Topic: msg.Original, Desc: desc, Timestamp: &now}})
+	if unreadTopic != "" && unreadStore.enabled() {
+		t.countUnread(&countsRequest{sess: sess, uid: asUid, original: msg.Original, topics: []countedTopic{{msg.Original, unreadTopic}}})
 	}
 
 	return nil
@@ -2999,16 +3000,14 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 	presencer := (userData.modeGiven & userData.modeWant).IsPresencer()
 	sharer := (userData.modeGiven & userData.modeWant).IsSharer()
 
-	var unreadTopics map[int]string
-	if t.cat == types.TopicCatMe && store.VisibleUnread() {
-		unreadTopics = make(map[int]string)
-	}
+	var counted []countedTopic
+	countable := t.cat == types.TopicCatMe && unreadStore.enabled()
 	for i := range subs {
 		sub := &subs[i]
 		// Indicator if the requester has provided a cut off date for ts of pub & priv updates.
 		var sendPubPriv bool
 		var banned bool
-		var mts MsgTopicSub
+		mts := MsgTopicSub{Acs: &MsgAccessMode{}}
 		deleted := sub.DeletedAt != nil
 
 		if ifModified.IsZero() {
@@ -3057,8 +3056,8 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 						mts.TouchedAt = &touchedAt
 					}
 					mts.SeqId = sub.GetSeqId()
-					if unreadTopics != nil && !sub.IsDummy() {
-						unreadTopics[len(meta.Sub)] = sub.Topic
+					if countable && !sub.IsDummy() {
+						counted = append(counted, countedTopic{mts.Topic, sub.Topic})
 					}
 					mts.DelId = sub.DelId
 				} else if !sub.UpdatedAt.IsZero() {
@@ -3158,19 +3157,8 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 
 		meta.Sub = append(meta.Sub, mts)
 	}
-	send := func() { sess.queueOut(&ServerComMessage{Meta: meta}) }
-	if len(unreadTopics) > 0 {
-		metaCounts.run(func() {
-			if counts := store.UnreadByTopic(asUid, ""); counts != nil {
-				for i, name := range unreadTopics {
-					meta.Sub[i].Unread = counts[name]
-				}
-			}
-			send()
-		}, send)
-	} else {
-		send()
-	}
+	sess.queueOut(&ServerComMessage{Meta: meta})
+	t.countUnread(&countsRequest{sess: sess, uid: asUid, original: msg.Original, topics: counted})
 
 	return nil
 }
@@ -3244,14 +3232,42 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 	count := 0
 	if t.perUser[asUid].canRead() {
 		// Read messages from DB
-		messages, err := store.Messages.GetAll(t.name, asUid, msgOpts2storeOpts(req))
+		opts := msgOpts2storeOpts(req)
+		if opts == nil {
+			opts = &types.QueryOpt{}
+		}
+		reply := historyMemory.open(sess)
+		opts.RawContent = true
+		opts.Admit = func(m *types.Message) error {
+			return historyMemory.add(reply, historySize(m.Head, m.Content))
+		}
+		messages, err := store.Messages.GetAll(t.name, asUid, opts)
+		if err == nil {
+			// Not every adapter reports the rows.
+			size := 0
+			for i := range messages {
+				size += historySize(messages[i].Head, messages[i].Content)
+			}
+			if size > reply.bytes {
+				err = historyMemory.add(reply, size-reply.bytes)
+			}
+		}
 		if err != nil {
-			sess.queueOut(ErrUnknownReply(msg, now))
+			historyMemory.drop(reply)
+			switch err {
+			case errHistoryBusy:
+				sess.queueOut(ErrServiceUnavailableReply(msg, now))
+			case errHistoryTooLarge:
+				sess.queueOut(ErrTooLarge(msg.Id, msg.Original, now))
+			default:
+				sess.queueOut(ErrUnknownReply(msg, now))
+			}
 			return err
 		}
 
 		// The permission may have been revoked by another master during the read.
 		if t.isDeleted() || globals.cluster.isPartitioned() {
+			historyMemory.drop(reply)
 			sess.queueOut(ErrClusterUnreachableReply(msg, now))
 			return errors.New("ownership of the topic is not confirmed")
 		}
@@ -3279,10 +3295,12 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 							Timestamp: mm.CreatedAt,
 							Content:   mm.Content,
 						},
+						history: reply,
 					}
 				}
 				if !sess.queueOutBatch(outgoingMessages) {
-					sess.queueOut(ErrUnknownReply(msg, now))
+					historyMemory.drop(reply)
+					sess.queueOut(ErrServiceUnavailableReply(msg, now))
 					return errors.New("history queue full")
 				}
 			}
