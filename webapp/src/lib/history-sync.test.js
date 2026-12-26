@@ -453,3 +453,60 @@ test('late failure from an exited topic cannot revoke its replacement', () => {
   expect(sync.revoked.has(next.name)).toBe(false);
   sync.close();
 });
+
+test.each([true, false])('jump loads earlier history and exposes the target, cached=%s', async cached => {
+  const sync = manager();
+  topic.seq = topic.read = 150;
+  topic.unread = 0;
+  topic.getMeta = jest.fn(async ({data}) => {
+    if (!data) return {};
+    for (let n = data.since; n < data.before; n++) push(n);
+    return done(data.before - data.since);
+  });
+  await sync.open(topic);
+  if (cached) push(5);
+  expect(sync.window(topic).start).toBe(51);
+  expect(await sync.locate(topic, 5)).toBe(true);
+  expect(sync.window(topic).start).toBeLessThanOrEqual(5);
+  expect(topic.findMessage(5)).toBeDefined();
+  expect(sync.window(topic).syncedTo).toBe(150);
+  expect(client.note).not.toHaveBeenCalled();
+  sync.close();
+});
+
+test('distant jump fetches a bounded page and keeps the unread barrier', async () => {
+  const sync = manager();
+  topic.seq = 5000;
+  topic.unread = 1000;
+  topic.getMeta = jest.fn(async ({data}) => {
+    if (!data) return {};
+    for (let n = data.since; n < data.before; n++) push(n);
+    return done(data.before - data.since);
+  });
+  await sync.open(topic);
+  const current = sync.window(topic);
+  expect(await sync.locate(topic, 200)).toBe(true);
+  expect(current.preview.low).toBeLessThanOrEqual(200);
+  expect(current.preview.hi).toBeGreaterThan(200);
+  expect(current.preview.hi).toBeLessThan(current.start);
+  expect(current.start).toBe(4901);
+  expect(current.displayed([200, 5000])).toBeUndefined();
+  expect(topic.getMeta.mock.calls.filter(([q]) => q.data)).toHaveLength(2);
+  sync.close();
+});
+
+test('an unavailable distant reference cannot expose a duplicate or empty history section', async () => {
+  const sync = manager();
+  topic.seq = topic.read = 600;
+  topic.unread = 0;
+  topic.getMeta = jest.fn(async ({data}) => {
+    if (!data) return {};
+    if (data.before < 501) return done(0);
+    for (let n = data.since; n < data.before; n++) push(n);
+    return done(data.before - data.since);
+  });
+  await sync.open(topic);
+  expect(await sync.locate(topic, 50)).toBe(false);
+  expect(sync.window(topic).preview).toBeFalsy();
+  sync.close();
+});

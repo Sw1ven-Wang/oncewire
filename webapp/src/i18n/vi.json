@@ -2076,5 +2076,11 @@
     "defaultMessage": "Rejoin",
     "missing": true,
     "obsolete": false
+  },
+  "history_gap": {
+    "translation": "",
+    "defaultMessage": "Some messages between these pages are not loaded.",
+    "missing": true,
+    "obsolete": false
   }
 }
