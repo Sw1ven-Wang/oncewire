@@ -8,6 +8,7 @@ import { getMessaging as firebaseGetMessaging, getToken as firebaseGetToken,
 
 import { Drafty, Tinode } from 'tinode-sdk';
 
+import HistorySync from '../lib/history-sync.js';
 import Outbox, { clientId } from '../lib/outbox.js';
 import Alert from '../widgets/alert.jsx';
 import ContextMenu from '../widgets/context-menu.jsx';
@@ -646,6 +647,9 @@ class TinodeWeb extends React.Component {
 
   handleVisibilityEvent() {
     this.setState({applicationVisible: !document.hidden});
+    if (!document.hidden) {
+      this.outbox?.sync.reconcile();
+    }
   }
 
   static stateForError(err, level, action, actionText) {
@@ -860,7 +864,27 @@ class TinodeWeb extends React.Component {
         {selectedTopic: () => this.state.topicSelected});
     }
     const outbox = this.outbox;
+    if (!outbox.sync) {
+      outbox.sync = new HistorySync(this.tinode, outbox, () => {
+        if (outbox.active() && this.tinode.isAuthenticated()) {
+          this.resetContactList();
+        }
+      });
+    }
+    const sync = outbox.sync;
+    this.tinode.onTopicRevoked = topic => sync.revoke(topic);
+    this.tinode.onTopicAccess = (topic, acs) => sync.access(topic, acs);
+    this.tinode.onTopicData = topic => sync.notify(topic);
+    this.tinode.onTopicDelete = topic => {
+      const win = sync.windows.get(topic.name);
+      win?.invalidate();
+      sync.notify(topic);
+      sync.refreshCounts();
+    };
     this.tinode.onPresMessage = pres => {
+      if (pres.topic === 'me' && pres.src && pres.what === 'msg') {
+        sync.notify(this.tinode.getTopic(pres.src));
+      }
       if (pres.what === 'term') {
         outbox.onTerm(pres.topic === 'me' ? (pres.src || 'me') : pres.topic);
       }
@@ -892,7 +916,7 @@ class TinodeWeb extends React.Component {
     // Subscribe, fetch topic desc, the list of subscriptions. Messages are not fetched.
     me.subscribe(
       me.startMetaQuery().
-        withLaterSub().
+        withSub().
         withDesc().
         withTags().
         withCred().
@@ -954,6 +978,9 @@ class TinodeWeb extends React.Component {
 
   // Reactions to updates to the contact list.
   tnMeContactUpdate(what, cont) {
+    if (['read', 'msg', 'del', 'acs', 'upd'].includes(what)) {
+      this.outbox?.sync.refreshCounts();
+    }
     if (what == 'on' || what == 'off') {
       this.resetContactList();
       if (this.state.topicSelected == cont.topic) {
@@ -982,7 +1009,7 @@ class TinodeWeb extends React.Component {
     } else if (what == 'gone' || what == 'unsub') {
       // Topic deleted or user unsubscribed. Remove topic from view.
       // If the currently selected topic is gone, clear the selection.
-      if (this.state.topicSelected == cont.topic) {
+      if (!cont._revoked && this.state.topicSelected == cont.topic) {
         this.handleTopicSelected(null);
       }
       // Redraw without the deleted topic.
@@ -1048,6 +1075,9 @@ class TinodeWeb extends React.Component {
 
     const me = this.tinode.getMeTopic();
     me.contacts(c => {
+      if (c._revoked && c._deleted) {
+        return;
+      }
       if (!c.topic && !c.user) {
         // Contacts expect c.topic to be set.
         c.topic = c.name;
@@ -2108,6 +2138,9 @@ class TinodeWeb extends React.Component {
   }
 
   handleDataMessage(data) {
+    if (this.tinode.cacheGetTopic(data.topic)?._revoked) {
+      return;
+    }
     this.outbox?.confirm(data);
     if (data.head && data.head.webrtc && data.head.webrtc == CALL_HEAD_STARTED && Tinode.isP2PTopicName(data.topic)) {
       // If it's a video call invite message.
@@ -2295,6 +2328,7 @@ class TinodeWeb extends React.Component {
           <Suspense fallback={<div><FormattedMessage id="loading_note" defaultMessage="Loading..."
         description="Message shown when component is loading"/></div>}>
             <MessagesView
+              sync={this.outbox?.sync}
               tinode={this.tinode}
               connected={this.state.connected}
               ready={this.state.ready}
@@ -2339,7 +2373,6 @@ class TinodeWeb extends React.Component {
               onHideMessagesView={this.handleHideMessagesView}
               onError={this.handleError}
               onNewTopicCreated={this.handleNewTopicCreated}
-              onTopicUnavailable={name => this.outbox?.onTerm(name)}
               showContextMenu={this.handleShowContextMenu}
               onChangePermissions={this.handleChangePermissions}
               onNewChat={this.handleNewChatInvitation}

@@ -511,9 +511,10 @@ export default class Topic {
       return Promise.reject(new Error("Cannot leave inactive topic"));
     }
 
-    // Send a 'leave' message, handle async response
+    // The proxy detaches before acknowledging. Invalidate synchronously so
+    // a failed/late leave cannot retain or reset a subsequent attachment.
+    this._resetSub();
     return this._tinode.leave(this.name, unsub).then(ctrl => {
-      this._resetSub();
       if (unsub) {
         this._gone();
       }
@@ -890,6 +891,7 @@ export default class Topic {
 
       // Make a record.
       this._tinode._db.addDelLog(this.name, ctrl.params.del, ranges);
+      this._tinode.onTopicDelete?.(this);
 
       if (this.onData) {
         // Calling with no parameters to indicate the messages were deleted.
@@ -999,6 +1001,9 @@ export default class Topic {
    * @param {number} seq - ID or the message read or received.
    */
   note(what, seq) {
+    if (this._revoked || (what === 'read' && seq <= (this.read || 0))) {
+      return;
+    }
     if (!this._attached) {
       // Cannot sending {note} on an inactive topic".
       return;
@@ -1045,11 +1050,10 @@ export default class Topic {
    * Send a 'read' receipt. Wrapper for {@link Tinode#noteRead}.
    * @memberof Tinode.Topic#
    *
-   * @param {number} seq - ID of the message to acknowledge or 0/undefined to acknowledge the latest messages.
+   * @param {number} seq - Explicit server sequence of a displayed message.
    */
   noteRead(seq) {
-    seq = seq || this._maxSeq;
-    if (seq > 0) {
+    if (Number.isSafeInteger(seq) && seq > 0 && seq < Const.LOCAL_SEQID) {
       this.note('read', seq);
     }
   }
@@ -1137,7 +1141,9 @@ export default class Topic {
       }
       doUpdate = true;
     }
-    this.unread = this.seq - this.read;
+    if (this.read >= this.seq) {
+      this.unread = 0;
+    }
     return doUpdate;
   }
   /**
@@ -1829,6 +1835,10 @@ export default class Topic {
 
   // Process data message
   _routeData(data) {
+    if (this._revoked || !Number.isInteger(data.seq) || data.seq < 1 || data.seq >= Const.LOCAL_SEQID) {
+      return;
+    }
+    this.onHistoryData?.(data);
     if (!data._noForwarding && !this._mergeClientMessage(data)) {
       return;
     }
@@ -1875,26 +1885,18 @@ export default class Topic {
       this._maybeUpdateMessageVersionsCache(data);
     }
 
-    if (this.onData) {
-      this.onData(data);
+    // A send only advances the conversation high water mark, never the
+    // account's read receipt (including the sender's other sessions).
+    const newer = data.seq > (this.seq || 0);
+    this._updateMyReadRecv(outgoing ? 'recv' : 'msg', data.seq, data.ts);
+    if (newer && !outgoing) {
+      this.unread = (this.unread || 0) + 1;
     }
-
-    // Update locally cached contact with the new message count.
-    const what = outgoing ? 'read' : 'msg';
-    this._updateMyReadRecv(what, data.seq, data.ts);
-
-    if (!outgoing && data.from) {
-      // Mark messages as read by the sender.
-      this._routeInfo({
-        what: 'read',
-        from: data.from,
-        seq: data.seq,
-        _noForwarding: true
-      });
+    if (!this.onHistoryData) {
+      this.onData?.(data);
+      this._tinode.getMeTopic()._refreshContact(outgoing || !newer ? 'upd' : 'msg', this);
     }
-
-    // Notify 'me' listeners of the change.
-    this._tinode.getMeTopic()._refreshContact(what, this);
+    this._tinode.onTopicData?.(this);
   }
 
   // Process metadata message
@@ -2003,7 +2005,7 @@ export default class Topic {
       case 'read':
         const user = this._users[info.from];
         if (user) {
-          user[info.what] = info.seq;
+          user[info.what] = Math.max(user[info.what] || 0, info.seq);
           if (user.recv < user.read) {
             user.recv = user.read;
           }
@@ -2037,6 +2039,21 @@ export default class Topic {
       this.onInfo(info);
     }
   }
+  // A delayed snapshot must not undo a newer receipt or conversation update.
+  _mergeCounters(desc) {
+    if ((desc.read || 0) < (this.read || 0) || (desc.seq || 0) < (this.seq || 0)) {
+      delete desc.unread;
+    }
+    for (const key of ['seq', 'read', 'recv']) {
+      if (desc[key] !== undefined) {
+        desc[key] = Math.max(this[key] || 0, desc[key]);
+      }
+    }
+    if (desc.seq !== undefined && desc.unread === undefined && this.unread === undefined) {
+      desc.unread = Math.max(0, desc.seq - (desc.read || 0));
+    }
+  }
+
   // Called by Tinode when meta.desc packet is received.
   // Called by 'me' topic on contact update (desc._noForwarding is true).
   _processMetaDesc(desc) {
@@ -2049,8 +2066,11 @@ export default class Topic {
       this._tinode._db.updUser(this.name, desc.public);
     }
 
-    // Copy parameters from desc object to this topic.
+    this._mergeCounters(desc);
     mergeObj(this, desc);
+    if (desc.acs && (!this._revoked || desc._noForwarding)) {
+      this._tinode.onTopicAccess?.(this, this.acs);
+    }
     // Update persistent cache.
     this._tinode._db.updTopic(this);
 
@@ -2167,6 +2187,7 @@ export default class Topic {
     }
 
     if (count > 0) {
+      this._tinode.onTopicDelete?.(this);
       if (this.onData) {
         this.onData();
       }
@@ -2179,6 +2200,25 @@ export default class Topic {
       this.onAllMessagesReceived(count);
     }
   }
+  // Retain only unsent local drafts, which remain available for copying.
+  clearHistory() {
+    this._revoked = true;
+    this._resetSub();
+    clearTimeout(this._recvNotificationTimer);
+    this._messages.filter(msg => msg.seq >= Const.LOCAL_SEQID);
+    this._messageVersions = {};
+    this._clientMessageSeq.forEach((seq, key) => {
+      if (!(seq >= Const.LOCAL_SEQID)) {
+        this._clientMessageSeq.delete(key);
+      }
+    });
+    this._maxSeq = this._minSeq = this._maxDel = this.unread = 0;
+    this._noEarlierMsgs = false;
+    this._aux = {};
+    this._users = {};
+    this.onData?.();
+  }
+
   // Reset subscribed state
   _resetSub() {
     this._subscribePromise = null;
@@ -2275,13 +2315,10 @@ export default class Topic {
   // Push or {pres}: message received.
   _updateReceived(seq, act) {
     this.touched = new Date();
-    this.seq = seq | 0;
-    // Check if message is sent by the current user. If so it's been read already.
-    if (!act || this._tinode.isMe(act)) {
-      this.read = this.read ? Math.max(this.read, this.seq) : this.seq;
-      this.recv = this.recv ? Math.max(this.read, this.recv) : this.read;
+    if (seq > (this.seq || 0) && act && !this._tinode.isMe(act)) {
+      this.unread = (this.unread || 0) + 1;
     }
-    this.unread = this.seq - (this.read | 0);
+    this.seq = Math.max(this.seq || 0, seq);
     this._tinode._db.updTopic(this);
   }
 }

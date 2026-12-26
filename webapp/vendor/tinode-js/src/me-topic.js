@@ -76,7 +76,13 @@ export default class TopicMe extends Topic {
       let cont = null;
       if (sub.deleted) {
         cont = sub;
-        this._tinode.cacheRemTopic(topicName);
+        const removed = this._tinode.cacheGetTopic(topicName);
+        if (removed && this._tinode.onTopicRevoked) {
+          removed._deleted = true;
+          this._tinode.onTopicRevoked(removed);
+        } else {
+          this._tinode.cacheRemTopic(topicName);
+        }
         this._tinode._db.remTopic(topicName);
       } else {
         // Ensure the values are defined and are integers.
@@ -84,7 +90,6 @@ export default class TopicMe extends Topic {
           sub.seq = sub.seq | 0;
           sub.recv = sub.recv | 0;
           sub.read = sub.read | 0;
-          sub.unread = sub.seq - sub.read;
         }
 
         const topic = this._tinode.getTopic(topicName);
@@ -92,6 +97,7 @@ export default class TopicMe extends Topic {
           delete topic._new;
         }
 
+        topic._mergeCounters(sub);
         cont = mergeObj(topic, sub);
         this._tinode._db.updTopic(cont);
 
@@ -217,6 +223,7 @@ export default class TopicMe extends Topic {
               cont.acs = new AccessMode().updateAll(pres.dacs);
             }
             cont.touched = new Date();
+            this._tinode.onTopicAccess?.(cont, cont.acs);
           }
           break;
         case 'ua':
@@ -236,11 +243,17 @@ export default class TopicMe extends Topic {
           pres.seq = pres.seq | 0;
           cont.read = cont.read ? Math.max(cont.read, pres.seq) : pres.seq;
           cont.recv = cont.recv ? Math.max(cont.read, cont.recv) : cont.recv;
-          cont.unread = cont.seq - cont.read;
+          if (cont.read >= cont.seq) {
+            cont.unread = 0;
+          }
           break;
         case 'gone':
           // topic deleted or unsubscribed from.
-          this._tinode.cacheRemTopic(pres.src);
+          if (this._tinode.onTopicRevoked) {
+            this._tinode.onTopicRevoked(cont);
+          } else {
+            this._tinode.cacheRemTopic(pres.src);
+          }
           if (!cont._deleted) {
             cont._deleted = true;
             cont._attached = false;
@@ -256,6 +269,9 @@ export default class TopicMe extends Topic {
           this._tinode.logger("INFO: Unsupported presence update in 'me'", pres.what);
       }
 
+      if (Number.isInteger(pres.unread)) {
+        cont.unread = pres.unread;
+      }
       this._refreshContact(pres.what, cont);
     } else {
       if (pres.what == 'acs') {

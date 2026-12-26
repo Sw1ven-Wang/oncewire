@@ -1034,6 +1034,9 @@
     "defaultMessage": "{count, plural, one {{count, number} subscriber} two {{count, number} subscribers} three {{count, number} subscribers} few {{count, number} subscribers} many {{count, number} subscribers} other {{count, number} subscribers}}",
     "description": "Count of channel subscribers"
   },
+  "sync_error": {
+    "defaultMessage": "Could not sync messages"
+  },
   "tabtitle_find_user": {
     "defaultMessage": "find",
     "description": "Tab title Find"
@@ -1105,6 +1108,9 @@
   "topic_name_editing_placeholder": {
     "defaultMessage": "Freeform name of the group",
     "description": "Prompt for entering topic name"
+  },
+  "topic_revoked": {
+    "defaultMessage": "You are no longer in this conversation"
   },
   "unknown_name": {
     "defaultMessage": "Unknown",

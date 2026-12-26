@@ -119,7 +119,8 @@ class Contact extends React.Component {
     const bgColor = this.props.showCheckmark ? null :
       (this.props.selected ? 'selected' : (this.props.pinned ? 'tpinned' : null));
     return (
-      <li className={bgColor} onClick={this.handleClick}>
+      <li className={bgColor} onClick={this.handleClick} data-testid="contact"
+        data-topic={this.props.item} data-unread={this.props.unread || 0}>
         <div className="avatar-box">
           <LetterTile
             authorizeURL={this.props.tinode.authorizeURL}

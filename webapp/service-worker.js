@@ -181,7 +181,8 @@ self.addEventListener('notificationclick', event => {
 
 // This is needed for 'Add to Home Screen'.
 self.addEventListener('fetch', event => {
-  if (event.request.method != 'GET') {
+  // Protected content must be authorized again, including conditional reads.
+  if (event.request.method != 'GET' || new URL(event.request.url).pathname.startsWith('/v0/file/')) {
     return;
   }
 
@@ -215,8 +216,7 @@ self.addEventListener('fetch', event => {
  * Read from cache. Throw an error if item is missing (cache miss).
  */
 async function getFromCache(request, cache, reqUrl) {
-  // Using ignoreSearch=true to read cached attachments despite different auth signatures.
-  const match = await cache.match(request, { ignoreSearch: (self.location.origin == reqUrl.origin) });
+  const match = await cache.match(request);
   if (!match) {
     throw new Error('Cache miss'); // Rejects the promise to trigger the .catch() block
   }

@@ -1844,6 +1844,17 @@ img.channel {
   align-self: center;
 }
 
+.sync-alert {
+  padding: 0.6rem 1rem;
+  color: var(--clr-text-primary);
+  background: var(--clr-bright);
+  text-align: center;
+}
+
+.sync-alert button {
+  margin-inline-start: 1rem;
+}
+
 #messages-container {
   position: relative;
   overflow-y: hidden;
