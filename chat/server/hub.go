@@ -250,6 +250,10 @@ func (h *Hub) run() {
 				} else {
 					logs.Warn.Println("hub: invalid topic category for broadcast", dst.name)
 				}
+			} else if msg.Pub != nil {
+				// A proxy may still consider the client subscribed after master
+				// restart. Keep the publish pending until routing recovers.
+				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
 			} else if msg.Note == nil {
 				// Topic is unknown or offline.
 				// Note is silently ignored, all other messages are reported as accepted to prevent

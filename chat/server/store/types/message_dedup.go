@@ -5,6 +5,7 @@ import (
 	"time"
 )
 
+var ErrAttachmentMissing = errors.New("attachment missing")
 var ErrMessageIDConflict = errors.New("message id conflict")
 
 // MessageDedupKey identifies a publish request within its topic and sender.
