@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 用法：scripts/lab.sh <mod|base|cluster|fault> <up|down|status|logs|build|compose ...>
-#        scripts/lab.sh <mod|cluster> <backup|upgrade>   upgrade=先备份到 .run/ 再升级旧库
+#        scripts/lab.sh <mod|cluster> <backup|upgrade>   upgrade=停服务、备份到 .run/、再升级旧库
+#        scripts/lab.sh <mod|base|cluster> restore <备份文件>  用备份替换当前数据库；替换前会再备份一次
 #   mod=改造版单机 :6060   base=原版对照 :6070   cluster=改造版三节点 :6080（节点 6081-6083）
 #   fault=故障注入构建 :6065，仅供 T04，独立数据卷
 # down 只停容器，数据卷始终保留。
@@ -13,7 +14,7 @@ case $MODE in
   base) export HTTP_PORT=${HTTP_PORT:-6070}; TAG=base; CTX=$ROOT/.cache/baseline ;;
   fault) export HTTP_PORT=${HTTP_PORT:-6065}; TAG=fault; GO_TAGS='mysql faultinject' ;;
   cluster) export HTTP_PORT=${HTTP_PORT:-6080} PORT0=${PORT0:-6081} PORT1=${PORT1:-6082} PORT2=${PORT2:-6083}; FILE=deploy/compose.cluster.yml ;;
-  *) sed -n 2,6p "$0"; exit 2 ;;
+  *) sed -n 2,7p "$0"; exit 2 ;;
 esac
 export IMAGE=${IMAGE:-tinode-lab:$TAG}
 dc() { docker compose -p "${PROJECT:-tinode-lab-$MODE}" -f "$FILE" "$@"; }
@@ -46,10 +47,16 @@ case $ACTION in
     dc exec -T db mysqldump -uroot -ptinode-local --single-transaction --databases tinode >"$F" 2>/dev/null
     tail -1 "$F" | grep -q 'Dump completed' || { echo "备份不完整：$F"; exit 1; }
     echo "已备份 $F" ;;
-  upgrade) "$0" "$MODE" backup; INIT_FLAGS=--upgrade "$0" "$MODE" up ;;
+  restore)
+    [ -f "${1:-}" ] && tail -1 "$1" | grep -q 'Dump completed' || { echo "备份文件不存在或不完整：${1:-}"; exit 1; }
+    dc down; "$0" "$MODE" backup
+    # 旧版本不认识新表，因此先整库删除再导入。上传的文件不受影响。
+    { echo 'DROP DATABASE IF EXISTS tinode;'; cat "$1"; } | dc exec -T -e MYSQL_PWD=tinode-local db mysql -uroot
+    echo "已恢复 $1。请启动与该备份相同版本的程序。" ;;
+  upgrade) dc down; "$0" "$MODE" backup; INIT_FLAGS=--upgrade "$0" "$MODE" up ;;
   down) dc down ;;
   status) dc ps ;;
   logs) dc logs --tail "${1:-100}" ;;
   compose) dc "$@" ;;
-  *) sed -n 2,6p "$0"; exit 2 ;;
+  *) sed -n 2,7p "$0"; exit 2 ;;
 esac

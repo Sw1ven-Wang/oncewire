@@ -53,5 +53,5 @@ switch ($Action) {
   'status' { Native docker @compose ps }
   'logs' { Native docker @compose logs --tail 100 }
   'backup' { Backup }
-  'upgrade' { Backup; $env:INIT_FLAGS = '--upgrade'; Up }
+  'upgrade' { Native docker @compose down; Backup; $env:INIT_FLAGS = '--upgrade'; Up }
 }
