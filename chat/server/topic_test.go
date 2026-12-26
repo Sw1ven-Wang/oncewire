@@ -3591,3 +3591,35 @@ func TestReadReceiptsOutOfOrder(t *testing.T) {
 		t.Fatalf("%d receipts", got)
 	}
 }
+
+func TestEvictionQueueFull(t *testing.T) {
+	m := &Session{proto: MULTIPLEX, clnode: &ClusterNode{}, send: make(chan any), stop: make(chan any, 1)}
+	topic := &Topic{name: "grpEvict", cat: types.TopicCatGrp, perUser: map[types.Uid]perUserData{22: {online: 2}}, sessions: map[*Session]perSessionData{m: {muids: []types.Uid{11, 22}}}}
+	topic.evictUser(11, false, "")
+	if len(topic.sessions) != 0 || len(m.stop) != 1 || topic.perUser[22].online != 1 {
+		t.Fatal("failed eviction left mux attached")
+	}
+}
+
+func TestP2PRestoredRead(t *testing.T) {
+	h := TopicTestHelper{}
+	h.setUp(t, 2, types.TopicCatP2P, "p2pTest", true)
+	defer h.tearDown()
+	defer h.finish()
+	a, b := h.uids[0], h.uids[1]
+	h.topic.xoriginal = b.UserId()
+	h.tt.EXPECT().Get(h.topic.name).Return(&types.Topic{SeqId: 100}, nil)
+	h.tt.EXPECT().GetUsers(h.topic.name, nil).Return([]types.Subscription{{User: b.String(), ModeGiven: types.ModeCP2P}}, nil)
+	users := make([]types.User, 2)
+	users[0].SetUid(a)
+	users[1].SetUid(b)
+	h.uu.EXPECT().GetAll(a, b).Return(users, nil)
+	h.ss.EXPECT().Create(gomock.Any()).Return(nil)
+	h.ss.EXPECT().Get(h.topic.name, a, false).Return(&types.Subscription{ReadSeqId: 90, RecvSeqId: 93}, nil)
+	if err := initTopicP2P(h.topic, &ClientComMessage{AsUser: a.UserId(), Sub: &MsgClientSub{}}); err != nil {
+		t.Fatal(err)
+	}
+	if p := h.topic.perUser[a]; p.readID != 90 || p.recvID != 93 {
+		t.Fatalf("read=%d recv=%d", p.readID, p.recvID)
+	}
+}

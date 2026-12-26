@@ -116,7 +116,7 @@ type sizeTestMedia struct {
 }
 
 // Headers allows the upload handler to proceed without a redirect.
-func (m *sizeTestMedia) Headers(string, *url.URL, http.Header, bool) (http.Header, int, error) {
+func (m *sizeTestMedia) Headers(string, *url.URL, http.Header, bool, types.Uid) (http.Header, int, error) {
 	return nil, 0, nil
 }
 

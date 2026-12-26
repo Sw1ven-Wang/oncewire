@@ -4,8 +4,10 @@ package mysql
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tinode/chat/server/store"
 	"github.com/tinode/chat/server/store/types"
@@ -108,4 +110,48 @@ func TestVisibleUnreadAndFileAccess(t *testing.T) {
 	access(uid, false)
 	a.db.MustExec("INSERT INTO filemsglinks(createdat,fileid,userid) VALUES(NOW(),2,1)")
 	access(uid, true)
+}
+
+// Exercise both badge paths with a backlog much larger than the display cap.
+func TestUnreadBacklog(t *testing.T) {
+	a := messageDB(t)
+	a.db.MustExec("SET SESSION cte_max_recursion_depth=100001")
+	a.db.MustExec("INSERT INTO messages(createdat,updatedat,seqid,topic,`from`) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100000) SELECT NOW(),NOW(),i,'grpRetry',1 FROM n")
+	a.db.MustExec("UPDATE topics SET seqid=100000")
+	var ids []types.Uid
+	for id := 10; id < 26; id++ {
+		a.db.MustExec("INSERT INTO users(id,createdat,updatedat) VALUES(?,NOW(),NOW())", id)
+		a.db.MustExec("INSERT INTO subscriptions(topic,userid,createdat,updatedat,modewant,modegiven) VALUES('grpRetry',?,NOW(),NOW(),'JR','JR')", id)
+		ids = append(ids, store.EncodeUid(int64(id)))
+	}
+	start := time.Now()
+	one, err := a.UnreadByTopic(ids[0], "grpRetry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("100000 messages, 1 subscription", time.Since(start), one["grpRetry"])
+	start = time.Now()
+	counts, err := a.UserUnreadCount(ids...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("100000 messages, 16 recipients", time.Since(start), counts[ids[0]])
+	var plan string
+	if err := a.db.Get(&plan, "EXPLAIN FORMAT=TREE "+unreadQuery, 10, int(types.StateDeleted)); err != nil {
+		t.Fatal(err)
+	}
+	t.Log(plan)
+	q := strings.Replace(unreadQuery, "IN (?)", "IN (10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)", 1)
+	if err := a.db.Get(&plan, "EXPLAIN FORMAT=TREE "+q, int(types.StateDeleted)); err != nil {
+		t.Fatal(err)
+	}
+	t.Log(plan)
+	if one["grpRetry"] != 1000 {
+		t.Errorf("expected 1000, got %d", one["grpRetry"])
+	}
+	for _, uid := range ids {
+		if counts[uid] != 1000 {
+			t.Fatalf("expected capped total, got %d", counts[uid])
+		}
+	}
 }

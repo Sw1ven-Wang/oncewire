@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1093,6 +1094,10 @@ func (fileMapper) LinkAttachments(topic string, msgId types.Uid, attachments []s
 		}
 	}
 
+	return linkFiles(topic, msgId, fids)
+}
+
+func linkFiles(topic string, msgId types.Uid, fids []string) error {
 	if len(fids) > 0 {
 		userId := types.ZeroUid
 		if types.GetTopicCat(topic) == types.TopicCatMe {
@@ -1211,13 +1216,23 @@ func FileAccessible(fid, uid types.Uid) bool {
 	return err == nil && fd != nil && fd.User == uid.String()
 }
 
-// LinkProfileAttachments prevents granting public access by copying an
-// inaccessible file URL into a profile or a new topic's avatar.
-func LinkProfileAttachments(topic string, actor types.Uid, urls []string) error {
-	for _, url := range urls {
-		if fid := mediaHandler.GetIdFromUrl(url); !fid.IsZero() && !FileAccessible(fid, actor) {
-			return types.ErrNotFound
-		}
+// LinkProfileAttachments grants public access only to the uploader's
+// explicitly declared avatar. Ignoring other references also preserves any
+// existing link when a different administrator leaves the avatar unchanged.
+func LinkProfileAttachments(topic string, actor types.Uid, public any, urls []string) error {
+	fields, _ := public.(map[string]any)
+	photo, _ := fields["photo"].(map[string]any)
+	ref, _ := photo["ref"].(string)
+	if actor.IsZero() || mediaHandler == nil || ref == "" || !slices.Contains(urls, ref) {
+		return nil
 	}
-	return Files.LinkAttachments(topic, types.ZeroUid, urls)
+	fid := mediaHandler.GetIdFromUrl(ref)
+	if fid.IsZero() {
+		return nil
+	}
+	fd, err := Files.Get(fid.String())
+	if err != nil || fd == nil || fd.User != actor.String() {
+		return err
+	}
+	return linkFiles(topic, types.ZeroUid, []string{fid.String()})
 }

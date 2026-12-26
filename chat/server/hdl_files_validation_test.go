@@ -87,11 +87,26 @@ func TestGrpcFilesWithoutAuthenticationDoNotPanic(t *testing.T) {
 
 type validationRedirectMedia struct {
 	media.Handler
+	parses               int
+	headerID, downloadID types.Uid
+	direct               bool
 }
 
-func (*validationRedirectMedia) GetIdFromUrl(string) types.Uid { return 456 }
+func (m *validationRedirectMedia) GetIdFromUrl(string) types.Uid {
+	m.parses++
+	return 456
+}
 
-func (*validationRedirectMedia) Headers(string, *url.URL, http.Header, bool) (http.Header, int, error) {
+func (m *validationRedirectMedia) Download(fid types.Uid) (*types.FileDef, media.ReadSeekCloser, error) {
+	m.downloadID = fid
+	return nil, nil, types.ErrNotFound
+}
+
+func (m *validationRedirectMedia) Headers(_ string, _ *url.URL, _ http.Header, _ bool, fid types.Uid) (http.Header, int, error) {
+	if m.direct {
+		m.headerID = fid
+		return nil, 0, nil
+	}
 	return http.Header{"Location": {"/file"}}, http.StatusTemporaryRedirect, nil
 }
 
@@ -101,18 +116,19 @@ func TestGrpcFilesDelegateEmptySecretToAuthenticator(t *testing.T) {
 	t.Cleanup(func() { store.Store, store.Files = oldStore, oldFiles })
 	files := mock_store.NewMockFilePersistenceInterface(ctrl)
 	store.Files = files
-	files.EXPECT().Get(types.Uid(456).String()).Return(&types.FileDef{User: types.Uid(123).String()}, nil)
+	files.EXPECT().Get(types.Uid(456).String()).Return(&types.FileDef{User: types.Uid(123).String()}, nil).Times(2)
 	files.EXPECT().Get(types.Uid(456).String()).Return(&types.FileDef{User: types.Uid(789).String()}, nil)
 	storage := mock_store.NewMockPersistentStorageInterface(ctrl)
 	handler := mock_auth.NewMockAuthHandler(ctrl)
 	store.Store = storage
-	storage.EXPECT().GetLogicalAuthHandler("custom").Return(handler).Times(3)
+	storage.EXPECT().GetLogicalAuthHandler("custom").Return(handler).Times(4)
 	// Whether an empty secret is acceptable is the authenticator's decision.
 	handler.EXPECT().Authenticate(gomock.Len(0), "").Return(&auth.Rec{
 		Uid: types.Uid(123), AuthLevel: auth.LevelAuth,
 		Features: auth.FeatureValidated, State: types.StateOK,
-	}, nil, nil).Times(3)
-	storage.EXPECT().GetMediaHandler().Return(&validationRedirectMedia{}).Times(3)
+	}, nil, nil).Times(4)
+	mh := &validationRedirectMedia{}
+	storage.EXPECT().GetMediaHandler().Return(mh).Times(4)
 
 	credentials := &pbx.Auth{Scheme: "custom"}
 	down := &validationDownloadStream{}
@@ -122,6 +138,12 @@ func TestGrpcFilesDelegateEmptySecretToAuthenticator(t *testing.T) {
 	if down.response == nil || down.response.Code != http.StatusTemporaryRedirect {
 		t.Fatalf("empty secret was not delegated for download: %v", down.response)
 	}
+	mh.direct = true
+	mh.parses = 0
+	if err := (&grpcNodeServer{}).LargeFileServe(&pbx.FileDownReq{Id: "direct", Uri: "/v0/file/s/a%20b.png", Auth: credentials}, down); err != nil || down.response.Code != 404 || mh.parses != 1 || mh.headerID != 456 || mh.downloadID != 456 {
+		t.Fatalf("download did not reuse authorized ID: %+v, %v", mh, err)
+	}
+	mh.direct = false
 	if err := (&grpcNodeServer{}).LargeFileServe(&pbx.FileDownReq{Id: "denied", Auth: credentials}, down); err != nil || down.response.Code != 404 {
 		t.Fatalf("unauthorized redirect: %v, %v", down.response, err)
 	}

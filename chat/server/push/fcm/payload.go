@@ -199,7 +199,7 @@ func PrepareV1Notifications(rcpt *push.Receipt, config *configType) ([]*fcmv1.Me
 
 		// We don't know the platform of the receiver, must provide payload for all platforms.
 		msg.Android = androidNotificationConfig(rcpt.Payload.What, topic, userData, config)
-		msg.Apns = apnsNotificationConfig(rcpt.Payload.What, topic, userData, 0, config)
+		msg.Apns = apnsNotificationConfig(rcpt.Payload.What, topic, userData, nil, config)
 		// TODO: add webpush payload.
 		messages = append(messages, &msg)
 		// UID is not used in handling Topic pushes, but should keep the same count as messages.
@@ -304,7 +304,7 @@ func apnsShouldPresentAlert(what, callStatus, isSilent string, config *configTyp
 	return config.Apns != nil && config.Apns.Enabled && what != push.ActRead && callStatus == "" && isSilent == ""
 }
 
-func apnsNotificationConfig(what, topic string, data map[string]string, unread int, config *configType) *fcmv1.ApnsConfig {
+func apnsNotificationConfig(what, topic string, data map[string]string, unread *int, config *configType) *fcmv1.ApnsConfig {
 	callStatus := data["webrtc"]
 	expires := time.Now().UTC().Add(time.Duration(defaultTimeToLive) * time.Second)
 	if config.TimeToLive > 0 {

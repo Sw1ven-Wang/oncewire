@@ -184,14 +184,13 @@ func (ah *awshandler) Init(jsconf string) error {
 }
 
 // Headers adds CORS headers and redirects GET and HEAD requests to the AWS server.
-func (ah *awshandler) Headers(method string, url *url.URL, headers http.Header, serve bool) (http.Header, int, error) {
+func (ah *awshandler) Headers(method string, url *url.URL, headers http.Header, serve bool, fid types.Uid) (http.Header, int, error) {
 	// Add CORS headers, if necessary.
 	corsHeaders, status := media.CORSHandler(method, headers, ah.corsOrigins, serve)
 	if status != 0 || method == http.MethodPost || method == http.MethodPut {
 		return corsHeaders, status, nil
 	}
 
-	fid := ah.GetIdFromUrl(url.String())
 	if fid.IsZero() {
 		return nil, 0, types.ErrNotFound
 	}
@@ -300,7 +299,7 @@ func (ah *awshandler) Upload(fdef *types.FileDef, file io.Reader) (string, int64
 
 // Download processes request for file download.
 // The returned ReadSeekCloser must be closed after use.
-func (ah *awshandler) Download(url string) (*types.FileDef, media.ReadSeekCloser, error) {
+func (ah *awshandler) Download(fid types.Uid) (*types.FileDef, media.ReadSeekCloser, error) {
 	return nil, nil, types.ErrUnsupported
 }
 

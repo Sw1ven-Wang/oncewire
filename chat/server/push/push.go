@@ -29,7 +29,7 @@ type Recipient struct {
 	// List of user's devices that the packet was delivered to (if known). Len(Devices) >= Delivered
 	Devices []string `json:"devices,omitempty"`
 	// Unread count to include in the push
-	Unread int `json:"unread"`
+	Unread *int `json:"unread,omitempty"`
 	// Indicates whether unread counter in the cache should be incremented before sending the push.
 	ShouldIncrementUnreadCountInCache bool `json:"-"`
 }

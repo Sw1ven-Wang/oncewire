@@ -471,6 +471,15 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 			if err = store.Subs.Create(subToMake); err != nil {
 				return err
 			}
+			// Undeleting a subscription may preserve its previous counters.
+			saved, err := store.Subs.Get(t.name, types.ParseUid(subToMake.User), false)
+			if err != nil {
+				return err
+			}
+			if saved == nil {
+				return types.ErrNotFound
+			}
+			subToMake.ReadSeqId, subToMake.RecvSeqId, subToMake.DelId = saved.ReadSeqId, saved.RecvSeqId, saved.DelId
 		}
 
 		// Public and Trusted are already swapped.
@@ -612,7 +621,7 @@ func initTopicNewGrp(t *Topic, sreg *ClientComMessage, isChan bool) error {
 
 	// Link uploaded avatar to topic.
 	if sreg.Extra != nil && len(sreg.Extra.Attachments) > 0 {
-		if err := store.LinkProfileAttachments(t.name, t.owner, sreg.Extra.Attachments); err != nil {
+		if err := store.LinkProfileAttachments(t.name, t.owner, t.public, sreg.Extra.Attachments); err != nil {
 			logs.Warn.Printf("topic[%s] failed to link avatar attachment: %v", t.name, err)
 			// This is not a critical error, continue execution.
 		}

@@ -16,11 +16,17 @@ const visible = `m.delid=0 AND m.deletedat IS NULL AND NOT EXISTS
  (SELECT 1 FROM dellog d WHERE d.topic=m.topic AND d.deletedfor=s.userid
  AND d.low<=m.seqid AND d.hi>m.seqid)`
 
+// Limit visible rows inside each subscription before grouping by user or topic.
+// No sort is needed, since only the cardinality matters.
 const unreadFrom = ` FROM subscriptions s
  JOIN topics t ON t.name=IF(LEFT(s.topic,3)='chn',CONCAT('grp',SUBSTRING(s.topic,4)),s.topic)
- JOIN messages m FORCE INDEX(messages_topic_seqid) ON m.topic=t.name AND m.seqid>s.readseqid AND m.` + "`from`" + `<>s.userid
+ JOIN LATERAL (
+ SELECT m.seqid FROM messages m FORCE INDEX(messages_topic_seqid)
+ WHERE m.topic=t.name AND m.seqid>s.readseqid AND m.` + "`from`" + `<>s.userid
+ AND ` + visible + ` LIMIT 1000
+ ) AS unread ON TRUE
  WHERE s.userid IN (?) AND t.state<>? AND (LEFT(s.topic,3)<>'chn' OR t.usebt=1)
- AND ` + reader + ` AND ` + visible
+ AND ` + reader
 
 const unreadQuery = "SELECT s.userid, COUNT(*)" + unreadFrom + " GROUP BY s.userid"
 
