@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"errors"
 	"sync"
 	"testing"
@@ -21,7 +22,7 @@ func testCluster(t *testing.T) (*Cluster, *Hub) {
 	c.rehash(nil)
 	h := &Hub{topics: &sync.Map{}, join: make(chan *ClientComMessage, 4), fence: make(chan struct{}, 1)}
 	globals.cluster, globals.hub = c, h
-	globals.sessionStore = &SessionStore{sessCache: map[string]*Session{}}
+	globals.sessionStore = &SessionStore{lru: list.New(), sessCache: map[string]*Session{}}
 	return c, h
 }
 
@@ -391,16 +392,16 @@ func TestRequestsWaitForReplies(t *testing.T) {
 
 func TestReconnectDelay(t *testing.T) {
 	for range 100 {
-		if d := reconnectDelay(0); d < 0 || d >= clusterDefaultReconnectTime/2 {
+		if d := reconnectDelay(0, false); d < 0 || d >= clusterDefaultReconnectTime/2 {
 			t.Fatal("first attempt after ", d)
 		}
 		for attempt, full := range []time.Duration{200, 400, 800, 1600, 1600} {
 			full *= time.Millisecond
-			if d := reconnectDelay(attempt + 1); d < full/2 || d >= full {
+			if d := reconnectDelay(attempt+1, false); d < full/2 || d >= full {
 				t.Fatal(attempt+1, d)
 			}
 		}
-		if d := reconnectDelay(1 << 20); d < clusterMaxReconnectTime/2 || d >= clusterMaxReconnectTime {
+		if d := reconnectDelay(1<<20, false); d < clusterMaxReconnectTime/2 || d >= clusterMaxReconnectTime {
 			t.Fatal(d)
 		}
 	}

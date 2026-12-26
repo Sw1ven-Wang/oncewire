@@ -3,7 +3,9 @@
 package mysql
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -110,6 +112,38 @@ func TestVisibleUnreadAndFileAccess(t *testing.T) {
 	access(uid, false)
 	a.db.MustExec("INSERT INTO filemsglinks(createdat,fileid,userid) VALUES(NOW(),2,1)")
 	access(uid, true)
+}
+
+func TestMessageGetAllStopsAtLimit(t *testing.T) {
+	a := messageDB(t)
+	for i := range 5 {
+		if _, err := saveTestMessage(a, "", fmt.Sprint("<text> ", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.db.MustExec("UPDATE messages SET content=NULL WHERE seqid=1")
+	full := errors.New("no more memory")
+	seen := 0
+	opts := &types.QueryOpt{RawContent: true, Admit: func(m *types.Message) error {
+		if seen++; seen > 3 {
+			return full
+		}
+		return nil
+	}}
+	if rows, err := a.MessageGetAll("grpRetry", types.ZeroUid, opts); err != full || rows != nil || seen != 4 {
+		t.Fatal("query not abandoned", len(rows), err, seen)
+	}
+	opts.Admit = nil
+	rows, err := a.MessageGetAll("grpRetry", types.ZeroUid, opts)
+	if err != nil || len(rows) != 5 {
+		t.Fatal(len(rows), err)
+	}
+	if raw, ok := rows[0].Content.(json.RawMessage); !ok || string(raw) != `"<text> 4"` {
+		t.Fatalf("%T %s", rows[0].Content, rows[0].Content)
+	}
+	if rows[4].Content != nil {
+		t.Fatal("empty content", rows[4].Content)
+	}
 }
 
 // Exercise both badge paths with a backlog much larger than the display cap.

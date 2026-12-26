@@ -11,6 +11,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"time"
 
@@ -77,6 +78,9 @@ func (sess *Session) sendMessage(msg any) bool {
 		if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure,
 			websocket.CloseNormalClosure) {
 			logs.Err.Println("ws: writeLoop", sess.sid, err)
+		} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+			logs.Warn.Printf("ws: disconnecting a slow client, nothing read for %v, sid='%s' uid='%s'",
+				writeWait, sess.sid, sess.uid)
 		}
 		return false
 	}
@@ -101,17 +105,20 @@ func (sess *Session) writeLoop() {
 			}
 			switch v := msg.(type) {
 			case []*ServerComMessage: // batch of unserialized messages
-				for _, msg := range v {
+				for i, msg := range v {
 					w := sess.serializeAndUpdateStats(msg)
 					if !sess.sendMessage(w) {
 						return
 					}
+					sess.written(msg)
+					v[i] = nil
 				}
 			case *ServerComMessage: // single unserialized message
 				w := sess.serializeAndUpdateStats(v)
 				if !sess.sendMessage(w) {
 					return
 				}
+				sess.written(v)
 			default: // serialized message
 				if !sess.sendMessage(v) {
 					return

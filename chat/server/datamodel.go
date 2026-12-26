@@ -857,6 +857,8 @@ type ServerComMessage struct {
 	SkipSid string `json:"-"`
 	// User id affected by this message.
 	uid types.Uid
+	// The history reply this message is a part of, for accounting of memory.
+	history *historyReply
 }
 
 // Deep-shallow copy of ServerComMessage. Deep copy of service fields,

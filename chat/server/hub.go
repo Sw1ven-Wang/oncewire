@@ -95,6 +95,10 @@ type Hub struct {
 
 	// Request to unload all topics mastered at this node, buffered 1
 	fence chan struct{}
+	// Unregistered local topics which may be still running, *Topic -> nil
+	stopping sync.Map
+	// The 'sys' topic is being loaded by loadSys
+	sysLoading atomic.Bool
 
 	// Request to shutdown, unbuffered
 	shutdown chan chan<- bool
@@ -387,11 +391,38 @@ func (h *Hub) run() {
 	}
 }
 
+// Pauses between attempts to load the 'sys' topic.
+const (
+	sysRetryMin = time.Second
+	sysRetryMax = 30 * time.Second
+)
+
 // loadSys initializes the 'sys' topic if this node is its master and it's not loaded.
+// Nobody subscribes to 'sys', so it retries until it succeeds.
 func (h *Hub) loadSys(c *Cluster) {
-	if h.topicGet("sys") == nil && !c.isRemoteTopic("sys") {
-		h.join <- &ClientComMessage{RcptTo: "sys", Original: "sys"}
+	missing := func() bool {
+		t := h.topicGet("sys")
+		return (t == nil || !t.isLoaded()) && !c.isRemoteTopic("sys")
 	}
+	for missing() && h.sysLoading.CompareAndSwap(false, true) {
+		for pause := sysRetryMin; missing(); pause = min(2*pause, sysRetryMax) {
+			if h.topicGet("sys") == nil {
+				h.join <- &ClientComMessage{RcptTo: "sys", Original: "sys"}
+			}
+			time.Sleep(pause)
+		}
+		// Check again: the topic could have been unloaded in the meantime.
+		h.sysLoading.Store(false)
+	}
+}
+
+// Saving a message takes this long if the database does not respond: the node
+// can neither serve nor be replaced while a topic is stuck.
+var unloadTimeout = 30 * time.Second
+
+// stopNode lets the other nodes take over by terminating the process.
+var stopNode = func(reason string) {
+	logs.Err.Fatalln(reason)
 }
 
 // unloadMasters terminates all topics hosted by this node because their cached
@@ -402,29 +433,47 @@ func (h *Hub) unloadMasters() {
 	if c == nil {
 		return
 	}
+	// A request made after this line is still in the channel.
 	want := c.lease.fenceWant.Load()
-	var stopped []*Topic
 	h.topics.Range(func(_, v any) bool {
 		if t := v.(*Topic); !t.isProxy {
 			h.topicUnreg(nil, t.name, nil, StopFenced)
-			stopped = append(stopped, t)
 		}
 		return true
 	})
+	// Includes topics unregistered earlier for any reason.
+	var stopped []*Topic
+	h.stopping.Range(func(t, _ any) bool {
+		stopped = append(stopped, t.(*Topic))
+		return true
+	})
+	timer, stop := time.NewTimer(unloadTimeout), stopNode
 	go func() {
+		defer timer.Stop()
 		for _, t := range stopped {
-			<-t.done
-		}
-		c.lease.fenceDone.Store(want)
-		logs.Info.Printf("cluster: unloaded %d local topics", len(stopped))
-		if c.fenced() {
-			// Requested again in the meantime.
 			select {
-			case h.fence <- struct{}{}:
-			default:
+			case <-t.done:
+			case <-timer.C:
+				stop("cluster: topic '" + t.name + "' does not stop, terminating the node")
+				return
 			}
+			h.stopping.Delete(t)
 		}
+		c.lease.unloaded(want)
+		logs.Info.Printf("cluster: unloaded %d local topics", len(stopped))
 		h.loadSys(c)
+	}()
+}
+
+// trackStopping remembers an unregistered topic until it stops running.
+func (h *Hub) trackStopping(t *Topic) {
+	if t.isProxy || globals.cluster == nil {
+		return
+	}
+	h.stopping.Store(t, nil)
+	go func() {
+		<-t.done
+		h.stopping.Delete(t)
 	}()
 }
 
@@ -517,6 +566,7 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 					sendPush(pushForChanDelete(t.name, now))
 				}
 
+				h.trackStopping(t)
 				h.topicDel(topic, t)
 				t.markDeleted()
 				t.exit <- &shutDown{reason: StopDeleted}
@@ -635,6 +685,7 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 		// If t is nil, it's not registered, no action is needed
 		if t := h.topicGet(topic); t != nil {
 			t.markDeleted()
+			h.trackStopping(t)
 			h.topicDel(topic, t)
 
 			t.exit <- &shutDown{reason: reason}

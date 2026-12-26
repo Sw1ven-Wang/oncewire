@@ -23,6 +23,7 @@ services:
     volumes: ["./tinode.conf:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
     ports: ["127.0.0.1:${HTTP_PORT}:6060"]
     mem_limit: 512m
+    environment: { GOMEMLIMIT: 400MiB }
     depends_on: { init: { condition: service_completed_successfully } }
     restart: unless-stopped
 volumes: { db: {}, uploads: {} }

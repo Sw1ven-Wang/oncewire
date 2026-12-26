@@ -45,7 +45,7 @@ type Topic struct {
 	// Signals the proxy topic to check if the two above are still current. Buffered = 1.
 	masterReset chan struct{}
 	// Incomplete history replies by session ID. Proxy topic only.
-	history map[string][]*ServerComMessage
+	history map[string]*historyParts
 
 	// Time when the topic was first created.
 	created time.Time
@@ -3244,14 +3244,42 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 	count := 0
 	if t.perUser[asUid].canRead() {
 		// Read messages from DB
-		messages, err := store.Messages.GetAll(t.name, asUid, msgOpts2storeOpts(req))
+		opts := msgOpts2storeOpts(req)
+		if opts == nil {
+			opts = &types.QueryOpt{}
+		}
+		reply := historyMemory.open(sess)
+		opts.RawContent = true
+		opts.Admit = func(m *types.Message) error {
+			return historyMemory.add(reply, historySize(m.Head, m.Content))
+		}
+		messages, err := store.Messages.GetAll(t.name, asUid, opts)
+		if err == nil {
+			// Not every adapter reports the rows.
+			size := 0
+			for i := range messages {
+				size += historySize(messages[i].Head, messages[i].Content)
+			}
+			if size > reply.bytes {
+				err = historyMemory.add(reply, size-reply.bytes)
+			}
+		}
 		if err != nil {
-			sess.queueOut(ErrUnknownReply(msg, now))
+			historyMemory.drop(reply)
+			switch err {
+			case errHistoryBusy:
+				sess.queueOut(ErrServiceUnavailableReply(msg, now))
+			case errHistoryTooLarge:
+				sess.queueOut(ErrTooLarge(msg.Id, msg.Original, now))
+			default:
+				sess.queueOut(ErrUnknownReply(msg, now))
+			}
 			return err
 		}
 
 		// The permission may have been revoked by another master during the read.
 		if t.isDeleted() || globals.cluster.isPartitioned() {
+			historyMemory.drop(reply)
 			sess.queueOut(ErrClusterUnreachableReply(msg, now))
 			return errors.New("ownership of the topic is not confirmed")
 		}
@@ -3279,10 +3307,12 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 							Timestamp: mm.CreatedAt,
 							Content:   mm.Content,
 						},
+						history: reply,
 					}
 				}
 				if !sess.queueOutBatch(outgoingMessages) {
-					sess.queueOut(ErrUnknownReply(msg, now))
+					historyMemory.drop(reply)
+					sess.queueOut(ErrServiceUnavailableReply(msg, now))
 					return errors.New("history queue full")
 				}
 			}

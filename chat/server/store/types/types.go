@@ -1350,6 +1350,12 @@ type QueryOpt struct {
 	Limit int
 	// Ranges of IDs.
 	IdRanges []Range
+	// Messages only, optional for adapters: called for every row before the next one
+	// is read. The query is abandoned if it returns an error, which is passed on.
+	Admit func(*Message) error
+	// Messages only, optional for adapters: return Content as json.RawMessage. The
+	// decoded form may take many times more memory.
+	RawContent bool
 }
 
 // TopicCat is an enum of topic categories.

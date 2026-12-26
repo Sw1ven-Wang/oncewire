@@ -17,9 +17,11 @@ import (
 	"github.com/tinode/chat/pbx"
 	"github.com/tinode/chat/server/logs"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -43,13 +45,25 @@ func (*grpcNodeServer) MessageLoop(stream pbx.Node_MessageLoopServer) error {
 	}
 	logs.Info.Println("grpc: session started", sess.sid, sess.remoteAddr, count)
 
-	defer func() {
-		sess.closeGrpc()
-		sess.cleanUp(false)
-	}()
-
 	go sess.writeGrpcLoop()
 
+	done := make(chan error, 1)
+	go func() {
+		err := sess.readGrpcLoop(stream)
+		sess.closeGrpc()
+		sess.cleanUp(false)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-sess.hangup:
+		// Returning cancels the stream, which unblocks both loops.
+		return status.Error(codes.ResourceExhausted, "replies are not being read")
+	}
+}
+
+func (sess *Session) readGrpcLoop(stream pbx.Node_MessageLoopServer) error {
 	for {
 		sess.awaitSendQueue()
 		in, err := stream.Recv()
@@ -103,17 +117,20 @@ func (sess *Session) writeGrpcLoop() {
 			}
 			switch v := msg.(type) {
 			case []*ServerComMessage: // batch of unserialized messages
-				for _, msg := range v {
+				for i, msg := range v {
 					w := sess.serializeAndUpdateStats(msg)
 					if !sess.sendMessageGrpc(w) {
 						return
 					}
+					sess.written(msg)
+					v[i] = nil
 				}
 			case *ServerComMessage: // single unserialized message
 				w := sess.serializeAndUpdateStats(v)
 				if !sess.sendMessageGrpc(w) {
 					return
 				}
+				sess.written(v)
 			default: // serialized message
 				if !sess.sendMessageGrpc(v) {
 					return
