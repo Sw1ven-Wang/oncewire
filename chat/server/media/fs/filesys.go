@@ -75,10 +75,9 @@ func (fh *fshandler) Init(jsconf string) error {
 }
 
 // Headers is used for cache management and serving CORS headers.
-func (fh *fshandler) Headers(method string, url *url.URL, headers http.Header, serve bool) (http.Header, int, error) {
+func (fh *fshandler) Headers(method string, url *url.URL, headers http.Header, serve bool, fid types.Uid) (http.Header, int, error) {
 	if method == http.MethodGet || method == http.MethodHead {
 
-		fid := fh.GetIdFromUrl(url.String())
 		if fid.IsZero() {
 			return nil, 0, types.ErrNotFound
 		}
@@ -156,8 +155,7 @@ func (fh *fshandler) Upload(fdef *types.FileDef, file io.Reader) (string, int64,
 
 // Download processes request for file download.
 // The returned ReadSeekCloser must be closed after use.
-func (fh *fshandler) Download(url string) (*types.FileDef, media.ReadSeekCloser, error) {
-	fid := fh.GetIdFromUrl(url)
+func (fh *fshandler) Download(fid types.Uid) (*types.FileDef, media.ReadSeekCloser, error) {
 	if fid.IsZero() {
 		return nil, nil, types.ErrNotFound
 	}

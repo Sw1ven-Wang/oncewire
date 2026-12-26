@@ -53,7 +53,7 @@ func largeFileServeHTTP(wrt http.ResponseWriter, req *http.Request) {
 
 	// Preflight request: process before any security checks.
 	if req.Method == http.MethodOptions {
-		headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true)
+		headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true, types.ZeroUid)
 		if err != nil {
 			writeHttpResponse(decodeStoreError(err, "", now, nil), err)
 			return
@@ -103,12 +103,13 @@ func largeFileServeHTTP(wrt http.ResponseWriter, req *http.Request) {
 	}
 
 	// Headers may return 304 or issue a signed redirect. Check first.
-	if !store.FileAccessible(mh.GetIdFromUrl(req.URL.String()), uid) {
+	fid := mh.GetIdFromUrl(req.URL.String())
+	if !store.FileAccessible(fid, uid) {
 		writeHttpResponse(ErrNotFound("", "", now), nil)
 		return
 	}
 	// Check if media handler redirects or adds headers.
-	headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true)
+	headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true, fid)
 	if err != nil {
 		writeHttpResponse(decodeStoreError(err, "", now, nil), err)
 		return
@@ -143,7 +144,7 @@ func largeFileServeHTTP(wrt http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	fd, rsc, err := mh.Download(req.URL.String())
+	fd, rsc, err := mh.Download(fid)
 	if err != nil {
 		writeHttpResponse(decodeStoreError(err, "", now, nil), err)
 		return
@@ -193,7 +194,7 @@ func largeFileReceiveHTTP(wrt http.ResponseWriter, req *http.Request) {
 
 	// Preflight request: process before any security checks.
 	if req.Method == http.MethodOptions {
-		headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true)
+		headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true, types.ZeroUid)
 		if err != nil {
 			writeHttpResponse(decodeStoreError(err, "", now, nil), err)
 			return
@@ -247,7 +248,7 @@ func largeFileReceiveHTTP(wrt http.ResponseWriter, req *http.Request) {
 	}
 
 	// Check if uploads are handled elsewhere.
-	headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true)
+	headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true, types.ZeroUid)
 	if err != nil {
 		logs.Info.Println("media upload: headers check failed", err)
 		writeHttpResponse(decodeStoreError(err, "", now, nil), err)
@@ -399,11 +400,12 @@ func (*grpcNodeServer) LargeFileServe(req *pbx.FileDownReq, stream pbx.Node_Larg
 		writeResponse(ErrMalformed(msgID, "", now), err)
 		return nil
 	}
-	if !store.FileAccessible(mh.GetIdFromUrl(fileURL.String()), uid) {
+	fid := mh.GetIdFromUrl(fileURL.String())
+	if !store.FileAccessible(fid, uid) {
 		writeResponse(ErrNotFound(msgID, "", now), nil)
 		return nil
 	}
-	headers, statusCode, err := mh.Headers(http.MethodGet, fileURL, http.Header{}, true)
+	headers, statusCode, err := mh.Headers(http.MethodGet, fileURL, http.Header{}, true, fid)
 	if err != nil {
 		writeResponse(decodeStoreError(err, "", now, nil), err)
 		return nil
@@ -420,7 +422,7 @@ func (*grpcNodeServer) LargeFileServe(req *pbx.FileDownReq, stream pbx.Node_Larg
 		return nil
 	}
 
-	fd, rsc, err := mh.Download(req.GetUri())
+	fd, rsc, err := mh.Download(fid)
 	if err != nil {
 		writeResponse(decodeStoreError(err, msgID, now, nil), err)
 		return nil
@@ -551,7 +553,7 @@ func (*grpcNodeServer) LargeFileReceive(stream pbx.Node_LargeFileReceiveServer) 
 	}
 
 	// Check if uploads are handled elsewhere.
-	headers, statusCode, err := mh.Headers(http.MethodPost, nil, http.Header{}, false)
+	headers, statusCode, err := mh.Headers(http.MethodPost, nil, http.Header{}, false, types.ZeroUid)
 	if err != nil {
 		logs.Info.Println("media upload: headers check failed", err)
 		writeResponse(decodeStoreError(err, "", now, nil), nil)

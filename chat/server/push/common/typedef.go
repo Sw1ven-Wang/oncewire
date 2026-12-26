@@ -268,7 +268,7 @@ const (
 // https://developer.apple.com/documentation/usernotifications/setting_up_a_remote_notification_server/generating_a_remote_notification#2943363
 type Aps struct {
 	Alert             *ApsAlert             `json:"alert,omitempty"`
-	Badge             int                   `json:"badge,omitempty"`
+	Badge             *int                  `json:"badge,omitempty"`
 	Category          string                `json:"category,omitempty"`
 	ContentAvailable  int                   `json:"content-available,omitempty"`
 	InterruptionLevel InterruptionLevelType `json:"interruption-level,omitempty"`

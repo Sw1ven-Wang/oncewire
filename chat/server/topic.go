@@ -1434,6 +1434,10 @@ func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
 // handleNoteBroadcast processes a {note} and fans it out as {info} in a master topic.
 // This is a NON-proxy broadcast (at master topic).
 func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
+	t.handleNote(msg, store.VisibleUnread())
+}
+
+func (t *Topic) handleNote(msg *ClientComMessage, visibleUnread bool) {
 	if t.isInactive() {
 		// Ignore broadcast - topic is paused or being deleted.
 		return
@@ -1517,7 +1521,7 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 		}
 		if read > 0 {
 			upd["ReadSeqId"] = read
-			if store.VisibleUnread() {
+			if visibleUnread {
 				upd["RecvSeqId"] = pud.recvID
 			}
 		}
@@ -1528,13 +1532,16 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 
 		// A previous master may have committed a higher value after this
 		// topic was loaded. Never relay the stale receipt in that case.
-		if store.VisibleUnread() {
+		if visibleUnread {
 			sub, err := store.Subs.Get(topicName, asUid, false)
-			if err != nil || sub == nil {
+			if err != nil {
+				logs.Warn.Printf("topic[%s]: receipt readback failed after update: %v", topicName, err)
+			} else if sub == nil {
 				return
+			} else {
+				pud.readID = max(pud.readID, sub.ReadSeqId)
+				pud.recvID = max(pud.recvID, max(sub.RecvSeqId, pud.readID))
 			}
-			pud.readID = max(pud.readID, sub.ReadSeqId)
-			pud.recvID = max(pud.recvID, max(sub.RecvSeqId, pud.readID))
 			if read > 0 {
 				read = pud.readID
 				seq = read
@@ -1553,7 +1560,7 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 		}
 
 		// Update cached count of unread messages (not tracking unread messages fror channels).
-		if !asChan && !store.VisibleUnread() {
+		if !asChan && !visibleUnread {
 			usersUpdateUnread(asUid, unread, true)
 		}
 	}
@@ -2424,13 +2431,14 @@ func (t *Topic) replyGetDesc(sess *Session, asUid types.Uid, _ bool, opts *MsgGe
 	// Check if user requested modified data
 	ifUpdated := opts == nil || opts.IfModifiedSince == nil || opts.IfModifiedSince.Before(t.updated)
 
+	var unreadTopic string
 	desc := &MsgTopicDesc{}
 	if opts == nil || opts.IfModifiedSince == nil {
 		// Send CreatedAt only when the user requests full information (nothing is cached at the client).
-		desc.CreatedAt = &t.created
+		desc.CreatedAt = new(t.created)
 	}
 	if !t.updated.IsZero() {
-		desc.UpdatedAt = &t.updated
+		desc.UpdatedAt = new(t.updated)
 	}
 
 	pud, full := t.perUser[asUid]
@@ -2506,35 +2514,36 @@ func (t *Topic) replyGetDesc(sess *Session, asUid types.Uid, _ bool, opts *MsgGe
 		if (pud.modeGiven & pud.modeWant).IsReader() {
 			desc.SeqId = t.lastID
 			if !t.touched.IsZero() {
-				desc.TouchedAt = &t.touched
+				desc.TouchedAt = new(t.touched)
 			}
 
 			// Make sure reported values are sane:
 			// t.delID <= pud.delID; t.readID <= t.recvID <= t.lastID
 			desc.DelId = max(pud.delID, t.delID)
 			desc.ReadSeqId = pud.readID
-			name := t.name
+			unreadTopic = t.name
 			if pud.isChan {
-				name = msg.Original
-			}
-			if counts := store.UnreadByTopic(asUid, name); counts != nil {
-				desc.Unread = counts[name]
+				unreadTopic = msg.Original
 			}
 			desc.RecvSeqId = max(pud.recvID, pud.readID)
 		} else {
 			// Send some sane value of touched.
-			desc.TouchedAt = &t.updated
+			desc.TouchedAt = new(t.updated)
 		}
 	}
 
-	sess.queueOut(&ServerComMessage{
-		Meta: &MsgServerMeta{
-			Id:        id,
-			Topic:     msg.Original,
-			Desc:      desc,
-			Timestamp: &now,
-		},
-	})
+	reply := &ServerComMessage{Meta: &MsgServerMeta{Id: id, Topic: msg.Original, Desc: desc, Timestamp: &now}}
+	send := func() { sess.queueOut(reply) }
+	if unreadTopic != "" && store.VisibleUnread() {
+		metaCounts.run(func() {
+			if counts := store.UnreadByTopic(asUid, unreadTopic); counts != nil {
+				desc.Unread = counts[unreadTopic]
+			}
+			send()
+		}, send)
+	} else {
+		send()
+	}
 
 	return nil
 }
@@ -2677,8 +2686,8 @@ func (t *Topic) replySetDesc(sess *Session, asUid types.Uid, asChan bool,
 		return err
 	}
 
-	if len(core) > 0 && msg.Extra != nil && len(msg.Extra.Attachments) > 0 {
-		if err := store.LinkProfileAttachments(t.name, asUid, msg.Extra.Attachments); err != nil {
+	if _, ok := core["Public"]; ok && (t.cat == types.TopicCatMe || t.cat == types.TopicCatGrp) && msg.Extra != nil && len(msg.Extra.Attachments) > 0 {
+		if err := store.LinkProfileAttachments(t.name, asUid, msg.Set.Desc.Public, msg.Extra.Attachments); err != nil {
 			logs.Warn.Printf("topic[%s] failed to link avatar attachment: %v", t.name, err)
 			// This is not a critical error, continue execution.
 		}
@@ -2894,9 +2903,9 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 	presencer := (userData.modeGiven & userData.modeWant).IsPresencer()
 	sharer := (userData.modeGiven & userData.modeWant).IsSharer()
 
-	var unread map[string]int
-	if t.cat == types.TopicCatMe {
-		unread = store.UnreadByTopic(asUid, "")
+	var unreadTopics map[int]string
+	if t.cat == types.TopicCatMe && store.VisibleUnread() {
+		unreadTopics = make(map[int]string)
 	}
 	for i := range subs {
 		sub := &subs[i]
@@ -2952,8 +2961,8 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 						mts.TouchedAt = &touchedAt
 					}
 					mts.SeqId = sub.GetSeqId()
-					if unread != nil && !sub.IsDummy() {
-						mts.Unread = unread[sub.Topic]
+					if unreadTopics != nil && !sub.IsDummy() {
+						unreadTopics[len(meta.Sub)] = sub.Topic
 					}
 					mts.DelId = sub.DelId
 				} else if !sub.UpdatedAt.IsZero() {
@@ -3053,8 +3062,19 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 
 		meta.Sub = append(meta.Sub, mts)
 	}
-
-	sess.queueOut(&ServerComMessage{Meta: meta})
+	send := func() { sess.queueOut(&ServerComMessage{Meta: meta}) }
+	if len(unreadTopics) > 0 {
+		metaCounts.run(func() {
+			if counts := store.UnreadByTopic(asUid, ""); counts != nil {
+				for i, name := range unreadTopics {
+					meta.Sub[i].Unread = counts[name]
+				}
+			}
+			send()
+		}, send)
+	} else {
+		send()
+	}
 
 	return nil
 }
@@ -3916,7 +3936,12 @@ func (t *Topic) evictUser(uid types.Uid, unsub bool, skip string) {
 			// let each proxy filter its own sessions, even with no online UID.
 			psd.muids = slices.DeleteFunc(psd.muids, func(u types.Uid) bool { return u == uid })
 			t.sessions[s] = psd
-			s.queueOut(msg.copy())
+			if !s.queueOut(msg.copy()) {
+				// queueOut invalidates the link. Stop routing to this mux
+				// immediately, even if transport cleanup is still pending.
+				t.handleLeaveRequest(&ClientComMessage{}, s)
+				s.stopMux()
+			}
 			continue
 		}
 		if _, removed := t.remSession(s, uid); removed {

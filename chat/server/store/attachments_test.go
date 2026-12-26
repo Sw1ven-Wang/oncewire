@@ -95,3 +95,30 @@ func TestFileMapperStillReturnsAttachmentFailure(t *testing.T) {
 		t.Fatalf("got %v, want %v", err, want)
 	}
 }
+
+func (*attachmentAdapter) FileGet(string) (*types.FileDef, error) {
+	return &types.FileDef{User: types.Uid(1).String()}, nil
+}
+func (*attachmentAdapter) FileAccessible(types.Uid, types.Uid) (bool, error) { return true, nil }
+
+func TestAvatarLink(t *testing.T) {
+	oldAdapter, oldMedia := adp, mediaHandler
+	t.Cleanup(func() { adp, mediaHandler = oldAdapter, oldMedia })
+	a := &attachmentAdapter{}
+	adp, mediaHandler = a, attachmentMedia{}
+	ref := types.Uid(9).String()
+	photo := map[string]any{"photo": map[string]any{"ref": ref}}
+	for _, tc := range []struct {
+		topic  string
+		actor  types.Uid
+		public any
+		want   int
+	}{
+		{"grpTest", 1, photo, 1}, {"grpTest", 2, photo, 0}, {"grpTest", 1, nil, 0}, {types.Uid(2).UserId(), 0, photo, 0}, {types.Uid(1).UserId(), 1, photo, 1},
+	} {
+		a.linked = nil
+		if err := LinkProfileAttachments(tc.topic, tc.actor, tc.public, []string{ref, types.Uid(10).String()}); err != nil || len(a.linked) != tc.want || tc.want > 0 && a.linked[0] != ref {
+			t.Errorf("%+v: linked %v err %v", tc, a.linked, err)
+		}
+	}
+}

@@ -184,7 +184,7 @@ func replyCreateUser(s *Session, msg *ClientComMessage, rec *auth.Rec) {
 	}
 
 	if msg.Extra != nil && len(msg.Extra.Attachments) > 0 {
-		if err := store.LinkProfileAttachments(user.Uid().UserId(), user.Uid(), msg.Extra.Attachments); err != nil {
+		if err := store.LinkProfileAttachments(user.Uid().UserId(), s.uid, user.Public, msg.Extra.Attachments); err != nil {
 			logs.Warn.Println("create user: failed to link avatar attachment", err, "sid=", s.sid)
 			// This is not a critical error, continue execution.
 		}
@@ -1050,7 +1050,7 @@ func userUpdater() {
 				rcpt := heap.Pop(&receiptQueue).(*pendingReceipt).rcpt
 				for uid, rcptTo := range rcpt.To {
 					if uce, ok := usersCache[uid]; ok && uce.unread >= 0 {
-						rcptTo.Unread = uce.unread
+						rcptTo.Unread = new(uce.unread)
 						rcpt.To[uid] = rcptTo
 					}
 				}
@@ -1089,15 +1089,7 @@ func userUpdater() {
 				// Sequence deltas include own messages and deletion holes. Read a
 				// single snapshot for all recipients, also after ownership changes.
 				if store.VisibleUnread() {
-					counts, err := store.Users.GetUnreadCount(allUids...)
-					if err != nil {
-						logs.Warn.Println("push unread:", err)
-					}
-					for uid, r := range upd.PushRcpt.To {
-						r.Unread = counts[uid]
-						upd.PushRcpt.To[uid] = r
-					}
-					push.Push(upd.PushRcpt)
+					pushCounts.pushWithUnread(upd.PushRcpt, allUids, store.Users.GetUnreadCount, push.Push)
 					continue
 				}
 				allUnread := unreadUpdater(allUids, allDeltas, true)
@@ -1105,7 +1097,7 @@ func userUpdater() {
 					rcptTo := upd.PushRcpt.To[uid]
 					// Handle update
 					if unread >= 0 {
-						rcptTo.Unread = unread
+						rcptTo.Unread = new(unread)
 						upd.PushRcpt.To[uid] = rcptTo
 					} else if unread == unreadUpdateIOPending {
 						pendingUsers = append(pendingUsers, uid)
