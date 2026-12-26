@@ -560,3 +560,38 @@ test('a busy server decides when to continue loading history', async () => {
   expect(sync.window(topic).state).toBe('idle');
   sync.close();
 });
+
+test('refused older history extends the window once and gives up in the end', async () => {
+  const sync = manager();
+  clearTimeout(sync.timer); // the periodic check starts over
+  topic.seq = 100000;
+  topic.unread = 0;
+  topic.getMeta = jest.fn(async ({data}) => {
+    if (!data) return {};
+    for (let n = data.since; n < data.before; n++) push(n);
+    return done(data.before - data.since);
+  });
+  await sync.open(topic);
+  const win = sync.window(topic);
+  expect(win.start).toBe(99901);
+  const busy = {code: 503, params: {what: 'overload', retry_after: 1000}};
+  let pages = 0;
+  topic.getMeta = jest.fn(async ({data}) => {
+    if (!data) return {};
+    pages++;
+    throw busy;
+  });
+  const pending = sync.request(topic, false, 1000);
+  // Must not get lost while the page is on its way.
+  sync.request(topic, true);
+  await pending;
+  expect(win.start).toBe(98901);
+  await jest.advanceTimersByTimeAsync(20000);
+  expect(win.start).toBe(98901);
+  expect(topic.getMeta.mock.calls.some(([q]) => q.what === 'desc')).toBe(true);
+  await jest.advanceTimersByTimeAsync(60000);
+  expect(win.start).toBe(98901);
+  expect(win.state).toBe('error');
+  expect(pages).toBeLessThan(40);
+  sync.close();
+});

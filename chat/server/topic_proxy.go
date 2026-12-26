@@ -43,8 +43,9 @@ func (t *Topic) runProxy(hub *Hub) {
 					t.joining = make(map[string]time.Time)
 				}
 				t.joining[msg.sess.sid+"/"+msg.Id] = time.Now().Add(proxyJoinTimeout)
-				if len(t.sessions) == 0 {
-					killTimer.Reset(t.proxyIdleTimeout())
+				// It also forgets expired requests.
+				if wait := t.proxyIdleTimeout(); len(t.sessions) == 0 {
+					killTimer.Reset(wait)
 				}
 			}
 			if msg.sess.inflightReqs != nil {

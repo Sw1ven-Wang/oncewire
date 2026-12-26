@@ -1,13 +1,14 @@
-OBSERVE 没有慢连接时（毫秒） {"确认P95":10.2,"接收P95":10.4,"接收最大":23}
+# t10-single  干净目录构建 im-4d86e9c  MSG_RATE=默认  2026-12-26T15:28:19
+OBSERVE 没有慢连接时（毫秒） {"确认P95":9.5,"接收P95":9.5,"接收最大":27.6}
 PASS 前提：慢客户端已订阅
-OBSERVE 大消息阶段（毫秒） {"确认P95":556.4,"接收P95":557.2,"接收最大":602.8}
-OBSERVE 有慢连接时（毫秒） {"确认P95":24.5,"接收P95":24.5,"接收最大":178.5} 用时 18069ms
+OBSERVE 大消息阶段（毫秒） {"确认P95":87.7,"接收P95":89.8,"接收最大":112.3}
+OBSERVE 有慢连接时（毫秒） {"确认P95":11.5,"接收P95":11.5,"接收最大":30} 用时 17563ms
 PASS 全部消息已保存 {"202":1602}
 PASS 正常客户端各收到 1602 条，编号连续、顺序一致
-PASS 正常客户端延迟不受影响 接收 P95 10.4 → 24.5ms
+PASS 正常客户端延迟不受影响 接收 P95 9.5 → 11.5ms
 PASS 慢连接被断开并计数一次 queue_full
-PASS 日志有一行原因、队列长度，不含正文 W2026/12/26 19:01:49 session: disconnecting a slow client, reason=queue_full queue=544 sid='0Or1V-EgK-s' uid='X_HxsDN7Lms'
+PASS 日志有一行原因、队列长度，不含正文 W2026/12/26 20:28:36 session: disconnecting a slow client, reason=queue_full queue=544 sid='EBfAb5q-6k4' uid='t63QmJXw8X0'
 PASS 慢连接确实已关闭
 PASS 重连后补齐 1242 条，内容逐条一致
-PASS 连接数回到原值 1 → 1 协程 30 → 29
+PASS 连接数回到原值 0 → 0 协程 36 → 19
 exit 0

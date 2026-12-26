@@ -2051,14 +2051,18 @@ class TinodeWeb extends React.Component {
       if (session !== this.composer) return;
       const failed = names.filter((_, i) => results[i].status === 'rejected');
       if (!failed.length) {
-        // The retry has worked: the previous complaint is not true anymore.
-        if (this.memberError && this.state.errorText === this.memberError) this.handleError('', null);
-        this.memberError = null;
+        // The retry has worked for all of them: the previous complaint is not true anymore.
+        const last = this.memberError;
+        if (last?.topic === topicName && last.ids.every(uid => ids.includes(uid))) {
+          if (this.state.errorText === last.text) this.handleError('', null);
+          this.memberError = null;
+        }
       } else {
-        this.memberError = this.props.intl.formatMessage({
+        const text = this.props.intl.formatMessage({
           id: 'member_change_failed', defaultMessage: 'Could not update members {names}. Check permissions and connection, then retry.'
         }, {names: failed.join('、')});
-        this.handleError(this.memberError, 'err');
+        this.memberError = {topic: topicName, text, ids: ids.filter((_, i) => results[i].status === 'rejected')};
+        this.handleError(text, 'err');
       }
       if (topic.isSubscribed()) return topic.getMeta(topic.startMetaQuery().withSub().build());
     }).catch(err => this.handleError(err.message, 'err'));

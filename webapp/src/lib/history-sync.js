@@ -515,6 +515,7 @@ export default class HistorySync {
     clearTimeout(win.retry);
     win.retry = null;
     win.state = 'syncing';
+    let extend = older, joined = false;
     win.flight = this.queue.add(async () => {
       if (!active()) {
         return;
@@ -526,6 +527,7 @@ export default class HistorySync {
         if (!topic.isSubscribed()) {
           throw new Error('Not attached');
         }
+        joined = true;
       }
       metadata ||= joining;
       if (active() && metadata) {
@@ -539,12 +541,15 @@ export default class HistorySync {
         }
         // A multi-page prepend is a single visual update. Protocol pages
         // still use the same bounded queries and completion checks.
-        await win.fill(() => active() && topic.isSubscribed(), () => {
+        const filled = win.fill(() => active() && topic.isSubscribed(), () => {
           if (older <= PAGE) {
             topic.onData?.();
             this.changed();
           }
         }, older);
+        // The window has been extended already: a retry must only fill it.
+        extend = 0;
+        await filled;
         if (active() && older > PAGE) {
           topic.onData?.();
         }
@@ -594,7 +599,13 @@ export default class HistorySync {
       if (throttleReason(err) && (win.refusals = (win.refusals || 0) + 1) <= 30) {
         // The server is busy and says when to come back. What has been loaded stays.
         const wait = Math.min(60000, Math.max(250, +err.params.retry_after || 1000));
-        win.retry = setTimeout(() => this.request(topic, metadata, older, preview), wait * (1 + Math.random() / 4));
+        // Requests which have come in the meantime are included.
+        const again = metadata || win.again, more = Math.max(extend, win.older || 0);
+        win.retry = setTimeout(() => this.request(topic, again, more, preview), wait * (1 + Math.random() / 4));
+        if (joined) {
+          // Sending does not have to wait for the history.
+          this.outbox.resume(topic.name).catch(this.outbox.report);
+        }
         return;
       }
       win.failures = (win.failures || 0) + 1;

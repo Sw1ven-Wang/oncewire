@@ -134,9 +134,11 @@ export default class Outbox {
         if (!row) {
           return this.remove(entry.row);
         }
+        // Resumed twice at once: the first one has set the time of waiting.
+        if (this.throttled.has(entry)) return;
         entry.row = row;
       }
-      if (entry.row.waited && !this.throttled.has(entry)) {
+      if ((entry.row.waited || entry.row.throttled) && !entry.flight && !this.throttled.has(entry)) {
         // Refused for too long before. Go on one by one, in order.
         this.hold(entry, entry.row.reason, true);
       } else if (!entry.timer && !entry.flight) {
