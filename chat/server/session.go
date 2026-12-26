@@ -78,6 +78,7 @@ type Session struct {
 	// Reference to the cluster node where the session has originated. Set only for cluster RPC sessions.
 	clnode         *ClusterNode
 	clusterWriting atomic.Bool
+	peerGeneration uint64
 
 	// Reference to multiplexing session. Set only for proxy sessions.
 	multi        *Session
@@ -251,10 +252,33 @@ func (s *Session) isCluster() bool {
 }
 
 func (s *Session) scheduleClusterWriteLoop() {
-	if globals.cluster != nil && globals.cluster.proxyEventQueue != nil && s.clusterWriting.CompareAndSwap(false, true) {
-		globals.cluster.proxyEventQueue.Schedule(
-			func() { s.clusterWriteLoop(s.proxiedTopic) })
+	n := s.clnode
+	if n == nil || n.replies == nil || !s.clusterWriting.CompareAndSwap(false, true) {
+		return
 	}
+	select {
+	case n.replies <- s:
+	default:
+		s.clusterWriting.Store(false)
+		n.failLink()
+	}
+}
+
+func (s *Session) stopMux() {
+	select {
+	case s.stop <- nil:
+	default:
+	}
+	s.scheduleClusterWriteLoop()
+}
+
+func (s *Session) finishMux() {
+	if !atomic.CompareAndSwapInt32(&s.terminating, 0, 1) {
+		return
+	}
+	s.closeRPC()
+	globals.sessionStore.Delete(s)
+	s.unsubAll()
 }
 
 func (s *Session) supportsMessageBatching() bool {
@@ -349,6 +373,9 @@ func (s *Session) queueOut(msg *ServerComMessage) bool {
 	case s.send <- msg:
 	default:
 		// Never block here since it may also block the topic's run() goroutine.
+		if s.isMultiplex() {
+			s.clnode.failLink()
+		}
 		logs.Err.Println("s.queueOut: session's send queue full", s.sid)
 		return false
 	}

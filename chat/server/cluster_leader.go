@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"math/rand"
 	"net/rpc"
+	"slices"
 	"sync"
 	"time"
 
@@ -129,6 +131,7 @@ func (c *Cluster) Health(health *ClusterHealth, unused *bool) error {
 	select {
 	case c.fo.healthCheck <- health:
 	default:
+		return errors.New("cluster: heartbeat queue full")
 	}
 	return nil
 }
@@ -137,13 +140,18 @@ func (c *Cluster) Health(health *ClusterHealth, unused *bool) error {
 func (c *Cluster) Vote(vreq *ClusterVoteRequest, response *ClusterVoteResponse) error {
 	respChan := make(chan ClusterVoteResponse, 1)
 
-	c.fo.electionVote <- &ClusterVote{
-		req:  vreq,
-		resp: respChan,
+	timer := time.NewTimer(clusterRPCDeadline * 3 / 4)
+	defer timer.Stop()
+	select {
+	case c.fo.electionVote <- &ClusterVote{req: vreq, resp: respChan}:
+	default:
+		return errors.New("cluster: vote queue full")
 	}
-
-	*response = <-respChan
-
+	select {
+	case *response = <-respChan:
+	case <-timer.C:
+		return errors.New("cluster: vote timeout")
+	}
 	return nil
 }
 
@@ -152,16 +160,18 @@ func (c *Cluster) sendHealthChecks() {
 	rehash := false
 
 	for _, node := range c.nodes {
-		unused := false
-		err := node.call("Cluster.Health",
-			&ClusterHealth{
-				Leader:    c.thisNodeName,
-				Term:      c.fo.term,
-				Signature: c.ring.Load().Signature(),
-				Nodes:     c.fo.activeNodes,
-			}, &unused)
-
-		if err != nil {
+		// An unreachable follower cannot delay the other heartbeats.
+		if node.healthBusy.CompareAndSwap(false, true) {
+			health := &ClusterHealth{Leader: c.thisNodeName, Term: c.fo.term, Signature: c.ring.Load().Signature(), Nodes: c.fo.activeNodes}
+			go func() {
+				defer node.healthBusy.Store(false)
+				node.call("Cluster.Health", health, new(bool))
+			}()
+		}
+		node.lock.Lock()
+		connected := node.connected
+		node.lock.Unlock()
+		if !connected {
 			node.failCount++
 			if node.failCount == c.fo.nodeFailCountLimit {
 				// Node failed too many times
@@ -191,11 +201,19 @@ func (c *Cluster) sendHealthChecks() {
 		c.gcProxySessions(activeNodes)
 
 		logs.Info.Println("cluster: initiating failover rehash for nodes", activeNodes)
-		globals.hub.rehash <- true
+		select {
+		case globals.hub.rehash <- true:
+		default:
+		}
 	}
 }
 
 func (c *Cluster) electLeader() {
+	// A node without a recent round trip to a majority cannot win. Do not
+	// inflate its term and displace a working leader when the link returns.
+	if !c.hasQuorum("") {
+		return
+	}
 	// Increment the term (voting for myself in this term) and clear the leader
 	c.fo.term++
 	c.fo.leader = ""
@@ -223,6 +241,7 @@ func (c *Cluster) electLeader() {
 	// Number of votes received (1 vote for self)
 	voteCount := 1
 	timeout := time.NewTimer(c.fo.heartBeat>>1 + c.fo.heartBeat)
+	defer timeout.Stop()
 	// Wait for one of the following
 	// 1. More than half of the nodes voting in favor
 	// 2. All nodes responded.
@@ -236,6 +255,7 @@ func (c *Cluster) electLeader() {
 					voteCount++
 				} else if c.fo.term < call.Reply.(*ClusterVoteResponse).Term {
 					// Vote against me. Abandon vote: this node's term is behind the cluster
+					c.fo.term = call.Reply.(*ClusterVoteResponse).Term
 					i = nodeCount
 					voteCount = 0
 				}
@@ -248,7 +268,18 @@ func (c *Cluster) electLeader() {
 		}
 	}
 
-	if voteCount >= expectVotes {
+	if voteCount >= expectVotes && c.hasQuorum("") {
+		for _, n := range c.nodes {
+			// Carry forward exclusions and time already missed during the
+			// election, rather than waiting a second full failure interval.
+			n.failCount = 0
+			if !slices.Contains(c.fo.activeNodes, n.name) {
+				n.failCount = c.fo.nodeFailCountLimit
+			} else if ack := n.lastAck.Load(); ack != nil {
+				n.failCount = min(c.fo.nodeFailCountLimit-1, int(time.Since(ack.at)/c.fo.heartBeat))
+			}
+		}
+		c.sendHealthChecks()
 		// Current node elected as the leader.
 		c.fo.leader = c.thisNodeName
 		statsSet("ClusterLeader", 1)
@@ -259,6 +290,7 @@ func (c *Cluster) electLeader() {
 // Go routine that processes calls related to leader election and maintenance.
 func (c *Cluster) run() {
 	ticker := time.NewTicker(c.fo.heartBeat)
+	defer ticker.Stop()
 
 	// Count of missed health checks from the leader.
 	missed := 0
@@ -269,6 +301,12 @@ func (c *Cluster) run() {
 	for {
 		select {
 		case <-ticker.C:
+			if !c.hasQuorum("") {
+				c.fo.leader = ""
+				missed = 0
+				statsSet("ClusterLeader", 0)
+				continue
+			}
 			if c.fo.leader == c.thisNodeName {
 				// I'm the leader, send the health checks to followers.
 				c.sendHealthChecks()
@@ -280,6 +318,9 @@ func (c *Cluster) run() {
 					// Leader is gone, initiate election of a new leader.
 					missed = 0
 					c.electLeader()
+					if c.fo.leader == "" {
+						missed = rand.Intn(max(1, c.fo.voteTimeout/2))
+					}
 				}
 			}
 		case health := <-c.fo.healthCheck:
@@ -310,16 +351,24 @@ func (c *Cluster) run() {
 			statsSet("ClusterLeader", 0)
 
 			missed = 0
-			if health.Signature != c.ring.Load().Signature() {
+			if health.Signature == c.ring.Load().Signature() {
+				rehashSkipped = false
+			} else {
 				if rehashSkipped {
 					logs.Info.Println("cluster: rehashing at a request of",
 						health.Leader, health.Nodes, health.Signature, c.ring.Load().Signature())
+					c.fo.activeNodesLock.Lock()
+					c.fo.activeNodes = health.Nodes
+					c.fo.activeNodesLock.Unlock()
 					c.rehash(health.Nodes)
 					c.invalidateProxySubs("")
 					c.gcProxySessions(health.Nodes)
 					rehashSkipped = false
 
-					globals.hub.rehash <- true
+					select {
+					case globals.hub.rehash <- true:
+					default:
+					}
 				} else {
 					rehashSkipped = true
 				}

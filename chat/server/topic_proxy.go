@@ -113,6 +113,10 @@ func (t *Topic) runProxy(hub *Hub) {
 
 		case msg := <-t.proxy:
 			t.proxyMasterResponse(msg, killTimer)
+			if t.resetProxy.Swap(false) {
+				t.invalidateProxySessions()
+				killTimer.Reset(idleProxyTopicTimeout)
+			}
 
 		case sd := <-t.exit:
 			if sd.reason == StopRehashing {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"container/heap"
+	"errors"
 	"math/rand"
 	"time"
 
@@ -910,14 +911,15 @@ func usersRegisterTopic(t *Topic, add bool) {
 }
 
 // usersRequestFromCluster handles requests which came from other cluser nodes.
-func usersRequestFromCluster(req *UserCacheReq) {
+func usersRequestFromCluster(req *UserCacheReq) error {
 	if globals.usersUpdate == nil {
-		return
+		return nil
 	}
-
 	select {
 	case globals.usersUpdate <- req:
+		return nil
 	default:
+		return errors.New("cluster: user cache queue full")
 	}
 }
 

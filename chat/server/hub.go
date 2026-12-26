@@ -124,7 +124,7 @@ func newHub() *Hub {
 		routeSrv:   make(chan *ServerComMessage, 4096),
 		join:       make(chan *ClientComMessage, 256),
 		unreg:      make(chan *topicUnreg, 256),
-		rehash:     make(chan bool),
+		rehash:     make(chan bool, 1),
 		meta:       make(chan *ClientComMessage, 128),
 		userStatus: make(chan *userStatusReq, 128),
 		shutdown:   make(chan chan<- bool),
