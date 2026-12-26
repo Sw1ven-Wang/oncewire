@@ -513,3 +513,23 @@ test('a new message does not overtake the one being sent after a pause', async (
   await advance(box, 2500);
   expect(contents(client)).toEqual(['a', 'a', 'b']);
 });
+
+test('after a long refusal the messages continue in order upon reconnect or reload', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage = jest.fn().mockRejectedValue(busy(503, 'overload', 5000));
+  for (const name of ['a', 'b', 'c', 'd', 'e']) {
+    await box.enqueue(topic, {content: name}, name);
+    await first(box).flight;
+    jest.advanceTimersByTime(1);
+  }
+  client._authenticated = false;
+  await advance(box, 125000);
+  expect([...box.entries.values()].every(e => e.draft._failed)).toBe(true);
+  let seq = 0;
+  client.publishMessage = jest.fn(async () => ({code: 202, params: {seq: ++seq}}));
+  client._authenticated = true;
+  await box.resume(topic.name);
+  await advance(box, 2000);
+  expect(contents(client)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  expect(box.entries.size).toBe(0);
+});

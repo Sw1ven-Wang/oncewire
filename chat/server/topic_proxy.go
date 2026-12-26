@@ -42,7 +42,7 @@ func (t *Topic) runProxy(hub *Hub) {
 				if t.joining == nil {
 					t.joining = make(map[string]time.Time)
 				}
-				t.joining[msg.sess.sid] = time.Now().Add(proxyJoinTimeout)
+				t.joining[msg.sess.sid+"/"+msg.Id] = time.Now().Add(proxyJoinTimeout)
 				if len(t.sessions) == 0 {
 					killTimer.Reset(t.proxyIdleTimeout())
 				}
@@ -180,9 +180,9 @@ func (t *Topic) runProxy(hub *Hub) {
 func (t *Topic) proxyIdleTimeout() time.Duration {
 	wait := idleProxyTopicTimeout
 	now := time.Now()
-	for sid, until := range t.joining {
+	for request, until := range t.joining {
 		if left := until.Sub(now); left <= 0 {
-			delete(t.joining, sid)
+			delete(t.joining, request)
 		} else if left > wait {
 			wait = left
 		}
@@ -431,7 +431,7 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 			if ctrl == nil {
 				break
 			}
-			delete(t.joining, msg.OrigSid)
+			delete(t.joining, msg.OrigSid+"/"+ctrl.Id)
 			// If the join also requested metadata, then more packets follow, such as 204 or
 			// 208. They must not attach a session which has left in the meantime.
 			attached := false

@@ -109,7 +109,8 @@ type Topic struct {
 	// subscribed on behalf of another user.
 	sessions map[*Session]perSessionData
 
-	// Proxy topic only: sessions waiting for the master to answer {sub}, and until when.
+	// Proxy topic only: {sub} requests, as session/id, which the master has not answered,
+	// and until when to wait for them.
 	joining map[string]time.Time
 
 	// Present video call data. Null when there's no call in progress or being established.

@@ -375,7 +375,7 @@ func TestProxyRemembersJoins(t *testing.T) {
 	answer := func(sid string) {
 		link := c.linkTo("b")
 		topic.proxy <- &ClusterResp{Node: "b", Generation: link.peerGeneration, Fingerprint: link.fingerprint,
-			ReqGeneration: link.generation, SrvMsg: ErrPermissionDenied("1", "grpIdle", types.TimeNow()),
+			ReqGeneration: link.generation, SrvMsg: ErrPermissionDenied("join", "grpIdle", types.TimeNow()),
 			OrigSid: sid, OrigReqType: ProxyReqJoin}
 	}
 	answer("refused")

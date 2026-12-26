@@ -136,24 +136,30 @@ export default class Outbox {
         }
         entry.row = row;
       }
-      if (!entry.timer && !entry.flight) {
+      if (entry.row.waited && !this.throttled.has(entry)) {
+        // Refused for too long before. Go on one by one, in order.
+        this.hold(entry, entry.row.reason, true);
+      } else if (!entry.timer && !entry.flight) {
         this.schedule(entry);
       }
     }));
     this.pace();
   }
 
-  hold(entry, reason) {
+  // restart: begin a new period of waiting.
+  hold(entry, reason = 'rate', restart = false) {
     entry.draft._throttled = this.reason = reason;
     entry.draft._failed = false;
     this.throttled.add(entry);
-    if (!entry.row.throttled) {
+    if (restart || !entry.row.throttled) {
       // The time limit counts from now, also for those which only wait behind
       // the others. Keep it, and the order, across a page reload.
       const since = entry.row.throttled = Date.now();
+      entry.row.waited = false;
       update(entry.row, row => {
-        if (row.failed || row.throttled) return false;
+        if (row.failed || (row.throttled && !restart)) return false;
         row.throttled = since;
+        row.waited = false;
         row.reason = reason;
         return true;
       }).catch(this.report);
@@ -183,11 +189,13 @@ export default class Outbox {
     const {row} = entry, attempts = row.attempts;
     row.attempts = this.retries + 1;
     row.throttled = 0;
+    row.waited = true;
     return update(row, current => {
       // Another tab may be sending it.
       if (current.attempts !== attempts || current.until > Date.now()) return false;
       current.attempts = this.retries + 1;
       current.throttled = 0;
+      current.waited = true;
       return true;
     }).catch(this.report);
   }
@@ -203,7 +211,7 @@ export default class Outbox {
     this.paceTimer = setTimeout(async () => {
       // Continued by resume() if the connection or all of the topics are lost.
       if (!this.active() || !this.client.isAuthenticated()) return;
-      const next = [...this.throttled].filter(e => !this.recoveries.has(e.row.topic))
+      const next = [...this.throttled].filter(e => !e.removed && !this.recoveries.has(e.row.topic))
         .sort((a, b) => a.row.created - b.row.created)[0];
       if (!next) return;
       this.pacing = true;
@@ -269,7 +277,16 @@ export default class Outbox {
               await Promise.all(pending.map(e => this.recordFailure(e, err))).catch(this.report);
             } else {
               this.sync?.unavailable(topic, err);
-              [...this.throttled].filter(e => e.row.topic === name).forEach(e => this.giveUp(e));
+              this.entries.forEach(e => {
+                if (e.row.topic !== name || e.removed) return;
+                if (this.throttled.has(e)) {
+                  this.giveUp(e);
+                } else if (!e.flight && !e.timer) {
+                  // Nothing is going to send it: offer a manual retry.
+                  e.draft._failed = true;
+                  topic.onData?.();
+                }
+              });
             }
             this.pace();
           }
@@ -333,13 +350,13 @@ export default class Outbox {
     if (this.revoked.has(row.topic)) {
       return this.failRevoked(entry);
     }
-    if (!entry.flight && !entry.timer && !row.failed && row.attempts <= this.retries) {
+    if (!entry.removed && !entry.flight && !entry.timer && !row.failed && row.attempts <= this.retries) {
       if (initial && (this.throttled.size || this.pacing)) {
         this.hold(entry, this.reason);
-      } else if (!initial && Date.now() - row.throttled < THROTTLE_LIMIT) {
+      } else if (!initial && row.throttled) {
         entry.row = row;
         this.throttledUntil = Math.max(this.throttledUntil, Math.min(row.resume || 0, Date.now() + 60000));
-        this.hold(entry, row.reason);
+        this.hold(entry, row.reason, Date.now() - row.throttled >= THROTTLE_LIMIT);
       } else if (initial) {
         this.run(entry);
       } else {
@@ -438,6 +455,7 @@ export default class Outbox {
       current.attempts++;
       current.failed = false;
       if (manual) current.throttled = 0;
+      current.waited = false;
       // Allow time for the SDK subscribe timeout as well as the publish timeout.
       current.until = Date.now() + this.timeout + (topic.isSubscribed() ? 1000 : 7000);
       claimed = true;
@@ -517,7 +535,8 @@ export default class Outbox {
         // Does not count as an attempt: the outcome is known.
         current.attempts = row.attempts = waiting ? Math.max(0, row.attempts - 1) : this.retries + 1;
         current.throttled = row.throttled = waiting ? since : 0;
-        current.reason = reason;
+        current.waited = row.waited = !waiting;
+        current.reason = row.reason = reason;
         current.resume = Date.now() + wait;
         current.until = row.until = 0;
         return true;

@@ -357,6 +357,7 @@ try {
   }
   await press(a.locator('#group-manager button.primary'));
   await a.locator('#topic-last-seen').getByText('3 位成员').waitFor();
+  await a.locator('.info-box.error').waitFor({state: 'hidden'});
   await closeInfo(a);
   await Promise.all([open(b, title), open(c, title)]);
   await send(a, '早上好！今天一起过一遍发布清单。');

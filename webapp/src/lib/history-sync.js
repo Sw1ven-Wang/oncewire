@@ -527,8 +527,10 @@ export default class HistorySync {
           throw new Error('Not attached');
         }
       }
-      if (active() && (joining || metadata)) {
+      metadata ||= joining;
+      if (active() && metadata) {
         await this.metadata(topic);
+        metadata = false;
       }
       if (active() && topic.isSubscribed()) {
         // When paging reaches the preview, join the two ranges in one pass.
@@ -584,10 +586,15 @@ export default class HistorySync {
       if (err.code === 409) {
         topic._resetSub();
       }
+      const progress = win.start + ':' + win.syncedTo;
+      if (progress !== win.refusedAt) {
+        win.refusals = 0;
+        win.refusedAt = progress;
+      }
       if (throttleReason(err) && (win.refusals = (win.refusals || 0) + 1) <= 30) {
         // The server is busy and says when to come back. What has been loaded stays.
         const wait = Math.min(60000, Math.max(250, +err.params.retry_after || 1000));
-        win.retry = setTimeout(() => this.request(topic, true), wait * (1 + Math.random() / 4));
+        win.retry = setTimeout(() => this.request(topic, metadata, older, preview), wait * (1 + Math.random() / 4));
         return;
       }
       win.failures = (win.failures || 0) + 1;

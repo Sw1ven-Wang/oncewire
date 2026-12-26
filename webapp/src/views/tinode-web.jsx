@@ -2050,10 +2050,15 @@ class TinodeWeb extends React.Component {
     Promise.allSettled(changes).then(results => {
       if (session !== this.composer) return;
       const failed = names.filter((_, i) => results[i].status === 'rejected');
-      if (failed.length) {
-        this.handleError(this.props.intl.formatMessage({
+      if (!failed.length) {
+        // The retry has worked: the previous complaint is not true anymore.
+        if (this.memberError && this.state.errorText === this.memberError) this.handleError('', null);
+        this.memberError = null;
+      } else {
+        this.memberError = this.props.intl.formatMessage({
           id: 'member_change_failed', defaultMessage: 'Could not update members {names}. Check permissions and connection, then retry.'
-        }, {names: failed.join('、')}), 'err');
+        }, {names: failed.join('、')});
+        this.handleError(this.memberError, 'err');
       }
       if (topic.isSubscribed()) return topic.getMeta(topic.startMetaQuery().withSub().build());
     }).catch(err => this.handleError(err.message, 'err'));

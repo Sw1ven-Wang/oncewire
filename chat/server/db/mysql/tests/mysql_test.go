@@ -1266,7 +1266,10 @@ func TestUserUnreadCount(t *testing.T) {
 		types.ParseUserId("usr" + testData.Users[1].Id),
 		types.ParseUserId("usr" + testData.Users[2].Id),
 	}
-	expected := map[types.Uid]int{uids[0]: 0, uids[1]: 166}
+	// Upstream expects 166 here, the difference between the sequence numbers. This fork
+	// counts only messages of other users which exist and are visible, and the test data
+	// has no messages with IDs above the read positions.
+	expected := map[types.Uid]int{uids[0]: 0, uids[1]: 0}
 	counts, err := adp.UserUnreadCount(uids...)
 	if err != nil {
 		t.Fatal(err)
