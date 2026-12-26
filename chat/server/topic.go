@@ -51,7 +51,9 @@ type Topic struct {
 	// Server-side ID of the last data message
 	lastID int
 	// Highest consecutive sequence delivered or intentionally skipped by this master.
-	announcedID int
+	announcedID   int
+	uncertainSave bool
+	resetProxy    atomic.Bool
 	// ID of the deletion operation. Not an ID of the message.
 	delID int
 
@@ -619,8 +621,28 @@ func (t *Topic) handleUATimerEvent(currentUA string) {
 	}
 }
 
+// Reconcile before idle eviction. Retain the in-memory watermark when a
+// transient database error prevents the catch-up read.
+func (t *Topic) reconcileBroadcasts() bool {
+	if t.uncertainSave {
+		topic, err := store.Topics.Get(t.name)
+		if err != nil {
+			return false
+		}
+		if topic != nil {
+			t.lastID = max(t.lastID, topic.SeqId)
+		}
+		t.uncertainSave = false
+	}
+	return t.recoverBroadcasts(t.lastID)
+}
+
 // handleTopicTimeout starts termination of an idle topic and sends its offline notifications.
 func (t *Topic) handleTopicTimeout(hub *Hub, currentUA string, uaTimer, defrNotifTimer *time.Timer) {
+	if (t.uncertainSave || t.announcedID < t.lastID) && !t.reconcileBroadcasts() {
+		t.killTimer.Reset(idleMasterTopicTimeout)
+		return
+	}
 	// Topic timeout
 	hub.unreg <- &topicUnreg{rcptTo: t.name}
 	defrNotifTimer.Stop()
@@ -638,6 +660,9 @@ func (t *Topic) handleTopicTimeout(hub *Hub, currentUA string, uaTimer, defrNoti
 
 // handleTopicTermination performs final cleanup after a topic shutdown request.
 func (t *Topic) handleTopicTermination(sd *shutDown) {
+	if sd.reason != StopDeleted && (t.uncertainSave || t.announcedID < t.lastID) && !t.reconcileBroadcasts() {
+		logs.Warn.Println("cluster: unable to reconcile messages before shutdown", t.name)
+	}
 	// Handle four cases:
 	// 1. Topic is shutting down by timer due to inactivity (reason == StopNone)
 	// 2. Topic is being deleted (reason == StopDeleted)
@@ -1138,6 +1163,10 @@ var errNewCallRejected = errors.New("new call rejected")
 
 // Saves a message and reports whether a new message was committed and broadcast.
 func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, attachments []string, head map[string]any, content any, callRejection *ServerComMessage) (bool, error) {
+	if globals.cluster.isPartitioned() {
+		msg.sess.queueOut(ErrClusterUnreachableReply(msg, msg.Timestamp))
+		return false, types.ErrInternal
+	}
 	pud, userFound := t.perUser[asUid]
 	// Anyone is allowed to post to 'sys' topic.
 	if t.cat != types.TopicCatSys {
@@ -1217,6 +1246,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		msg.sess.queueOut(reply)
 		return false, err
 	case err != nil:
+		t.uncertainSave = true
 		logs.Warn.Printf("topic[%s]: failed to save message: %v", t.name, err)
 		msg.sess.queueOut(ErrUnknown(msg.Id, t.original(asUid), msg.Timestamp))
 		return false, err
