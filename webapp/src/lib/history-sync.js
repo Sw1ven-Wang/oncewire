@@ -1,6 +1,17 @@
 // One volatile history window per topic. Neither "read" nor the largest seen
 // sequence number is a completeness cursor. All ranges are half open.
 const PAGE = 100;
+const MAX_UNREAD_SPAN = 2000;
+
+async function closeNotifications(name) {
+  try {
+    const registration = await globalThis.navigator?.serviceWorker?.getRegistration();
+    const notifications = await registration?.getNotifications({tag: name});
+    notifications?.forEach(notification => notification.close());
+  } catch {
+    // Notification access may be disabled by the browser.
+  }
+}
 const jitter = ms => ms * (0.8 + Math.random() * 0.4);
 
 export class WorkQueue {
@@ -82,7 +93,53 @@ export class HistoryWindow {
     this.syncedTo = 0;
     this.hidden = new Set();
     this.revision = 0;
+    this.seen = new Set();
     this.state = 'idle';
+  }
+
+  get olderUnread() {
+    return this.topic.unread !== 0 && this.start > Math.max(this.topic.read || 0, this.emptyThrough || 0) + 1;
+  }
+
+  // Only scan the certified prefix. Missing rows inside it are known gaps.
+  incoming(seq) {
+    const msg = this.topic.findMessage(seq);
+    return msg && !msg._deleted && msg.from !== this.topic._tinode.getCurrentUserID();
+  }
+
+  firstUnread() {
+    if (this.olderUnread || this.topic.unread === 0) {
+      return;
+    }
+    for (let n = Math.max(this.start, (this.topic.read || 0) + 1); n <= this.syncedTo; n++) {
+      if (this.incoming(n)) {
+        return n;
+      }
+    }
+  }
+
+  displayed(rows) {
+    for (const seq of this.seen) {
+      if (seq <= this.topic.read) {
+        this.seen.delete(seq);
+      }
+    }
+    for (const seq of rows) {
+      this.seen.add(seq);
+    }
+    if (this.olderUnread || this.start === null) {
+      return;
+    }
+    let high;
+    for (let n = Math.max(this.start, (this.topic.read || 0) + 1); n <= this.syncedTo; n++) {
+      if (this.incoming(n)) {
+        if (!this.seen.has(n)) {
+          break;
+        }
+        high = n;
+      }
+    }
+    return high;
   }
 
   invalidate() {
@@ -116,8 +173,19 @@ export class HistoryWindow {
 
   async fill(active, changed, older = 0) {
     const topic = this.topic;
+    if (topic.unread === 0) {
+      // A confirmed zero covers older own or invisible rows. A later push
+      // should not require reloading the entire conversation to read it.
+      this.emptyThrough = topic.seq || 0;
+    }
+    if (this.positioned === false && topic.seq - this.syncedTo > MAX_UNREAD_SPAN) {
+      this.start = null;
+    }
     if (this.start === null) {
       this.start = Math.max(1, (topic.seq || 0) - PAGE + 1);
+      if (topic.unread !== 0 && topic.seq - (topic.read || 0) <= MAX_UNREAD_SPAN) {
+        this.start = Math.min(this.start, (topic.read || 0) + 1);
+      }
       this.syncedTo = this.start - 1;
     }
     if (older) {
@@ -164,6 +232,8 @@ export default class HistorySync {
     this.queue = new WorkQueue();
     this.windows = new Map();
     this.revoked = new Set();
+    // Opening a deleted DM should rejoin immediately, unlike a first contact.
+    this.leftTopics = new Set();
     this.periodic();
   }
 
@@ -214,13 +284,17 @@ export default class HistorySync {
           // The next foreground reconciliation retries the snapshot.
         }
       }
-    }, 300);
+    }, 2000);
   }
 
   open(topic) {
+    this.leftTopics.delete(topic.name);
     if (this.current !== topic) {
       this.release();
       this.current = topic;
+      const win = this.window(topic);
+      win.positioned = win.located = false;
+      win.divider = undefined;
     }
     return this.request(topic, true);
   }
@@ -243,11 +317,26 @@ export default class HistorySync {
     this.windows.clear();
   }
 
+  left(topic) {
+    this.leftTopics.add(topic.name);
+    if (this.current === topic) {
+      this.release();
+    }
+    this.windows.delete(topic.name);
+    this.outbox.revoke(topic.name);
+    this.revoked.delete(topic.name);
+    this.outbox.revoked.delete(topic.name);
+    this.client.cacheRemTopic(topic.name);
+    closeNotifications(topic.name);
+    this.changed();
+  }
+
   revoke(topic) {
     if (this.closed || this.revoked.has(topic.name)) {
       return;
     }
     this.revoked.add(topic.name);
+    closeNotifications(topic.name);
     const win = this.windows.get(topic.name);
     clearTimeout(win?.retry);
     this.windows.delete(topic.name);
@@ -261,10 +350,21 @@ export default class HistorySync {
     if (!acs || this.closed || !topic.isCommType()) {
       return;
     }
-    if (!acs.isReader('given') || !acs.isJoiner('given') ||
-        (this.windows.has(topic.name) && (!acs.isReader() || !acs.isJoiner()))) {
+    if (!acs.isReader('given') || !acs.isJoiner('given')) {
       this.revoke(topic);
-    } else if (acs.isReader() && acs.isJoiner() && this.revoked.delete(topic.name)) {
+      return;
+    }
+    if (!acs.isReader('want') && acs.isJoiner()) {
+      if (!topic._readDisabled && !topic._revoked) {
+        topic._readDisabled = true;
+        clearTimeout(this.windows.get(topic.name)?.retry);
+        this.windows.delete(topic.name);
+        this.changed();
+      }
+      return;
+    }
+    if (acs.isReader() && acs.isJoiner() && (this.revoked.delete(topic.name) || topic._readDisabled)) {
+      topic._readDisabled = false;
       topic._revoked = false;
       topic._deleted = false;
       this.outbox.revoked.delete(topic.name);
@@ -305,7 +405,7 @@ export default class HistorySync {
   }
 
   notify(topic) {
-    if (topic !== this.current || topic._revoked || this.closed) {
+    if (topic !== this.current || topic._revoked || topic._readDisabled || this.closed) {
       return;
     }
     const win = this.window(topic);
@@ -326,13 +426,13 @@ export default class HistorySync {
     // A sub ack does not imply its bundled metadata has arrived. Always ask
     // separately for the upper bound, including background outbox attachments.
     await topic.getMeta(topic.startMetaQuery().withDesc().build());
-    if (topic === this.current && !topic._revoked && !this.closed) {
+    if (topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed) {
       await topic.getMeta(topic.startMetaQuery().withSub().withAux().withDel(topic.maxClearId() + 1).build());
     }
   }
 
   request(topic, metadata = false, older = 0) {
-    if (this.closed || topic !== this.current || topic._revoked ||
+    if (this.closed || topic !== this.current || topic._revoked || topic._readDisabled ||
         this.outbox.recoveries.has(topic.name) || !this.client.isAuthenticated()) {
       return;
     }
@@ -369,6 +469,10 @@ export default class HistorySync {
         }, older);
       }
       if (active()) {
+        if (!win.positioned || (older && !win.divider && !win.olderUnread)) {
+          win.divider = win.firstUnread();
+          win.positioned = true;
+        }
         win.state = 'idle';
         win.failures = 0;
         if (joining) {

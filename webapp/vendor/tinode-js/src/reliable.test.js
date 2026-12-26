@@ -253,3 +253,20 @@ test('205 evicted without unsub still invalidates read permission', async () => 
   expect(messages()).toHaveLength(0);
   expect(client.onTopicRevoked).toHaveBeenCalledWith(topic);
 });
+
+test('lost read is retried until confirmed and peer reads never refresh contacts', () => {
+  client.note = jest.fn();
+  const me = client.getMeTopic();
+  me._refreshContact = jest.fn();
+  topic._routeInfo({what: 'read', from: 'usrOther', seq: 4});
+  expect(me._refreshContact).not.toHaveBeenCalled();
+  topic._processMetaDesc({seq: 10, read: 3, unread: 7});
+  topic.noteRead(7);
+  expect(topic.read).toBe(3);
+  topic._processMetaDesc({seq: 10, read: 3, unread: 7});
+  expect(client.note).toHaveBeenCalledTimes(2);
+  topic._processMetaDesc({seq: 10, read: 7, unread: 3});
+  topic._processMetaDesc({seq: 10, read: 7, unread: 3});
+  expect(client.note).toHaveBeenCalledTimes(2);
+  expect(topic.read).toBe(7);
+});

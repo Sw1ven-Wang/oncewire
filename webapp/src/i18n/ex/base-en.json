@@ -418,6 +418,9 @@
     "defaultMessage": "Invalid security token",
     "description": "Error message when resetting password."
   },
+  "jump_latest": {
+    "defaultMessage": "Jump to latest"
+  },
   "label_alias": {
     "defaultMessage": "Alias:",
     "description": "Label for user or topic alias"
@@ -760,6 +763,9 @@
     "defaultMessage": "Numbers only",
     "description": "Prompt for numeric conformation code"
   },
+  "older_unread": {
+    "defaultMessage": "Scroll up to load earlier unread messages"
+  },
   "online_now": {
     "defaultMessage": "online now",
     "description": "Indicator that the user or topic is currently online"
@@ -905,6 +911,12 @@
   "push_init_failed": {
     "defaultMessage": "Failed to initialize push notifications",
     "description": "Error message when push notifications have failed to initialize."
+  },
+  "read_disabled": {
+    "defaultMessage": "You have disabled reading"
+  },
+  "read_restore": {
+    "defaultMessage": "Enable reading"
   },
   "reconnect_countdown": {
     "defaultMessage": "Disconnected. Reconnecting in {seconds}…",
@@ -1127,6 +1139,9 @@
   "unpin_message": {
     "defaultMessage": "Unpin",
     "description": "Menu item [Unpin] for un-pinning the message."
+  },
+  "unread_divider": {
+    "defaultMessage": "Unread messages"
   },
   "unrecognized_video_format": {
     "defaultMessage": "Format of this video is not recognized",

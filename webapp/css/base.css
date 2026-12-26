@@ -2895,6 +2895,15 @@ ul.tabbar li.active > a {
 
 /* Miscellaneous */
 
+.chat-box .unread-divider {
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--clr-secondary-accent);
+  border-top: 1px solid currentColor;
+  padding: 0.4rem 0;
+  width: 100%;
+}
+
 /* Badge with the number of unread messages */
 .unread {
   display: inline-block;
@@ -2902,8 +2911,9 @@ ul.tabbar li.active > a {
   font-weight: bolder;
   background-color: var(--clr-secondary-accent);
   color: var(--clr-bright);
-  border-radius: 50%;
-  width: 1.35rem;
+  border-radius: 1rem;
+  padding-inline: 0.25rem;
+  min-width: 1.35rem;
   height: 1.35rem;
   margin-left: 0.5rem;
   line-height: 1.45rem;

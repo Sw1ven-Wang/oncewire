@@ -2034,5 +2034,35 @@
     "defaultMessage": "You are no longer in this conversation",
     "missing": true,
     "obsolete": false
+  },
+  "jump_latest": {
+    "translation": "",
+    "defaultMessage": "Jump to latest",
+    "missing": true,
+    "obsolete": false
+  },
+  "older_unread": {
+    "translation": "",
+    "defaultMessage": "Scroll up to load earlier unread messages",
+    "missing": true,
+    "obsolete": false
+  },
+  "read_disabled": {
+    "translation": "",
+    "defaultMessage": "You have disabled reading",
+    "missing": true,
+    "obsolete": false
+  },
+  "read_restore": {
+    "translation": "",
+    "defaultMessage": "Enable reading",
+    "missing": true,
+    "obsolete": false
+  },
+  "unread_divider": {
+    "translation": "",
+    "defaultMessage": "Unread messages",
+    "missing": true,
+    "obsolete": false
   }
 }
