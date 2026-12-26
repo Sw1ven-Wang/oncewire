@@ -1,5 +1,6 @@
 // Panel with a chat.
 
+import VisibleReads, { visibleSequences } from '../lib/visible-reads.js';
 import React, { Suspense } from 'react';
 import { FormattedMessage, defineMessages, injectIntl } from 'react-intl';
 
@@ -172,8 +173,6 @@ class MessagesView extends React.Component {
     this.handleAttachFile = this.handleAttachFile.bind(this);
     this.handleAttachImageOrVideo = this.handleAttachImageOrVideo.bind(this);
     this.handleCancelUpload = this.handleCancelUpload.bind(this);
-    this.postReadNotification = this.postReadNotification.bind(this);
-    this.clearNotificationQueue = this.clearNotificationQueue.bind(this);
     this.goToLatestMessage = this.goToLatestMessage.bind(this);
     this.handleFileDrop = this.handleFileDrop.bind(this);
 
@@ -191,9 +190,8 @@ class MessagesView extends React.Component {
     this.handleDrag = this.handleDrag.bind(this);
     this.handleDrop = this.handleDrop.bind(this);
 
-    this.chatMessageRefs = [];
+    this.chatMessageRefs = {};
     this.getOrCreateMessageRef = this.getOrCreateMessageRef.bind(this);
-    this.getVisibleMessageRange = this.getVisibleMessageRange.bind(this);
 
     // Keeps track of the drag event.
     // Need a counter b/c the browser's 'drag' events may fire multiple times
@@ -202,8 +200,20 @@ class MessagesView extends React.Component {
     this.dragCounter = 0;
     this.dndRef = null;
 
-    this.readNotificationQueue = [];
-    this.readNotificationTimer = null;
+    this.reads = new VisibleReads(READ_DELAY,
+      () => visibleSequences(this.messagesScroller, this.props.sync?.current),
+      seq => this.props.sync.current.noteRead(seq));
+    this.cancelReads = () => this.reads.cancel();
+    this.updateReads = () => {
+      if (document.hidden || !document.hasFocus()) {
+        this.cancelReads();
+      } else if (!this.readFrame) {
+        this.readFrame = requestAnimationFrame(() => {
+          this.readFrame = null;
+          this.reads.update();
+        });
+      }
+    };
 
     this.keyPressTimer = null;
   }
@@ -217,29 +227,11 @@ class MessagesView extends React.Component {
     return ref;
   }
 
-  getVisibleMessageRange(holderRect) {
-    let min = Number.MAX_SAFE_INTEGER, max = -1;
-    let visibilityStatus = false;
-    this.chatMessageRefs.every((ref, seq) => {
-      if (ref.current) {
-        const { top, bottom, height } = ref.current.getBoundingClientRect();
-        const visible = top <= holderRect.top ? holderRect.top - top <= height : bottom - holderRect.bottom <= height;
-        if (visible) {
-          visibilityStatus = true;
-          min = Math.min(min, seq);
-          max = Math.max(max, seq);
-        } else if (visibilityStatus) {
-          // The remaining elements are no longer visible, no need to iterate them.
-          return false;
-        }
-      }
-      return true;
-    });
-
-    return max >= min ? {min: min, max: max} : {min: 0, max: 0};
-  }
-
   componentDidMount() {
+    document.addEventListener('visibilitychange', this.updateReads);
+    window.addEventListener('focus', this.updateReads);
+    window.addEventListener('blur', this.cancelReads);
+    this.updateReads();
     if (this.messagesScroller) {
       this.messagesScroller.addEventListener('scroll', this.handleScrollEvent);
     }
@@ -255,8 +247,12 @@ class MessagesView extends React.Component {
       this.messagesScroller.removeEventListener('scroll', this.handleScrollEvent);
     }
 
-    // Flush all notifications.
-    this.clearNotificationQueue();
+    document.removeEventListener('visibilitychange', this.updateReads);
+    window.removeEventListener('focus', this.updateReads);
+    window.removeEventListener('blur', this.cancelReads);
+    cancelAnimationFrame(this.readFrame);
+    this.cancelReads();
+    this.leave(this.state.topic);
 
     // Drag and drop events
     if (this.dndRef) {
@@ -281,20 +277,14 @@ class MessagesView extends React.Component {
       }
     }
 
-    if (!this.props.applicationVisible) {
-      // If application is not visible, flush all unsent 'read' notifications.
-      this.clearNotificationQueue();
-    } else {
-      // Otherwise assume there are unread messages.
-      this.postReadNotification(0);
-    }
-
+    this.updateReads();
     this.componentSetup(prevProps, prevState);
   }
 
   componentSetup(prevProps, prevState) {
     const topic = this.props.tinode ? this.props.tinode.getTopic(this.state.topic) : undefined;
     if (this.state.topic != prevState.topic) {
+      this.cancelReads();
       if (prevState.topic && !Tinode.isNewGroupTopicName(prevState.topic)) {
         this.leave(prevState.topic);
         if (prevState.rtcPanel) {
@@ -318,14 +308,15 @@ class MessagesView extends React.Component {
         // Don't immediately subscribe to a new p2p topic, wait for the first message.
         const newTopic = (this.props.newTopicParams && this.props.newTopicParams._topicName == this.props.topic);
         if (topic.isP2PType() && newTopic && !IMMEDIATE_P2P_SUBSCRIPTION) {
-          topic.getMeta(topic.startMetaQuery().withDesc().build());
+          this.props.sync.current = topic;
+          topic.getMeta(topic.startMetaQuery().withDesc().build()).catch(err => this.props.onError(err.message, 'err'));
         } else if (this.props.myUserId) {
           this.subscribe(topic);
         }
       } else if (topic.isSubscribed() && this.state.isReader && !prevState.isReader) {
         // If reader status has changed and data became available.
-        topic.getMeta(topic.startMetaQuery().withLaterData().build());
-      } else if (!topic.isSubscribed() && this.props.ready && !prevProps.ready) {
+        this.props.sync?.request(topic, true);
+      } else if (this.props.ready && !prevProps.ready) {
         // Connection restored (e.g. wake from sleep): resubscribe to the currently open topic.
         this.subscribe(topic);
       }
@@ -489,6 +480,12 @@ class MessagesView extends React.Component {
       }
     }
 
+    if (nextProps.topic && nextProps.sync?.revoked.has(nextProps.topic)) {
+      Object.assign(nextState, {
+        pins: [], reply: null, contentToEdit: null, imagePostview: null, videoPostview: null,
+        imagePreview: null, videoPreview: null, docPreview: null, onlineSubs: []
+      });
+    }
     if (nextProps.acs) {
       if (nextProps.acs.isWriter() != prevState.isWriter) {
         nextState.isWriter = !prevState.isWriter;
@@ -536,27 +533,19 @@ class MessagesView extends React.Component {
   }
 
   subscribe(topic) {
-    if (topic.isSubscribed() || !this.props.ready) {
+    if (!this.props.ready || !this.props.sync) {
       return;
     }
-
-    // Is this a new topic?
-    const newTopic = (this.props.newTopicParams && this.props.newTopicParams._topicName == this.props.topic);
-    // Don't request the tags. They are useless unless the user
-    // is the owner and is editing the topic.
-    let getQuery = topic.startMetaQuery().withLaterDesc().withLaterSub().withAux();
-    if (this.state.isReader || newTopic) {
-      // Reading is either permitted or we don't know because it's a new topic. Ask for messages.
-      getQuery = getQuery.withLaterData(MESSAGES_PAGE);
-      if (this.state.isReader) {
-        getQuery = getQuery.withLaterDel();
-      }
-      // And show "loading" spinner.
-      this.setState({ fetchingMessages: true });
+    const newTopic = this.props.newTopicParams?._topicName === this.props.topic;
+    if (!newTopic) {
+      this.props.sync.open(topic)?.then(() => {
+        if (this.props.sync?.current === topic && topic.isSubscribed()) {
+          this.props.onNewTopicCreated(topic.name, topic.name);
+        }
+      });
+      return;
     }
-
-    const setQuery = newTopic ? this.props.newTopicParams : undefined;
-    topic.subscribe(getQuery.build(), setQuery)
+    topic.subscribe(undefined, this.props.newTopicParams)
       .then(ctrl => {
         if (ctrl.code == 303) {
           // Redirect to another topic requested.
@@ -569,6 +558,7 @@ class MessagesView extends React.Component {
         if (this.state.deleted) {
           this.setState({deleted: false});
         }
+        this.props.sync.open(topic);
         this.props.onNewTopicCreated(this.props.topic, ctrl.topic);
         // Only call invitations are disposable. The outbox owns all reliable retries.
         const discard = [];
@@ -580,11 +570,6 @@ class MessagesView extends React.Component {
         discard.forEach(seq => topic.flushMessage(seq));
       })
       .catch(err => {
-        if (!newTopic && err.code >= 500 && this.props.onTopicUnavailable) {
-          this.setState({fetchingMessages: false});
-          this.props.onTopicUnavailable(topic.name);
-          return;
-        }
         console.error("Failed subscription to", this.state.topic, err);
         this.props.onError(err.message, 'err');
         const blankState = MessagesView.getDerivedStateFromProps({}, {});
@@ -599,29 +584,25 @@ class MessagesView extends React.Component {
     }
 
     const oldTopic = this.props.tinode.getTopic(oldTopicName);
-    if (oldTopic && oldTopic.isSubscribed()) {
-      oldTopic.leave(false)
-        .catch(_ => { /* do nothing here */ })
-        .finally(_ => {
-          // We don't care if the request succeeded or failed.
-          // The topic is dead regardless.
-          this.setState({fetchingMessages: false});
-          oldTopic.onData = undefined;
-          oldTopic.onAllMessagesReceived = undefined;
-          oldTopic.onInfo = undefined;
-          oldTopic.onMetaDesc = undefined;
-          oldTopic.onSubsUpdated = undefined;
-          oldTopic.onPres = undefined;
-          oldTopic.onAuxUpdated = undefined;
-        });
+    if (this.props.sync?.current === oldTopic) {
+      this.props.sync.release();
+    }
+    // Clear callbacks before waiting for a leave response. A later re-open
+    // may already have installed a different set by the time it arrives.
+    oldTopic.onData = oldTopic.onAllMessagesReceived = oldTopic.onInfo = undefined;
+    oldTopic.onMetaDesc = oldTopic.onSubsUpdated = oldTopic.onPres = oldTopic.onAuxUpdated = undefined;
+    if (oldTopic.isSubscribed()) {
+      oldTopic.leave(false).catch(() => {});
     }
   }
 
   // Don't use React.createRef as the ref.current is not available in componentDidMount in this component.
   handleScrollReference(node) {
+    this.messagesScroller?.removeEventListener('scroll', this.handleScrollEvent);
+    this.messagesScroller = node;
+    this.cancelReads();
     if (node) {
       node.addEventListener('scroll', this.handleScrollEvent);
-      this.messagesScroller = node;
       this.messagesScroller.scrollTop = this.messagesScroller.scrollHeight -
         this.state.scrollPosition - this.messagesScroller.offsetHeight;
     }
@@ -636,26 +617,15 @@ class MessagesView extends React.Component {
       showGoToLastButton: (pos > SHOW_GO_TO_LAST_DIST) && (pos < this.state.scrollPosition),
     });
 
-    if (this.state.fetchingMessages || this.processingScrollEvent) {
-      return;
-    }
-
-    if (event.target.scrollTop <= FETCH_PAGE_TRIGGER) {
-      const topic = this.props.tinode.getTopic(this.state.topic);
-      if (topic && topic.isSubscribed()) {
-        this.processingScrollEvent = true;
-        const {min, max} = this.getVisibleMessageRange(event.target.getBoundingClientRect());
-        const gaps = topic.msgHasMoreMessages(min, max, false);
-        if (gaps.length > 0) {
-          this.setState({fetchingMessages: true}, _ => {
-            topic.getMessagesPage(MESSAGES_PAGE, gaps, min, max)
-              .catch(err => this.props.onError(err.message, 'err'))
-              .finally(_ => this.setState({fetchingMessages: false}));
-            });
-        }
+    this.updateReads();
+    const sync = this.props.sync;
+    const topic = sync?.current;
+    if (topic && event.target.scrollTop <= FETCH_PAGE_TRIGGER && topic.isSubscribed()) {
+      const win = sync.window(topic);
+      if (win.start > 1 && win.state === 'idle') {
+        sync.request(topic, false, MESSAGES_PAGE);
       }
     }
-    this.processingScrollEvent = false;
   }
 
   /* Mount drag and drop events */
@@ -706,74 +676,6 @@ class MessagesView extends React.Component {
     }
   }
 
-  postReadNotification(seq) {
-    // Ignore notifications if the app is invisible or topic is not yet available.
-    if (!this.props.applicationVisible || !this.state.topic) {
-      return;
-    }
-
-    // Set up the timer if it's not running already.
-    if (!this.readNotificationTimer) {
-      this.readNotificationTimer = setInterval(_ => {
-        if (this.readNotificationQueue.length == 0) {
-          // Shut down the timer if the queue is empty.
-          clearInterval(this.readNotificationTimer);
-          this.readNotificationTimer = null;
-          return;
-        }
-
-        let seq = -1;
-        while (this.readNotificationQueue.length > 0) {
-          const n = this.readNotificationQueue[0];
-          if (n.topicName != this.state.topic) {
-            // Topic has changed. Drop the notification.
-            this.readNotificationQueue.shift();
-            continue;
-          }
-
-          const now = new Date();
-          if (n.sendAt <= now) {
-            // Remove expired notification from queue.
-            this.readNotificationQueue.shift();
-            if (n.seq == 0 || Tinode.isServerAssignedSeq(n.seq)) {
-              seq = Math.max(seq, n.seq);
-            }
-          } else {
-            break;
-          }
-        }
-
-        // Send only one notification for the whole batch of messages.
-        if (seq >= 0) {
-          const topic = this.props.tinode.getTopic(this.state.topic);
-          if (topic) {
-            try {
-              topic.noteRead(seq);
-            } catch (err) {
-              console.error("Failed to send read notification", err);
-            }
-          }
-        }
-      }, NOTIFICATION_EXEC_INTERVAL);
-    }
-
-    const now = new Date();
-    this.readNotificationQueue.push({
-      topicName: this.state.topic,
-      seq: seq,
-      sendAt: now.setMilliseconds(now.getMilliseconds() + READ_DELAY)
-    });
-  }
-
-  // Clear notification queue and timer.
-  clearNotificationQueue() {
-    this.readNotificationQueue = [];
-    if (this.readNotificationTimer) {
-      clearInterval(this.readNotificationTimer);
-      this.readNotificationTimer = null;
-    }
-  }
-
   handleSubsUpdated() {
     if (this.state.topic) {
       const subs = [];
@@ -807,7 +709,7 @@ class MessagesView extends React.Component {
     if (!msg) {
       // msg could be null if one or more messages were deleted.
       // Updating state to force redraw.
-      this.setState({latestClearId: topic.maxClearId()});
+      this.setState({latestClearId: topic.maxClearId(), maxSeqId: topic.maxMsgSeq(), minSeqId: topic.minMsgSeq()});
       return;
     }
 
@@ -830,23 +732,10 @@ class MessagesView extends React.Component {
       }
     });
 
-    // Aknowledge messages except own messages. They are
-    // automatically assumed to be read and recived.
-    const status = topic.msgStatus(msg, true);
-    if (status >= Tinode.MESSAGE_STATUS_SENT && msg.from != this.props.myUserId) {
-      this.postReadNotification(msg.seq);
-    }
   }
 
   handleAllMessagesReceived(count) {
-    this.setState({fetchingMessages: false});
-    if (!count) {
-      // All messages received. Nothing left to receive.
-      const topic = this.props.tinode.getTopic(this.state.topic);
-      if (topic) {
-        // Send read notification for the absolute last message.
-        this.postReadNotification(topic.seq);
-      }
+    if (!count || !this.state.topic) {
       return;
     }
 
@@ -1741,7 +1630,7 @@ class MessagesView extends React.Component {
                 userIsAdmin={this.state.isAdmin}
                 pinned={this.state.pins.includes(msg.seq)}
                 viewportWidth={this.props.viewportWidth}  // Used by `formatter`.
-                showContextMenu={this.handleShowMessageContextMenu}
+                showContextMenu={topic._revoked ? null : this.handleShowMessageContextMenu}
                 onExpandMedia={this.handleExpandMedia}
                 onFormResponse={this.handleFormResponse}
                 onCancelUpload={this.handleCancelUpload}
@@ -1786,19 +1675,32 @@ class MessagesView extends React.Component {
         const titleClass = 'panel-title' + (this.state.deleted ? ' deleted' : '');
         const darkModeClass = this.props.colorSchema == 'dark' ? 'dark' : '';
 
+        const win = this.props.sync?.windows.get(topic.name);
+        const syncError = win?.state === 'error' || this.props.sync?.meError;
         let messagesComponent = (
           <>
+            {topic._revoked ?
+              <div role="alert" className="sync-alert" data-testid="topic-revoked">
+                <FormattedMessage id="topic_revoked" defaultMessage="You are no longer in this conversation" />
+              </div> : syncError ?
+              <div role="alert" className="sync-alert">
+                <FormattedMessage id="sync_error" defaultMessage="Could not sync messages" />
+                <button type="button" onClick={() => this.props.sync.reconcile()}>
+                  <FormattedMessage id="outbox_retry" defaultMessage="Retry" />
+                </button>
+              </div> : null}
             <div id="messages-container" className={darkModeClass}>
               <button id="go-to-latest" className={'action-button' + (this.state.showGoToLastButton ? '' : ' hidden')}
                 onClick={this.goToLatestMessage}>
                 <i className="material-icons">arrow_downward</i>
               </button>
-              <div id="messages-panel" ref={this.handleScrollReference}>
+              <div id="messages-panel" ref={this.handleScrollReference} data-testid="msg-list"
+                data-synced-to={win?.syncedTo || 0} data-sync-state={syncError ? 'error' : win?.state || 'idle'}>
                 <ul id="scroller" className={chatBoxClass}>
                   {messageNodes}
                 </ul>
               </div>
-              {!this.state.isReader ?
+              {!topic._revoked && !this.state.isReader ?
               <div id="write-only-background">
                 {this.state.readingBlocked ?
                 <div id="write-only-note">
@@ -1824,7 +1726,7 @@ class MessagesView extends React.Component {
                 tinode={this.props.tinode}
                 topicName={this.state.topic}
                 noInput={!!this.props.forwardMessage}
-                disabled={!this.state.isWriter || this.state.deleted}
+                disabled={topic._revoked || !this.state.isWriter || this.state.deleted}
                 reply={this.state.reply}
                 initMessage={this.state.contentToEdit}
                 sendOnEnter={this.props.sendOnEnter}

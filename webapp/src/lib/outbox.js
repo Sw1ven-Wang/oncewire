@@ -59,6 +59,7 @@ export default class Outbox {
     this.entries = new Map();
     this.selectedTopic = selectedTopic;
     this.recoveries = new Map();
+    this.revoked = new Set();
   }
 
   active() {
@@ -67,13 +68,14 @@ export default class Outbox {
 
   close() {
     this.closed = true;
+    this.sync?.close();
     this.cancelRecovery();
     this.entries.forEach(entry => clearTimeout(entry.timer));
     this.entries.clear();
   }
 
   async enqueue(topic, pub, id = clientId()) {
-    if (!this.active()) {
+    if (!this.active() || this.revoked.has(topic.name)) {
       throw new Error('Session ended');
     }
     const payload = JSON.stringify({content: pub.content, head: {...pub.head, [CMID]: id}});
@@ -126,16 +128,14 @@ export default class Outbox {
   }
 
   onTerm(name) {
-    const needed = () => this.active() && this.client.isAuthenticated() &&
+    const needed = () => !this.revoked.has(name) && this.active() && this.client.isAuthenticated() &&
       (name === 'me' || this.selectedTopic() === name || [...this.entries.values()].some(e =>
         e.row.topic === name && !e.row.failed && !e.removed));
     if (!needed() || this.recoveries.has(name)) {
       return;
     }
-    // Freeze the history cursor now. A late echo during backoff must
-    // not move the lower bound past messages missed during failover.
     const topic = this.client.getTopic(name);
-    const since = topic.maxMsgSeq() + 1;
+    this.sync?.interrupted(topic);
     const task = {};
     this.recoveries.set(name, task);
     this.entries.forEach(entry => {
@@ -159,13 +159,10 @@ export default class Outbox {
         return;
       }
       try {
-        const query = topic.startMetaQuery().withLaterSub();
-        if (name === 'me') {
-          query.withDesc().withTags().withCred();
-        } else {
-          query.withLaterDesc().withAux().withData(since, undefined, 100).withLaterDel();
-        }
-        await topic.subscribe(query.build());
+        // Background senders need an attachment only. The selected topic
+        // reconciles from its own continuous cursor after reattachment.
+        await topic.subscribe(name === 'me' ?
+          topic.startMetaQuery().withSub().withDesc().withTags().withCred().build() : undefined);
         if (!topic.isSubscribed()) {
           throw new Error('Subscription not established');
         }
@@ -175,16 +172,39 @@ export default class Outbox {
             retry(attempt + 1);
           } else {
             this.recoveries.delete(name);
+            this.sync?.unavailable(topic, err);
           }
         }
         return;
       }
       if (this.recoveries.get(name) === task) {
         this.recoveries.delete(name);
+        this.sync?.rejoined(topic);
         await this.resume(name).catch(this.report);
       }
     };
     retry(0);
+  }
+
+  revoke(name) {
+    this.revoked.add(name);
+    clearTimeout(this.recoveries.get(name)?.timer);
+    this.recoveries.delete(name);
+    return Promise.all([...this.entries.values()].filter(e => e.row.topic === name)
+      .map(entry => this.failRevoked(entry)));
+  }
+
+  failRevoked(entry) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    entry.row.revoked = entry.row.failed = entry.draft._failed = entry.draft._fatal = true;
+    entry.draft._retry = undefined;
+    entry.topic.onData?.();
+    return update(entry.row, row => {
+      row.revoked = row.failed = true;
+      row.until = 0;
+      return true;
+    }).catch(this.report);
   }
 
   track(row, initial = false) {
@@ -203,10 +223,15 @@ export default class Outbox {
         _fatal: row.failed, _failed: !initial, _reupload: row.reupload});
       entry = {topic, draft, row};
       this.entries.set(k, entry);
-      draft._retry = () => this.run(entry, true);
+      if (!row.revoked) {
+        draft._retry = () => this.run(entry, true);
+      }
       draft._discard = () => this.remove(row);
       draft._confirmed = () => this.remove(row);
       topic.onData?.();
+    }
+    if (this.revoked.has(row.topic)) {
+      return this.failRevoked(entry);
     }
     if (!entry.flight && !entry.timer && !row.failed && row.attempts <= this.retries) {
       if (initial) {
@@ -263,7 +288,7 @@ export default class Outbox {
   }
 
   run(entry, manual = false) {
-    if (entry.flight || entry.removed || !this.active()) {
+    if (entry.flight || entry.removed || entry.row.revoked || this.revoked.has(entry.row.topic) || !this.active()) {
       return entry.flight;
     }
     clearTimeout(entry.timer);
@@ -284,7 +309,7 @@ export default class Outbox {
   }
 
   async attempt(entry, manual, locked = false) {
-    if (!this.active() || entry.removed) {
+    if (!this.active() || entry.removed || this.revoked.has(entry.row.topic)) {
       return;
     }
     const {topic, draft} = entry;
@@ -298,7 +323,8 @@ export default class Outbox {
     }
     let claimed = false;
     const row = await update(entry.row, current => {
-      if ((!locked && current.until > Date.now()) || (!manual && (current.failed || current.attempts > this.retries))) {
+      if (current.revoked || (!locked && current.until > Date.now()) ||
+          (!manual && (current.failed || current.attempts > this.retries))) {
         return false;
       }
       current.attempts++;
@@ -313,6 +339,9 @@ export default class Outbox {
     }
     entry.row = row;
     if (!claimed) {
+      if (row.revoked) {
+        draft._retry = undefined;
+      }
       draft._fatal = row.failed;
       draft._reupload = row.reupload;
       draft._failed = true;
@@ -322,13 +351,14 @@ export default class Outbox {
     draft._failed = draft._fatal = draft._reupload = false;
     topic.onData?.();
     try {
-      if (!this.active() || entry.removed) {
+      if (!this.active() || entry.removed || this.revoked.has(entry.row.topic)) {
         throw new Error('Session ended');
       }
       if (!topic.isSubscribed()) {
-        await topic.subscribe(topic.startMetaQuery().withLaterDesc().withLaterSub().withLaterData(24).build());
+        await topic.subscribe();
+        this.sync?.rejoined(topic);
       }
-      if (!this.active() || entry.removed || !this.client.isAuthenticated() || Date.now() >= row.until - this.timeout) {
+      if (!this.active() || entry.removed || this.revoked.has(row.topic) || !this.client.isAuthenticated() || Date.now() >= row.until - this.timeout) {
         throw new Error('Session or claim expired');
       }
       if (!topic.isClientMessageConfirmed(row.id)) {
@@ -349,6 +379,16 @@ export default class Outbox {
       }
       if (topic.isClientMessageConfirmed(row.id)) {
         return this.remove(row);
+      }
+      if (this.revoked.has(row.topic)) {
+        return this.failRevoked(entry);
+      }
+      if (err.code === 403 || err.code === 404) {
+        if (!topic.isSubscribed() && this.sync) {
+          this.sync.revoke(topic);
+          return;
+        }
+        this.sync?.request(topic, true);
       }
       draft._failed = true;
       draft._fatal = definiteFailure(err);

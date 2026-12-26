@@ -1,0 +1,410 @@
+// One volatile history window per topic. Neither "read" nor the largest seen
+// sequence number is a completeness cursor. All ranges are half open.
+const PAGE = 100;
+const jitter = ms => ms * (0.8 + Math.random() * 0.4);
+
+export class WorkQueue {
+  constructor(limit = 2) {
+    this.limit = limit;
+    this.waiting = [];
+    this.running = 0;
+  }
+
+  add(work, priority = false) {
+    return new Promise((resolve, reject) => {
+      this.waiting[priority ? 'unshift' : 'push']({work, resolve, reject});
+      this.next();
+    });
+  }
+
+  next() {
+    if (!this.waiting.length || this.running >= this.limit) {
+      return;
+    }
+    const {work, resolve, reject} = this.waiting.shift();
+    this.running++;
+    Promise.resolve().then(work).then(resolve, reject).finally(() => {
+      this.running--;
+      this.next();
+    });
+  }
+}
+
+// getMessagesPage recalculates *all* gaps after a local DB lookup. It cannot
+// preserve a bounded request or distinguish an early ctrl from a completed page.
+// Count raw packets before SDK cache dedup (an earlier partial page can overlap).
+export async function fetchRange(topic, low, hi, timeout = 5000) {
+  const seen = new Set();
+  let count, expected, complete, timer;
+  // The SDK resolves getMeta by request ID. With r2 a live packet in the
+  // queried interval cannot stand in for a different, delayed history row.
+  const received = () => expected ? expected.every(seq => seen.has(seq)) : seen.size >= count;
+  const observe = data => {
+    if (data.seq >= low && data.seq < hi) {
+      seen.add(data.seq);
+      if (received()) {
+        complete?.();
+      }
+    }
+  };
+  topic.onHistoryData = observe;
+  try {
+    const ctrl = await topic.getMeta(topic.startMetaQuery().withData(low, hi, PAGE).build());
+    count = ctrl.code === 204 ? 0 : ctrl.params?.count;
+    if (ctrl.code < 200 || ctrl.code >= 300 || !Number.isInteger(count) || count < 0 ||
+        count > hi - low || hi - low > PAGE) {
+      throw new Error('Invalid data response');
+    }
+    expected = ctrl.params?.seqs;
+    if (expected !== undefined && (!Array.isArray(expected) || expected.length !== count ||
+        new Set(expected).size !== count || expected.some(n => !Number.isInteger(n) || n < low || n >= hi))) {
+      throw new Error('Invalid history sequences');
+    }
+    if (!received()) {
+      await new Promise((resolve, reject) => {
+        complete = resolve;
+        timer = setTimeout(() => reject(new Error('Incomplete history page')), timeout);
+      });
+    }
+    return {count, expected};
+  } finally {
+    clearTimeout(timer);
+    if (topic.onHistoryData === observe) {
+      topic.onHistoryData = null;
+    }
+  }
+}
+
+export class HistoryWindow {
+  constructor(topic) {
+    this.topic = topic;
+    this.start = null;
+    this.syncedTo = 0;
+    this.hidden = new Set();
+    this.revision = 0;
+    this.state = 'idle';
+  }
+
+  invalidate() {
+    this.revision++;
+    this.hidden.clear();
+    this.syncedTo = (this.start || 1) - 1;
+  }
+
+  // Rely on the SDK's sorted message and deletion ranges, clipping to the
+  // requested window. Local draft IDs and older, unloaded history don't count.
+  gap(low, hi) {
+    if (low >= hi) {
+      return null;
+    }
+    for (const gap of this.topic.msgHasMoreMessages(low, hi, true)) {
+      let from = Math.max(low, gap.low);
+      const end = Math.min(hi, gap.hi);
+      while (from < end && this.hidden.has(from)) {
+        from++;
+      }
+      if (from < end) {
+        let to = from + 1;
+        while (to < end && to - from < PAGE && !this.hidden.has(to)) {
+          to++;
+        }
+        return [from, to];
+      }
+    }
+    return null;
+  }
+
+  async fill(active, changed, older = 0) {
+    const topic = this.topic;
+    if (this.start === null) {
+      this.start = Math.max(1, (topic.seq || 0) - PAGE + 1);
+      this.syncedTo = this.start - 1;
+    }
+    if (older) {
+      this.start = Math.max(1, this.start - older);
+      this.syncedTo = this.start - 1;
+    }
+    while (active()) {
+      const high = (topic.seq || 0) + 1;
+      const range = this.gap(this.syncedTo + 1, high);
+      this.syncedTo = range ? range[0] - 1 : high - 1;
+      if (!range) {
+        return;
+      }
+      const [from, to] = range;
+      const revision = this.revision;
+      const {count, expected} = await fetchRange(topic, from, to);
+      // A late page from before a deletion or rejoin cannot certify new gaps.
+      if (!active() || this.revision !== revision) {
+        return;
+      }
+      // With a full page every sequence must be accounted for. A shorter
+      // complete response proves remaining holes invisible for this membership.
+      if (count < PAGE) {
+        for (let seq = from; seq < to; seq++) {
+          if (!topic.findMessage(seq) && !expected?.includes(seq)) {
+            this.hidden.add(seq);
+          }
+        }
+      }
+      if (this.gap(from, to)) {
+        throw new Error('No history progress');
+      }
+      this.syncedTo = to - 1;
+      changed();
+    }
+  }
+}
+
+export default class HistorySync {
+  constructor(client, outbox, changed) {
+    this.client = client;
+    this.outbox = outbox;
+    this.changed = changed;
+    this.queue = new WorkQueue();
+    this.windows = new Map();
+    this.revoked = new Set();
+    this.periodic();
+  }
+
+  window(topic) {
+    if (!this.windows.has(topic.name)) {
+      this.windows.set(topic.name, new HistoryWindow(topic));
+    }
+    return this.windows.get(topic.name);
+  }
+
+  periodic() {
+    this.timer = setTimeout(() => {
+      if (!document.hidden) {
+        this.reconcile();
+      }
+      this.periodic();
+    }, jitter(60000));
+  }
+
+  reconcile() {
+    if (this.closed || !this.client.isAuthenticated()) {
+      return;
+    }
+    const me = this.client.getMeTopic();
+    if (!me.isSubscribed()) {
+      this.outbox.onTerm('me');
+    } else {
+      this.refreshCounts();
+    }
+    if (this.current) {
+      this.request(this.current, true);
+    }
+  }
+
+  // Coalesce message bursts, read receipts and deletes. me.sub contains
+  // authoritative counts even for chats whose bodies were never fetched.
+  refreshCounts() {
+    if (this.closed || this.countTimer) {
+      return;
+    }
+    this.countTimer = setTimeout(async () => {
+      this.countTimer = null;
+      const me = this.client.getMeTopic();
+      if (me.isSubscribed()) {
+        try {
+          await me.getMeta(me.startMetaQuery().withSub().build());
+        } catch {
+          // The next foreground reconciliation retries the snapshot.
+        }
+      }
+    }, 300);
+  }
+
+  open(topic) {
+    if (this.current !== topic) {
+      this.release();
+      this.current = topic;
+    }
+    return this.request(topic, true);
+  }
+
+  release() {
+    const win = this.current && this.windows.get(this.current.name);
+    if (win) {
+      clearTimeout(win.retry);
+      win.state = 'idle';
+      win.failures = 0;
+    }
+    this.current = null;
+  }
+
+  close() {
+    this.closed = true;
+    this.release();
+    clearTimeout(this.timer);
+    clearTimeout(this.countTimer);
+    this.windows.clear();
+  }
+
+  revoke(topic) {
+    if (this.closed || this.revoked.has(topic.name)) {
+      return;
+    }
+    this.revoked.add(topic.name);
+    const win = this.windows.get(topic.name);
+    clearTimeout(win?.retry);
+    this.windows.delete(topic.name);
+    topic.clearHistory();
+    this.outbox.revoke(topic.name);
+    this.refreshCounts();
+    this.changed();
+  }
+
+  access(topic, acs) {
+    if (!acs || this.closed || !topic.isCommType()) {
+      return;
+    }
+    if (!acs.isReader('given') || !acs.isJoiner('given') ||
+        (this.windows.has(topic.name) && (!acs.isReader() || !acs.isJoiner()))) {
+      this.revoke(topic);
+    } else if (acs.isReader() && acs.isJoiner() && this.revoked.delete(topic.name)) {
+      topic._revoked = false;
+      topic._deleted = false;
+      this.outbox.revoked.delete(topic.name);
+      if (topic === this.current) {
+        this.open(topic);
+      }
+      this.changed();
+    }
+  }
+
+  interrupted(topic) {
+    if (topic === this.current) {
+      const win = this.window(topic);
+      win.state = 'syncing';
+      win.invalidate();
+      this.changed();
+    }
+  }
+
+  rejoined(topic) {
+    if (topic === this.current) {
+      this.request(topic, true);
+    } else if (topic.name === 'me') {
+      this.meError = false;
+      this.changed();
+    }
+  }
+
+  unavailable(topic, err) {
+    if (topic.name === 'me') {
+      this.meError = true;
+    } else if (err.code === 403 || err.code === 404) {
+      this.revoke(topic);
+    } else if (topic === this.current) {
+      this.window(topic).state = 'error';
+    }
+    this.changed();
+  }
+
+  notify(topic) {
+    if (topic !== this.current || topic._revoked || this.closed) {
+      return;
+    }
+    const win = this.window(topic);
+    if (win.flight || win.retry || this.outbox.recoveries.has(topic.name)) {
+      return;
+    }
+    if (win.state === 'error') {
+      this.request(topic, true);
+    } else if (win.start !== null && topic.seq === win.syncedTo + 1 && topic.findMessage(topic.seq)) {
+      win.syncedTo++;
+      this.changed();
+    } else if (topic.seq > win.syncedTo) {
+      this.request(topic);
+    }
+  }
+
+  async metadata(topic) {
+    // A sub ack does not imply its bundled metadata has arrived. Always ask
+    // separately for the upper bound, including background outbox attachments.
+    await topic.getMeta(topic.startMetaQuery().withDesc().build());
+    if (topic === this.current && !topic._revoked && !this.closed) {
+      await topic.getMeta(topic.startMetaQuery().withSub().withAux().withDel(topic.maxClearId() + 1).build());
+    }
+  }
+
+  request(topic, metadata = false, older = 0) {
+    if (this.closed || topic !== this.current || topic._revoked ||
+        this.outbox.recoveries.has(topic.name) || !this.client.isAuthenticated()) {
+      return;
+    }
+    const win = this.window(topic);
+    if (win.flight) {
+      win.again = win.again || metadata;
+      win.older = Math.max(win.older || 0, older);
+      return win.flight;
+    }
+    const active = () => !this.closed && this.current === topic && this.windows.get(topic.name) === win &&
+      this.client.isAuthenticated() && !topic._revoked && !this.outbox.recoveries.has(topic.name);
+    clearTimeout(win.retry);
+    win.retry = null;
+    win.state = 'syncing';
+    win.flight = this.queue.add(async () => {
+      if (!active()) {
+        return;
+      }
+      const joining = !topic.isSubscribed();
+      if (joining) {
+        win.invalidate();
+        await topic.subscribe();
+        if (!topic.isSubscribed()) {
+          throw new Error('Not attached');
+        }
+      }
+      if (active() && (joining || metadata)) {
+        await this.metadata(topic);
+      }
+      if (active() && topic.isSubscribed()) {
+        await win.fill(() => active() && topic.isSubscribed(), () => {
+          topic.onData?.();
+          this.changed();
+        }, older);
+      }
+      if (active()) {
+        win.state = 'idle';
+        win.failures = 0;
+        if (joining) {
+          this.outbox.resume(topic.name).catch(this.outbox.report);
+        }
+      }
+    }, true).catch(err => {
+      if (!active()) {
+        return;
+      }
+      if (err.code === 403 || err.code === 404) {
+        this.revoke(topic);
+        return;
+      }
+      if (err.code === 409) {
+        topic._resetSub();
+      }
+      win.failures = (win.failures || 0) + 1;
+      if (win.failures <= 3) {
+        win.retry = setTimeout(() => this.request(topic, true), jitter(500 * 2 ** (win.failures - 1)));
+      } else {
+        win.state = 'error';
+        win.failures = 0;
+      }
+    }).finally(() => {
+      win.flight = null;
+      if (active()) {
+        this.changed();
+        const again = win.again, earlier = win.older;
+        win.again = win.older = 0;
+        if (!win.retry && win.state !== 'error' && (again || earlier || topic.seq > win.syncedTo)) {
+          this.request(topic, again, earlier);
+        }
+      }
+    });
+    this.changed();
+    return win.flight;
+  }
+}

@@ -214,3 +214,42 @@ test('if catch-up fails after a retained join, recovery must retry the query', a
   expect(client.getMeta).toHaveBeenCalledTimes(2);
   expect(topic.isSubscribed()).toBe(true);
 });
+
+test.each([503, 504])('failed leave %i forces the next open to resubscribe', async code => {
+  client.leave = jest.fn().mockRejectedValue({code});
+  await expect(topic.leave(false)).rejects.toMatchObject({code});
+  expect(topic.isSubscribed()).toBe(false);
+  client.subscribe = jest.fn().mockResolvedValue({code: 200, topic: topic.name});
+  await topic.subscribe();
+  expect(client.subscribe).toHaveBeenCalledTimes(1);
+});
+
+test('read never follows a send, push, zero or a stale device snapshot', () => {
+  client.note = jest.fn();
+  topic.read = 5;
+  topic._routeData({...data});
+  topic._updateReceived(12, 'usrMe');
+  topic.noteRead(0);
+  topic.noteRead();
+  expect(topic.read).toBe(5);
+  expect(client.note).not.toHaveBeenCalled();
+  topic._processMetaDesc({seq: 100, read: 90, unread: 4});
+  client.getMeTopic()._processMetaSubs([{topic: topic.name, seq: 100, read: 50, unread: 49}]);
+  expect(topic.read).toBe(90);
+  expect(topic.unread).toBe(4);
+  client.getMeTopic()._processMetaSubs([{topic: topic.name, seq: 100, read: 90, unread: 0}]);
+  expect(topic.unread).toBe(0);
+  topic.noteRead(50);
+  expect(client.note).not.toHaveBeenCalled();
+});
+
+test('205 evicted without unsub still invalidates read permission', async () => {
+  client.onTopicRevoked = jest.fn(t => t.clearHistory());
+  topic._routeData({...data});
+  client._connection.onMessage(JSON.stringify({ctrl: {code: 205, text: 'evicted',
+    topic: topic.name, params: {unsub: false}}}));
+  await jest.advanceTimersByTimeAsync(1);
+  expect(topic.isSubscribed()).toBe(false);
+  expect(messages()).toHaveLength(0);
+  expect(client.onTopicRevoked).toHaveBeenCalledWith(topic);
+});

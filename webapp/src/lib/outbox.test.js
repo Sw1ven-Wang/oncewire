@@ -224,7 +224,7 @@ test('term reattaches only me, the open topic and pending topics with backoff', 
   await jest.advanceTimersByTimeAsync(4000);
   expect(client.subscribe.mock.calls.map(c => c[0]).sort()).toEqual(
     [topic.name, opened.name, 'me', client.subscribe.mock.calls[0][0]].sort());
-  expect(client.subscribe.mock.calls.find(c => c[0] === opened.name)[1].data).toBeTruthy();
+  expect(client.subscribe.mock.calls.find(c => c[0] === opened.name)[1]).toBeUndefined();
   expect(client.getMeTopic().isSubscribed()).toBe(true);
   expect(topic.isSubscribed()).toBe(true);
   expect(opened.isSubscribed()).toBe(true);
@@ -259,7 +259,7 @@ test.each(['reconnect', 'term'])('%s gives exhausted pending messages just one n
   expect(entry.row.id).toBe(id);
 });
 
-test('term keeps pre-failover history cursor and stops retrying when the topic is closed', async () => {
+test('term delegates history recovery and stops retrying when the topic is closed', async () => {
   const {box, client, topic} = setup();
   box.selectedTopic = () => topic.name;
   topic._routeData({seq: 3, content: 'before', from: 'usrOther', ts: new Date()});
@@ -268,7 +268,7 @@ test('term keeps pre-failover history cursor and stops retrying when the topic i
   box.onTerm(topic.name);
   topic._routeData({seq: 6, content: 'late', from: 'usrOther', ts: new Date()});
   await jest.advanceTimersByTimeAsync(400);
-  expect(client.subscribe.mock.calls[0][1].data.since).toBe(4);
+  expect(client.subscribe.mock.calls[0][1]).toBeUndefined();
   box.selectedTopic = () => null;
   await jest.advanceTimersByTimeAsync(30000);
   expect(client.subscribe).toHaveBeenCalledTimes(1);
@@ -285,4 +285,22 @@ test('reattachment retries are bounded and logout cancels delayed attempts', asy
   box.close();
   await jest.advanceTimersByTimeAsync(60000);
   expect(client.subscribe).toHaveBeenCalledTimes(7);
+});
+
+test('revocation stops pending retries and persists a copyable failure', async () => {
+  const {box, topic, client} = setup();
+  await box.enqueue(topic, msg, id);
+  await first(box).flight;
+  const retry = first(box).draft._retry;
+  topic.clearHistory();
+  await box.revoke(topic.name);
+  await retry();
+  await jest.advanceTimersByTimeAsync(20000);
+  expect(client.publishMessage).toHaveBeenCalledTimes(1);
+  expect(topic.getClientMessage(id)).toMatchObject({_fatal: true, content: 'hello'});
+  box.close();
+  const next = setup();
+  await next.box.restore();
+  expect(first(next.box).draft._retry).toBeUndefined();
+  expect(first(next.box).draft._fatal).toBe(true);
 });

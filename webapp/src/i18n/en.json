@@ -2022,5 +2022,17 @@
     "defaultMessage": "Attachment missing. Please upload it again.",
     "missing": false,
     "obsolete": false
+  },
+  "sync_error": {
+    "translation": "Could not sync messages",
+    "defaultMessage": "Could not sync messages",
+    "missing": false,
+    "obsolete": false
+  },
+  "topic_revoked": {
+    "translation": "You are no longer in this conversation",
+    "defaultMessage": "You are no longer in this conversation",
+    "missing": false,
+    "obsolete": false
   }
 }

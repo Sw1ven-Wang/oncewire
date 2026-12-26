@@ -618,7 +618,10 @@ export class Tinode {
             const topic = this.#cacheGet('topic', pkt.ctrl.topic);
             if (topic) {
               topic._resetSub();
-              if (pkt.ctrl.params && pkt.ctrl.params.unsub) {
+              // Losing read access also evicts, without necessarily unsubscribing.
+              if (this.onTopicRevoked && topic.isCommType()) {
+                this.onTopicRevoked(topic);
+              } else if (pkt.ctrl.params?.unsub) {
                 topic._gone();
               }
             }
@@ -1817,6 +1820,12 @@ export class Tinode {
           break;
         }
 
+        if (this.onTopicData) {
+          topic._updateReceived(data.seq, data.xfrom);
+          this.onTopicData(topic);
+          this.getMeTopic()._refreshContact('msg', topic);
+          break;
+        }
         if (topic.isSubscribed()) {
           // No need to fetch: topic is already subscribed and got data through normal channel.
           break;
