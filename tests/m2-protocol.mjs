@@ -91,6 +91,22 @@ async function uploadFile(client, topic, bytes, filename = 'att.bin', mime = 'ap
 const results = [];
 const cleanupTopics = [];
 
+// r4：desc 与 me 列表立即应答且不含 unread；计数随后以不带 id 的 meta 单独送达，带同一快照的 seq/read，不含 acs。
+async function withCount(client, topic, name = topic) {
+  const list = topic === 'me', from = client.meta.length;
+  const pick = m => (list ? m?.sub?.find(x => x.topic === name) : m?.desc);
+  const reply = await client.req('get', { topic, what: list ? 'sub' : 'desc' });
+  const first = pick(reply);
+  assert(first, `no ${name} in ${topic} reply`);
+  assert(first.unread === undefined, `r4: first reply must not carry unread, got ${JSON.stringify(first)}`);
+  const count = () => client.meta.slice(from).filter(m => !m.id && m.topic === topic).map(pick).find(x => Number.isInteger(x?.unread));
+  await until(count, 3000, `count packet for ${name}`);
+  const c = count();
+  assert(c.acs === undefined, `count packet must not carry acs: ${JSON.stringify(c)}`);
+  assert(c.seq === first.seq && (c.read || 0) === (first.read || 0), `count snapshot mismatch: ${JSON.stringify(c)} vs seq=${first.seq} read=${first.read}`);
+  return { ...first, unread: c.unread };
+}
+
 async function runCase(id, name, fn) {
   const t0 = performance.now();
   try {
@@ -156,7 +172,7 @@ await runCase('P_T06_offline_1000_plus_100_gaps', 'T06 协议：离线积压 100
   try {
     const subRes = await bob2.sub(g, { get: { what: 'desc del' } });
     assert(subRes.code === 200, `bob2 sub failed: ${JSON.stringify(subRes)}`);
-    const descMeta = await bob2.req('get', { topic: g, what: 'desc' });
+    const descMeta = { desc: await withCount(bob2, g) };
     const descSeq = descMeta.desc?.seq;
     const descUnread = descMeta.desc?.unread;
     assert(descSeq === 1005, `expected desc.seq=1005, got ${descSeq}`);
@@ -230,7 +246,7 @@ await runCase('P_T06_offline_1000_plus_100_gaps', 'T06 协议：离线积压 100
     for (const d of bob2.data) {
       if (d.topic === g) seen.set(d.seq, d);
     }
-    const descAfterLive = await bob2.req('get', { topic: g, what: 'desc' });
+    const descAfterLive = { desc: await withCount(bob2, g) };
     assert(descAfterLive.desc?.seq === maxLiveSeq, `expected final desc.seq=${maxLiveSeq}, got ${descAfterLive.desc?.seq}`);
 
     // Verify unread cap at 1000 (now >1000 visible unread messages!)
@@ -300,8 +316,7 @@ await runCase('P_T07_read_monotonic_concurrent_and_unread', 'T07 协议：两设
 
     // Device 2 sees read sync & unread=30
     await until(() => bobDev2.info.some(i => i.topic === g && i.what === 'read' && i.seq === 90), 5000, 'dev2 info read=90');
-    const dev2Meta90 = await bobDev2.req('get', { topic: 'me', what: 'sub' });
-    const dev2Sub90 = dev2Meta90.sub?.find(s => s.topic === g);
+    const dev2Sub90 = await withCount(bobDev2, 'me', g);
     assert(dev2Sub90?.read === 90, `dev2 me sub.read expected 90, got ${JSON.stringify(dev2Sub90)}`);
     assert(dev2Sub90?.unread === 30, `dev2 me sub.unread expected 30, got ${JSON.stringify(dev2Sub90)}`);
 
@@ -324,7 +339,7 @@ await runCase('P_T07_read_monotonic_concurrent_and_unread', 'T07 协议：两设
     const ownPub = await bobDev1.pub(g, 'bob-own-msg', { [CMID]: cmid() });
     assert(ownPub.code === 202 && ownPub.params?.seq === 121, `bob own pub failed: ${JSON.stringify(ownPub)}`);
     await sleep(250);
-    const descAfterOwn = await bobDev1.req('get', { topic: g, what: 'desc' });
+    const descAfterOwn = { desc: await withCount(bobDev1, g) };
     assert(descAfterOwn.desc?.read === 110, `own pub illegally advanced read to ${descAfterOwn.desc?.read} (expected 110)`);
     assert(descAfterOwn.desc?.unread === 10, `own pub corrupted unread: expected 10 (111..120), got ${descAfterOwn.desc?.unread}`);
 
@@ -332,14 +347,14 @@ await runCase('P_T07_read_monotonic_concurrent_and_unread', 'T07 协议：两设
     await bobDev1.req('del', { topic: g, what: 'msg', hard: false, delseq: [{ low: 111 }] });
     await alice.req('del', { topic: g, what: 'msg', hard: true, delseq: [{ low: 112 }] });
     await sleep(250);
-    const descAfterDel = await bobDev1.req('get', { topic: g, what: 'desc' });
+    const descAfterDel = { desc: await withCount(bobDev1, g) };
     assert(descAfterDel.desc?.unread === 8, `expected unread=8 after 1 soft + 1 hard delete, got ${descAfterDel.desc?.unread}`);
 
     // Fresh reconnect preserves read=110 and unread=8
     const bobDev3 = await user('bob', BASE);
     try {
       await bobDev3.sub(g);
-      const desc3 = await bobDev3.req('get', { topic: g, what: 'desc' });
+      const desc3 = { desc: await withCount(bobDev3, g) };
       assert(desc3.desc?.read === 110 && desc3.desc?.unread === 8, `reconnected client mismatch: ${JSON.stringify(desc3.desc)}`);
     } finally {
       bobDev3.close();
