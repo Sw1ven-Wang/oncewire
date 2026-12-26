@@ -576,6 +576,7 @@ class InfoView extends React.Component {
 
             onShowAlert={this.props.onShowAlert}
             onDeleteMessages={this.props.onDeleteMessages}
+            onDeleteTopic={this.props.onDeleteTopic}
             onLeaveTopic={this.props.onLeaveTopic}
             onBlockTopic={this.props.onBlockTopic}
             onReportTopic={this.props.onReportTopic}

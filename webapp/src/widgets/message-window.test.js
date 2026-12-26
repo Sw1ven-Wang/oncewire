@@ -36,3 +36,17 @@ test('a viewport away from the end does not start following a new tail', () => {
   list.scroll();
   expect(list.following).toBe(true);
 });
+
+test('a render before the scroll event adopts the new position instead of the old anchor', () => {
+  let top = 10;
+  const list = mount({scrollTop: 500, scrollHeight: 3000}, {
+    dataset: {seq: '50'}, getBoundingClientRect: () => ({top, bottom: top + 70})
+  });
+  list.following = false;
+  list.adjust();
+  list.panel.scrollTop = 540;
+  top = -30;
+  list.getSnapshotBeforeUpdate();
+  list.adjust();
+  expect(list.panel.scrollTop).toBe(540);
+});
