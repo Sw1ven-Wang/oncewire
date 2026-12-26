@@ -269,20 +269,20 @@ func (h *Hub) run() {
 					case dst.clientMsg <- msg:
 					default:
 						if msg.Pub != nil {
-							msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+							msg.reply(ErrServiceUnavailableReply(msg, types.TimeNow()))
 						}
 						logs.Err.Println("hub: topic's broadcast queue is full", dst.name)
 					}
 				} else {
 					if msg.Pub != nil {
-						msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+						msg.reply(ErrServiceUnavailableReply(msg, types.TimeNow()))
 					}
 					logs.Warn.Println("hub: invalid topic category for broadcast", dst.name)
 				}
 			} else if msg.Pub != nil {
 				// A proxy may still consider the client subscribed after master
 				// restart. Keep the publish pending until routing recovers.
-				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+				msg.reply(ErrServiceUnavailableReply(msg, types.TimeNow()))
 			} else if msg.Note == nil {
 				// Topic is unknown or offline.
 				// Note is silently ignored, all other messages are reported as accepted to prevent
@@ -370,7 +370,7 @@ func (h *Hub) run() {
 			topicsdone := make(chan bool)
 			topicCount := 0
 			h.topics.Range(func(_, topic any) bool {
-				topic.(*Topic).exit <- &shutDown{done: topicsdone}
+				topic.(*Topic).exit <- &shutDown{done: topicsdone, reason: StopShutdown}
 				topicCount++
 				return true
 			})
@@ -603,7 +603,12 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 				// Case 1.1.2: requester is NOT the owner or not empty P2P.
 				msg.MetaWhat = constMsgDelTopic
 				msg.sess = sess
-				t.meta <- msg
+				select {
+				case t.meta <- msg:
+				default:
+					// The topic may be waiting for the database, or for this hub.
+					sess.queueOut(ErrServiceUnavailableReply(msg, now))
+				}
 			}
 		} else {
 			// Case 1.2: topic is offline.

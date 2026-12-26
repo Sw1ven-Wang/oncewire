@@ -147,6 +147,9 @@ var globals struct {
 	grpcServer *grpc.Server
 	// Plugins.
 	plugins []Plugin
+	// Limits of new work, nil if disabled.
+	pubLimit *pubLimiter
+	overload *overloadGuard
 	// Runtime statistics communication channel.
 	statsUpdate chan *varUpdate
 	// Users cache communication channel.
@@ -300,6 +303,11 @@ type configType struct {
 	PermanentAccounts bool `json:"permanent_accounts"`
 	// URL path for exposing runtime stats. Disabled if the path is blank.
 	ExpvarPath string `json:"expvar"`
+	// Address:port to serve metrics in Prometheus format at /metrics. Disabled if blank.
+	// It must not be accessible from outside.
+	MetricsListen string `json:"metrics_listen"`
+	// Share of messages, from 0 to 1, whose way through the servers is logged.
+	TracePublish float64 `json:"trace_publish"`
 	// URL path for internal server status. Disabled if the path is blank.
 	ServerStatusPath string `json:"server_status"`
 	// Take IP address of the client from HTTP header 'X-Forwarded-For'.
@@ -339,6 +347,7 @@ type configType struct {
 	AccountGC *accountGcConfig            `json:"acc_gc_config"`
 	Media     *mediaConfig                `json:"media"`
 	WebRTC    json.RawMessage             `json:"webrtc"`
+	Limits    *limitsConfig               `json:"limits"`
 }
 
 func main() {
@@ -692,10 +701,25 @@ func main() {
 		logs.Err.Fatal("Failed to init video calls: %w", err)
 	}
 
+	if err = limitsInit(config.Limits); err != nil {
+		logs.Err.Fatal("Invalid limits: ", err)
+	}
+	if config.TracePublish < 0 || config.TracePublish > 1 {
+		logs.Err.Fatal("trace_publish must be between 0 and 1")
+	}
+	traceShare = config.TracePublish
+	if globals.cluster != nil {
+		traceNode = globals.cluster.thisNodeName
+	}
+
 	// Keep inactive LP sessions for 15 seconds
 	globals.sessionStore = NewSessionStore(idleSessionTimeout + 15*time.Second)
 	// The hub (the main message router)
 	globals.hub = newHub()
+
+	if err = serveMetrics(config.MetricsListen); err != nil {
+		logs.Err.Fatal("Failed to serve metrics: ", err)
+	}
 
 	// Start accepting cluster traffic.
 	if globals.cluster != nil {

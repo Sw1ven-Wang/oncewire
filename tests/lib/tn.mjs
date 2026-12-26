@@ -7,6 +7,14 @@ export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const cmid = () => randomUUID();
 export const CMID = 'x-im-cmid';
 
+// 比服务端默认值（10 条/秒，突发 30）略低。返回还要等多少毫秒。
+const RATE = 9, BURST = 20, full = new Map();
+function turn(uid) {
+  const now = Date.now(), at = Math.max(now, full.get(uid) || 0) + 1000 / RATE;
+  full.set(uid, at);
+  return Math.max(0, Math.ceil(at - now - BURST * 1000 / RATE));
+}
+
 export async function until(fn, ms = 8000, what = 'condition') {
   const end = Date.now() + ms;
   for (;;) {
@@ -57,7 +65,11 @@ export class Client {
   }
   sub(topic, extra = {}) { return this.req('sub', { topic, ...extra }); }
   leave(topic, unsub = false) { return this.req('leave', { topic, unsub }); }
-  pub(topic, content, head, timeout) { return this.req('pub', { topic, noecho: false, content, ...(head ? { head } : {}) }, timeout); }
+  // 服务端按账号限速，批量灌数据在这里按同样的规则排队，顺序不变。测限速本身用 req('pub')。
+  pub(topic, content, head, timeout) {
+    const send = () => this.req('pub', { topic, noecho: false, content, ...(head ? { head } : {}) }, timeout), wait = turn(this.uid);
+    return wait ? sleep(wait).then(send) : send();
+  }
   note(topic, what, seq) { this.ws.send(JSON.stringify({ note: { topic, what, seq } })); }
   async history(topic, q = {}) {
     const from = this.data.length;
@@ -74,6 +86,28 @@ export class Client {
 export async function user(name, base) {
   const c = new Client(base, name); await c.connect(); return c.login(name);
 }
+// 新注册的一次性账号，用完 remove()。演示账号会受此前脚本用掉的发送额度影响。
+export async function signup(base) {
+  const login = 'qa' + randomUUID().replaceAll('-', '').slice(0, 12), c = new Client(base, login); await c.connect();
+  const r = await c.req('acc', { user: 'new', scheme: 'basic', secret: Buffer.from(`${login}:qa-${login}`).toString('base64'), login: true, desc: { public: { fn: login } } }, 15000);
+  if (r.code >= 300) throw new Error('signup ' + JSON.stringify(r));
+  c.uid = r.params.user; c.token = r.params.token; c.secret = `${login}:qa-${login}`;
+  c.remove = function () { return this.req('del', { what: 'user', hard: true }, 15000); };
+  return c;
+}
+const lab = (mode, ...args) => execFileSync('scripts/lab.sh', [mode, 'compose', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
+export const compose = lab;
+// 各节点指标之和（队列深度取最大），键形如 throttled_total{kind="rate"}。指标端口不对外，从容器内读取。
+export function metrics(mode) {
+  const sum = {};
+  for (const s of mode === 'cluster' ? ['tinode-0', 'tinode-1', 'tinode-2'] : ['tinode'])
+    for (const l of lab(mode, 'exec', '-T', s, 'wget', '-qO-', 'http://127.0.0.1:6061/metrics').split('\n')) {
+      const m = /^tinode_(\S+) (\S+)$/.exec(l); if (!m) continue;
+      sum[m[1]] = m[1] === 'send_queue_depth_max' ? Math.max(sum[m[1]] || 0, +m[2]) : (sum[m[1]] || 0) + +m[2];
+    }
+  return sum;
+}
+export const quantile = (v, q) => [...v].sort((a, b) => a - b)[Math.max(0, Math.ceil(v.length * q) - 1)];
 // 建群并让其他成员加入，返回群名
 export async function group(owner, members, fn = '测试群') {
   const c = await owner.sub('new' + randomUUID().slice(0, 8), { set: { desc: { public: { fn } } } });

@@ -13,7 +13,9 @@ import (
 	"container/list"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -145,6 +147,8 @@ type Session struct {
 	historyReqs historyRequests
 	// The client is being disconnected because it does not read replies.
 	disconnecting atomic.Bool
+	// Why the session has ended, see endReason. Zero while it is alive.
+	ended atomic.Int32
 	// Closed to disconnect a gRPC client.
 	hangup chan struct{}
 
@@ -251,13 +255,18 @@ func (s *Session) countSub() int {
 	return len(s.subs)
 }
 
+// allSubs returns a copy. A topic may be busy while other topics need the lock:
+// it must not be held when sending to a topic.
+func (s *Session) allSubs() []*Subscription {
+	s.subsLock.RLock()
+	defer s.subsLock.RUnlock()
+	return slices.Collect(maps.Values(s.subs))
+}
+
 // Inform topics that the session is being terminated.
 // No need to check for s.multi because it's not called for PROXY sessions.
 func (s *Session) unsubAll() {
-	s.subsLock.RLock()
-	defer s.subsLock.RUnlock()
-
-	for _, sub := range s.subs {
+	for _, sub := range s.allSubs() {
 		// sub.done is the same as topic.unreg
 		// The whole session is being dropped; ClientComMessage is a wrapper for session, ClientComMessage.init is false.
 		// keep redundant init: false so it can be searched for.
@@ -367,7 +376,8 @@ func (s *Session) supportsMessageBatching() bool {
 }
 
 // queueOut attempts to send a list of ServerComMessages to a session write loop;
-// it fails if the send buffer is full.
+// it fails if the send buffer is full. The client is then disconnected: it comes
+// back and requests what it has missed.
 func (s *Session) queueOutBatch(msgs []*ServerComMessage) bool {
 	if s == nil {
 		return true
@@ -386,13 +396,16 @@ func (s *Session) queueOutBatch(msgs []*ServerComMessage) bool {
 	if s.isMultiplex() {
 		return s.queueMux(msgs)
 	}
+	if s.disconnecting.Load() {
+		return false
+	}
 
 	if s.supportsMessageBatching() {
 		select {
 		case s.send <- msgs:
 		default:
 			// Never block here since it may also block the topic's run() goroutine.
-			logs.Err.Println("s.queueOut: session's send queue2 full", s.sid)
+			s.disconnectSlow(slowQueueFull)
 			return false
 		}
 	} else {
@@ -450,12 +463,15 @@ func (s *Session) queueOut(msg *ServerComMessage) bool {
 	if s.isMultiplex() {
 		return s.queueMux(msg)
 	}
+	if s.disconnecting.Load() {
+		return false
+	}
 
 	select {
 	case s.send <- msg:
 	default:
 		// Never block here since it may also block the topic's run() goroutine.
-		logs.Err.Println("s.queueOut: session's send queue full", s.sid)
+		s.disconnectSlow(slowQueueFull)
 		return false
 	}
 	return true
@@ -471,7 +487,7 @@ func (s *Session) queueOutBytes(data []byte) bool {
 	select {
 	case s.send <- data:
 	default:
-		logs.Err.Println("s.queueOutBytes: session's send queue full", s.sid)
+		s.disconnectSlow(slowQueueFull)
 		return false
 	}
 	if s.isMultiplex() {
@@ -492,13 +508,22 @@ func (s *Session) maybeScheduleClusterWriteLoop() {
 
 func (s *Session) detachSession(fromTopic string) {
 	if atomic.LoadInt32(&s.terminating) == 0 {
-		s.detach <- fromTopic
+		select {
+		case s.detach <- fromTopic:
+		default:
+			// The write loop is stuck. The topic must not wait for it.
+			s.delSub(fromTopic)
+		}
 		s.maybeScheduleClusterWriteLoop()
 	}
 }
 
 func (s *Session) stopSession(data any) {
-	s.stop <- data
+	select {
+	case s.stop <- data:
+	default:
+		// Already told to stop.
+	}
 	s.maybeScheduleClusterWriteLoop()
 }
 
@@ -516,6 +541,10 @@ func (s *Session) purgeChannels() {
 
 // cleanUp is called when the session is terminated to perform resource cleanup.
 func (s *Session) cleanUp(expired bool) {
+	if expired {
+		s.markEnded(endExpired)
+	}
+	s.countEnded()
 	atomic.StoreInt32(&s.terminating, 1)
 	s.purgeChannels()
 	historyMemory.close(s)
@@ -550,6 +579,7 @@ func (s *Session) finishRequests() {
 // abandon releases everything held by an evicted long polling session. A poll in
 // progress still has to deliver the reason, so the queues are left alone.
 func (s *Session) abandon() {
+	s.countEnded()
 	atomic.StoreInt32(&s.terminating, 1)
 	historyMemory.close(s)
 	s.finishRequests()
@@ -837,28 +867,43 @@ func (s *Session) publish(msg *ClientComMessage) {
 		}
 	}
 
-	if sub := s.getSub(msg.RcptTo); sub != nil {
+	msg.Origin = newPubOrigin()
+	msg.Origin.trace("received")
+
+	sub := s.getSub(msg.RcptTo)
+	if sub == nil && msg.RcptTo != "sys" {
+		// Publish request received without attaching to topic first.
+		msg.reply(ErrAttachFirst(msg, msg.Timestamp))
+		logs.Warn.Printf("s.publish[%s]: must attach first %s", msg.RcptTo, s.sid)
+		return
+	}
+
+	// The limit applies at the node the client is connected to, before the message
+	// takes any place in the queues of topics and of the cluster.
+	if wait := globals.pubLimit.take(types.ParseUserId(msg.AsUser), time.Now()); wait > 0 {
+		metrics.throttled[throttledRate].Inc()
+		msg.reply(ErrTooManyRequestsReply(msg, types.TimeNow(), wait))
+		return
+	}
+
+	if sub != nil {
 		// This is a post to a subscribed topic. The message is sent to the topic only
 		select {
 		case sub.broadcast <- msg:
 		default:
 			// Reply with a 503 to the user.
-			s.queueOut(ErrServiceUnavailableReply(msg, msg.Timestamp))
+			msg.reply(ErrServiceUnavailableReply(msg, msg.Timestamp))
 			logs.Err.Println("s.publish: sub.broadcast channel full, topic ", msg.RcptTo, s.sid)
 		}
-	} else if msg.RcptTo == "sys" {
+	} else {
 		// Publishing to "sys" topic requires no subscription.
 		select {
 		case globals.hub.routeCli <- msg:
 		default:
 			// Reply with a 503 to the user.
-			s.queueOut(ErrServiceUnavailableReply(msg, msg.Timestamp))
+			msg.reply(ErrServiceUnavailableReply(msg, msg.Timestamp))
 			logs.Err.Println("s.publish: hub.route channel full", s.sid)
 		}
-	} else {
-		// Publish request received without attaching to topic first.
-		s.queueOut(ErrAttachFirst(msg, msg.Timestamp))
-		logs.Warn.Printf("s.publish[%s]: must attach first %s", msg.RcptTo, s.sid)
 	}
 }
 
@@ -1522,11 +1567,8 @@ func (s *Session) serialize(msg *ServerComMessage) (int, any) {
 
 // onBackgroundTimer marks background session as foreground and informs topics it's subscribed to.
 func (s *Session) onBackgroundTimer() {
-	s.subsLock.RLock()
-	defer s.subsLock.RUnlock()
-
 	update := &sessionUpdate{sess: s}
-	for _, sub := range s.subs {
+	for _, sub := range s.allSubs() {
 		if sub.supd != nil {
 			sub.supd <- update
 		}
