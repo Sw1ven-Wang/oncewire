@@ -3,6 +3,9 @@
 package mysql
 
 import (
+	"database/sql"
+	"errors"
+
 	"github.com/tinode/chat/server/store"
 	t "github.com/tinode/chat/server/store/types"
 )
@@ -48,6 +51,38 @@ func (a *adapter) FileAccessible(fid, uid t.Uid) (bool, error) {
 	var ok bool
 	err := a.db.GetContext(ctx, &ok, fileAccessQuery, f, u, f, u, f, int(t.StateDeleted))
 	return ok, err
+}
+
+// FileClaimAvatar links a finished upload without an uploader to a new account,
+// unless any message or profile already references it. The exclusive row lock
+// waits for pending links, which hold a shared foreign key lock on the upload,
+// and read committed lets the check see the ones that were just committed.
+func (a *adapter) FileClaimAvatar(uid, fid t.Uid) (bool, error) {
+	ctx, cancel := a.getContextForTx()
+	if cancel != nil {
+		defer cancel()
+	}
+	tx, err := a.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	f := store.DecodeUid(fid)
+	var free bool
+	err = tx.GetContext(ctx, &free, "SELECT COALESCE(userid,0)=0 AND status=? FROM fileuploads WHERE id=? FOR UPDATE", t.UploadCompleted, f)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !free {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = tx.GetContext(ctx, &free, "SELECT NOT EXISTS(SELECT 1 FROM filemsglinks WHERE fileid=?)", f); err != nil || !free {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO filemsglinks(createdat,fileid,userid) VALUES(?,?,?)", t.TimeNow(), f, store.DecodeUid(uid)); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // UnreadByTopic returns an account's badges, optionally for a single topic.

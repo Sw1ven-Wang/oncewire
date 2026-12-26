@@ -1220,19 +1220,46 @@ func FileAccessible(fid, uid types.Uid) bool {
 // explicitly declared avatar. Ignoring other references also preserves any
 // existing link when a different administrator leaves the avatar unchanged.
 func LinkProfileAttachments(topic string, actor types.Uid, public any, urls []string) error {
+	_, err := linkOwnAvatar(topic, actor, declaredAvatar(public, urls))
+	return err
+}
+
+// LinkSignupAvatar is LinkProfileAttachments for an account being created. The
+// signup form uploads before there is a user, so an avatar without an uploader
+// is also accepted, provided nothing references it yet. Adapters that cannot
+// check and link atomically leave such files private.
+func LinkSignupAvatar(uid, actor types.Uid, public any, urls []string) error {
+	fid := declaredAvatar(public, urls)
+	if linked, err := linkOwnAvatar(uid.UserId(), actor, fid); linked || err != nil || fid.IsZero() {
+		return err
+	}
+	if a, ok := adp.(interface {
+		FileClaimAvatar(uid, fid types.Uid) (bool, error)
+	}); ok {
+		_, err := a.FileClaimAvatar(uid, fid)
+		return err
+	}
+	return nil
+}
+
+// declaredAvatar returns the file in public.photo.ref if urls also lists it.
+func declaredAvatar(public any, urls []string) types.Uid {
 	fields, _ := public.(map[string]any)
 	photo, _ := fields["photo"].(map[string]any)
 	ref, _ := photo["ref"].(string)
-	if actor.IsZero() || mediaHandler == nil || ref == "" || !slices.Contains(urls, ref) {
-		return nil
+	if mediaHandler == nil || ref == "" || !slices.Contains(urls, ref) {
+		return types.ZeroUid
 	}
-	fid := mediaHandler.GetIdFromUrl(ref)
-	if fid.IsZero() {
-		return nil
+	return mediaHandler.GetIdFromUrl(ref)
+}
+
+func linkOwnAvatar(topic string, actor, fid types.Uid) (bool, error) {
+	if actor.IsZero() || fid.IsZero() {
+		return false, nil
 	}
 	fd, err := Files.Get(fid.String())
 	if err != nil || fd == nil || fd.User != actor.String() {
-		return err
+		return false, err
 	}
-	return linkFiles(topic, types.ZeroUid, []string{fid.String()})
+	return true, linkFiles(topic, types.ZeroUid, []string{fid.String()})
 }
