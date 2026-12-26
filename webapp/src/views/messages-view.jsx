@@ -205,7 +205,7 @@ class MessagesView extends React.Component {
         const sync = this.props.sync;
         const topic = sync?.current;
         const win = sync?.windows.get(topic?.name);
-        if (!win?.positioned || topic.name !== this.state.topic) {
+        if (this.pendingJump || !win?.positioned || topic.name !== this.state.topic) {
           return null;
         }
         const visible = visibleSequences(this.messagesScroller, topic);
@@ -272,6 +272,7 @@ class MessagesView extends React.Component {
     document.removeEventListener('visibilitychange', this.updateReads);
     window.removeEventListener('focus', this.updateReads);
     window.removeEventListener('blur', this.cancelReads);
+    this.pendingJump = null;
     cancelAnimationFrame(this.readFrame);
     this.cancelReads();
     this.leave(this.state.topic);
@@ -314,6 +315,7 @@ class MessagesView extends React.Component {
   componentSetup(prevProps, prevState) {
     const topic = this.props.tinode ? this.props.tinode.getTopic(this.state.topic) : undefined;
     if (this.state.topic != prevState.topic) {
+      this.pendingJump = null;
       this.cancelReads();
       if (prevState.topic && !Tinode.isNewGroupTopicName(prevState.topic)) {
         this.leave(prevState.topic);
@@ -504,6 +506,9 @@ class MessagesView extends React.Component {
         });
       }
     } else {
+      // A search result may open before the rejoin acknowledgement arrives.
+      const topic = nextProps.tinode.cacheGetTopic(nextProps.topic);
+      nextState.deleted = !topic || !!topic._deleted;
       // We are still in same topic. Show the call panel if necessary.
       if (nextProps.callTopic == prevState.topic && !prevState.rtcPanel &&
           shouldPresentCallPanel(nextProps.callState)) {
@@ -653,7 +658,7 @@ class MessagesView extends React.Component {
     const topic = sync?.current;
     if (topic && event.target.scrollTop <= FETCH_PAGE_TRIGGER && topic.isSubscribed()) {
       const win = sync.window(topic);
-      if (win.start > 1 && win.state === 'idle') {
+      if (!win.preview && win.start > 1 && win.state === 'idle') {
         sync.request(topic, false, win.olderUnread ? 100 : MESSAGES_PAGE);
       }
     }
@@ -940,6 +945,10 @@ class MessagesView extends React.Component {
 
   // sendMessage sends the message with an optional subscription to topic first.
   async sendMessage(msg, uploadCompletionPromise, uploader) {
+    const topic = this.props.tinode.cacheGetTopic(this.state.topic);
+    if (!topic || topic._deleted || topic._revoked) {
+      return false;
+    }
     const reply = this.state.reply;
     const forward = this.props.forwardMessage;
     let head;
@@ -1390,15 +1399,43 @@ class MessagesView extends React.Component {
     this.props.onCancelForwardMessage();
   }
 
-  handleQuoteClick(replyToSeq) {
-    const ref = this.getOrCreateMessageRef(replyToSeq);
-    if (ref && ref.current) {
-      ref.current.scrollIntoView({block: "center", behavior: "instant"});
-      ref.current.classList.add('flash');
-      setTimeout(_ => {ref.current.classList.remove('flash')} , 1000);
-    } else {
-      console.error("Unresolved message ref", replyToSeq);
+  async handleQuoteClick(replyToSeq) {
+    const sync = this.props.sync;
+    const topic = sync?.current;
+    if (!topic || topic.name !== this.state.topic || topic._revoked || topic._readDisabled) {
+      return;
     }
+    const jump = this.pendingJump = {};
+    this.cancelReads();
+    const ref = this.getOrCreateMessageRef(replyToSeq);
+    if (!ref.current) {
+      await sync.locate(topic, Number(replyToSeq));
+    }
+    if (this.pendingJump !== jump) {
+      return;
+    }
+    // Wait for the new rows' refs, then jump instantly without sampling
+    // intermediate scroll positions or following a stale ref in another chat.
+    this.forceUpdate(() => {
+      if (this.pendingJump !== jump) {
+        return;
+      }
+      this.pendingJump = null;
+      if (topic !== sync.current || topic._revoked || topic._readDisabled) {
+        return;
+      }
+      const row = ref.current;
+      if (row) {
+        row.scrollIntoView({block: 'center', behavior: 'instant'});
+        row.classList.add('flash');
+        setTimeout(() => row.classList.remove('flash'), 1000);
+      } else {
+        this.props.onError(this.props.intl.formatMessage({
+          id: 'message_not_found', defaultMessage: 'message not found', description: 'Pinned message is not found'
+        }), 'warn');
+      }
+      this.updateReads();
+    });
   }
 
   handleUnpinMessage(seq) {
@@ -1582,7 +1619,7 @@ class MessagesView extends React.Component {
         let previousFrom = null;
         let prevDate = null;
         let chatBoxClass = null;
-        topic.messages((msg, prev, next, i) => {
+        const renderMessage = (msg, prev, next, i) => {
           let nextFrom = next ? (next.from || 'chan') : null;
 
           let sequence = 'single';
@@ -1681,7 +1718,32 @@ class MessagesView extends React.Component {
                 key={msg.seq} />
             );
           }
-        }, win?.start ?? undefined);
+        };
+
+        if (win?.preview && win.preview.low < win.start) {
+          const {low, hi} = win.preview;
+          if (low > 1) {
+            messageNodes.push(
+              <li className="sync-alert" key="preview-older">
+                <button type="button" disabled={win.state !== 'idle'} onClick={() => this.handleQuoteClick(low - 1)}>
+                  <FormattedMessage id="load_older" defaultMessage="Load earlier messages" />
+                </button>
+              </li>);
+          }
+          topic.messages(renderMessage, low, Math.min(hi, win.start));
+          if (hi < win.start) {
+            messageNodes.push(
+              <li className="sync-alert" data-testid="history-gap" key="preview-gap">
+                <FormattedMessage id="history_gap" defaultMessage="Some messages between these pages are not loaded." />
+                <button type="button" disabled={win.state !== 'idle'}
+                  onClick={() => this.props.sync.request(topic, false, 100)}>
+                  <FormattedMessage id="load_older" defaultMessage="Load earlier messages" />
+                </button>
+              </li>);
+            prevDate = previousFrom = null;
+          }
+        }
+        topic.messages(renderMessage, win?.start ?? undefined);
 
         let lastSeen = null;
         if (isChannel) {

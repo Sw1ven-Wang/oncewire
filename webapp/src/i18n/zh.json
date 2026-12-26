@@ -2076,5 +2076,11 @@
     "defaultMessage": "Load earlier messages",
     "missing": false,
     "obsolete": false
+  },
+  "history_gap": {
+    "translation": "中间还有未加载的消息。",
+    "defaultMessage": "Some messages between these pages are not loaded.",
+    "missing": false,
+    "obsolete": false
   }
 }

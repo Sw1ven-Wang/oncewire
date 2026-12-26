@@ -149,6 +149,7 @@ export class HistoryWindow {
   }
 
   invalidate() {
+    this.preview = null;
     this.revision++;
     this.hidden.clear();
     this.syncedTo = (this.start || 1) - 1;
@@ -346,6 +347,7 @@ export default class HistorySync {
   release() {
     const win = this.current && this.windows.get(this.current.name);
     if (win) {
+      win.preview = null;
       clearTimeout(win.retry);
       win.state = 'idle';
       win.failures = 0;
@@ -468,7 +470,36 @@ export default class HistorySync {
     }
   }
 
-  request(topic, metadata = false, older = 0) {
+  // Near targets extend the continuous window. For a distant reference load
+  // one separate page, without treating the intervening history as known.
+  async locate(topic, seq) {
+    const win = this.windows.get(topic.name);
+    const active = () => !this.closed && this.current === topic && this.windows.get(topic.name) === win &&
+      topic.isSubscribed() && !topic._revoked && !topic._readDisabled;
+    if (!win || !Number.isSafeInteger(seq) || seq <= 0 || seq > topic.seq) {
+      return false;
+    }
+    // fetchRange installs a per-topic observer, so serialize with existing work.
+    while (active() && win.flight) {
+      await win.flight;
+    }
+    if (!active() || win.start === null || win.retry) {
+      return false;
+    }
+    if (seq < win.start && !(win.preview && seq >= win.preview.low && seq < win.preview.hi)) {
+      if (win.start - seq <= PAGE) {
+        await this.request(topic, false, PAGE);
+      } else {
+        const low = Math.max(1, seq - PAGE / 2);
+        await this.request(topic, false, 0, {low, hi: low + PAGE, seq});
+      }
+    }
+    const msg = topic.findMessage(seq);
+    return !!(active() && msg && !msg._deleted && !msg.head?.replace &&
+      (seq >= win.start || (win.preview && seq >= win.preview.low && seq < win.preview.hi)));
+  }
+
+  request(topic, metadata = false, older = 0, preview = null) {
     if (this.closed || topic !== this.current || topic._revoked || topic._readDisabled ||
         this.outbox.recoveries.has(topic.name) || !this.client.isAuthenticated()) {
       return;
@@ -500,12 +531,28 @@ export default class HistorySync {
         await this.metadata(topic);
       }
       if (active() && topic.isSubscribed()) {
+        // When paging reaches the preview, join the two ranges in one pass.
+        if (older && win.preview && win.start - older <= win.preview.hi) {
+          older = Math.max(older, win.start - win.preview.low);
+        }
         await win.fill(() => active() && topic.isSubscribed(), () => {
           topic.onData?.();
           this.changed();
         }, older);
       }
+      if (active() && preview && topic.isSubscribed()) {
+        const revision = win.revision;
+        await fetchRange(topic, preview.low, preview.hi);
+        const target = topic.findMessage(preview.seq);
+        if (active() && revision === win.revision && target && !target._deleted && !target.head?.replace) {
+          win.preview = preview;
+          topic.onData?.();
+        }
+      }
       if (active()) {
+        if (win.preview && win.preview.low >= win.start) {
+          win.preview = null;
+        }
         if (!win.positioned || (older && !win.divider && !win.olderUnread)) {
           win.divider = win.firstUnread();
           win.positioned = true;

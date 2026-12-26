@@ -370,6 +370,9 @@
     "defaultMessage": "Group or User ID",
     "description": "Prompt for entering user or group ID"
   },
+  "history_gap": {
+    "defaultMessage": "Some messages between these pages are not loaded."
+  },
   "icon_title_add_image": {
     "defaultMessage": "Add image",
     "description": "Icon tool tip for attaching an image"
