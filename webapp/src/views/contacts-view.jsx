@@ -30,7 +30,7 @@ export default class ContactsView extends React.Component {
 
     const me = props.tinode.getMeTopic();
     props.chatList.forEach(c => {
-      const blocked = c.acs && !c.acs.isJoiner();
+      const blocked = !c._previewPeer && c.acs && !c.acs.isJoiner();
       c.pinned = me.pinnedTopicRank(c.topic);
 
       // Show only blocked contacts only when props.blocked == true.
@@ -96,6 +96,7 @@ export default class ContactsView extends React.Component {
         (no_contacts) => <ContactList
           tinode={this.props.tinode}
           connected={this.props.connected}
+          uploadFailures={this.props.uploadFailures}
           contacts={this.state.contactList}
           emptyListMessage={no_contacts}
           topicSelected={this.props.topicSelected}

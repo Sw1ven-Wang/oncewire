@@ -1,5 +1,6 @@
 import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { RowLayout } from '../lib/row-layout.js';
 
 const FOLLOW_DISTANCE = 80;
@@ -15,12 +16,13 @@ function rowText({msg}) {
 // operate on normal list elements. Short conversations retain native find.
 export default class MessageWindow extends React.Component {
   root = React.createRef();
-  sizes = new Map();
+  sizes = this.props.position?.sizes || new Map();
+  anchor = this.props.position?.anchor;
   observed = new Set();
   selected = new Set();
   state = {search: false};
   search = React.createRef();
-  following = true;
+  following = this.props.position?.following ?? true;
 
   componentDidMount() {
     this.panel = this.root.current.parentElement;
@@ -37,7 +39,9 @@ export default class MessageWindow extends React.Component {
   // Adopt the new position first, or commit() would pull the reader back.
   getSnapshotBeforeUpdate() {
     if (this.panel && !this.target && this.panel.scrollTop !== this.top) {
-      this.track();
+      // A long drag can put every mounted row outside the viewport.
+      // Leave scrollTop untouched until scroll() locates the new range.
+      if (!this.track()) this.anchor = null;
     }
     return null;
   }
@@ -47,6 +51,7 @@ export default class MessageWindow extends React.Component {
   }
 
   componentWillUnmount() {
+    this.props.onDetach?.({following: this.following, anchor: this.anchor, sizes: this.sizes});
     this.observer.disconnect();
     this.panel.removeEventListener('scroll', this.scroll);
     document.removeEventListener('keydown', this.handleKey, true);
@@ -146,16 +151,21 @@ export default class MessageWindow extends React.Component {
     return this.capture();
   }
 
-  scroll = () => {
+  scroll = event => {
     const {panel, layout, range} = this;
     const found = this.track();
+    this.props.onScroll?.(event);
     if (!layout || this.target) return;
     const index = found ? layout.index.get(this.anchor.key) : layout.at(panel.scrollTop);
     if (!found) {
       // A scrollbar drag can land entirely inside a spacer.
       this.anchor = {key: this.props.items[index].key, offset: layout.offsets[index] - panel.scrollTop};
+      // No old row can cover the next paint. Commit the sought range in
+      // this scroll event even when React has other pending work.
+      flushSync(() => this.forceUpdate());
+      return;
     }
-    if (!found || (range.start > 0 && index < range.start + 8) ||
+    if ((range.start > 0 && index < range.start + 8) ||
         (range.end < this.props.items.length && index + Math.ceil(panel.clientHeight / 32) + 6 >= range.end)) {
       this.forceUpdate();
     }

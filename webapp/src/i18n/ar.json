@@ -2112,5 +2112,23 @@
     "defaultMessage": "Sign-in failed. Check your username and password and try again.",
     "missing": true,
     "obsolete": false
+  },
+  "member_change_failed": {
+    "translation": "",
+    "defaultMessage": "Could not update members {names}. Check permissions and connection, then retry.",
+    "missing": true,
+    "obsolete": false
+  },
+  "upload_failed": {
+    "translation": "",
+    "defaultMessage": "Upload failed",
+    "missing": true,
+    "obsolete": false
+  },
+  "upload_reselect": {
+    "translation": "",
+    "defaultMessage": "Upload interrupted. Select the file again after reload.",
+    "missing": true,
+    "obsolete": false
   }
 }

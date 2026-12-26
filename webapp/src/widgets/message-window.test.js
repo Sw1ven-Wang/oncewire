@@ -50,3 +50,17 @@ test('a render before the scroll event adopts the new position instead of the ol
   list.adjust();
   expect(list.panel.scrollTop).toBe(540);
 });
+
+test('a redraw before a long scrollbar seek cannot pull the reader back across a spacer', () => {
+  let top = 10;
+  const list = mount({scrollTop: 500, scrollHeight: 90000}, {
+    dataset: {seq: '50'}, getBoundingClientRect: () => ({top, bottom: top + 70})
+  });
+  list.following = false;
+  list.adjust();
+  list.panel.scrollTop = 45500;
+  top -= 45000;
+  list.getSnapshotBeforeUpdate();
+  list.adjust();
+  expect(list.panel.scrollTop).toBe(45500);
+});

@@ -27,7 +27,7 @@ import SendMessage from '../widgets/send-message.jsx';
 const TheCardPreview = React.lazy(_ => import('../widgets/the-card-preview.jsx'));
 const VideoPreview = React.lazy(_ => import('../widgets/video-preview.jsx'));
 
-import { DEFAULT_P2P_ACCESS_MODE, EDIT_PREVIEW_LENGTH, IMAGE_PREVIEW_DIM, IMMEDIATE_P2P_SUBSCRIPTION,
+import { DEFAULT_P2P_ACCESS_MODE, EDIT_PREVIEW_LENGTH, IMAGE_PREVIEW_DIM,
   DRAFTY_FR_MIME_TYPE_LEGACY, KEYPRESS_DELAY, MESSAGES_PAGE, MAX_EXTERN_ATTACHMENT_SIZE, MAX_IMAGE_DIM,
   MAX_INBAND_ATTACHMENT_SIZE, READ_DELAY, QUOTED_REPLY_LENGTH, VIDEO_PREVIEW_DIM } from '../config.js';
 import { CALL_STATE_OUTGOING_INITATED, CALL_STATE_IN_PROGRESS } from '../constants.js';
@@ -255,9 +255,6 @@ class MessagesView extends React.Component {
     window.addEventListener('focus', this.updateReads);
     window.addEventListener('blur', this.cancelReads);
     this.updateReads();
-    if (this.messagesScroller) {
-      this.messagesScroller.addEventListener('scroll', this.handleScrollEvent);
-    }
 
     // Drag and drop events
     this.mountDnDEvents(this.dndRef);
@@ -266,9 +263,6 @@ class MessagesView extends React.Component {
   }
 
   componentWillUnmount() {
-    if (this.messagesScroller) {
-      this.messagesScroller.removeEventListener('scroll', this.handleScrollEvent);
-    }
 
     document.removeEventListener('visibilitychange', this.updateReads);
     window.removeEventListener('focus', this.updateReads);
@@ -302,6 +296,7 @@ class MessagesView extends React.Component {
     const topic = this.props.tinode ? this.props.tinode.getTopic(this.state.topic) : undefined;
     if (this.state.topic != prevState.topic) {
       this.pendingJump = null;
+      this.previewPosition = null;
       this.cancelReads();
       if (prevState.topic && !Tinode.isNewGroupTopicName(prevState.topic)) {
         this.leave(prevState.topic);
@@ -323,13 +318,7 @@ class MessagesView extends React.Component {
 
     if (topic) {
       if ((this.state.topic != prevState.topic) || (this.props.myUserId && !prevProps.myUserId)) {
-        // Don't immediately subscribe to a new p2p topic, wait for the first message.
-        const newTopic = (this.props.newTopicParams && this.props.newTopicParams._topicName == this.props.topic);
-        if (topic.isP2PType() && newTopic && !IMMEDIATE_P2P_SUBSCRIPTION &&
-            !this.props.sync?.leftTopics.has(topic.name)) {
-          this.props.sync.current = topic;
-          topic.getMeta(topic.startMetaQuery().withDesc().build()).catch(err => this.props.onError(err.message, 'err'));
-        } else if (this.props.myUserId) {
+        if (this.props.myUserId) {
           this.subscribe(topic);
         }
       } else if (topic.isSubscribed() && this.state.isReader && !prevState.isReader) {
@@ -546,6 +535,12 @@ class MessagesView extends React.Component {
       nextState.unconfirmed = !prevState.unconformed;
     }
 
+    // A local contact preview has no server permissions yet. The first
+    // outbox attempt obtains them, before publishing anything.
+    if (nextProps.topic && nextProps.tinode.cacheGetTopic(nextProps.topic)?._previewPeer) {
+      Object.assign(nextState, {isWriter: true, isReader: true, readingBlocked: false, unconfirmed: false});
+    }
+
     // Clear subscribers online when there is no connection.
     if (!nextProps.connected && prevState.onlineSubs && prevState.onlineSubs.length > 0) {
       nextState.onlineSubs = [];
@@ -555,7 +550,7 @@ class MessagesView extends React.Component {
   }
 
   subscribe(topic) {
-    if (!this.props.ready || !this.props.sync) {
+    if (topic._previewPeer || !this.props.ready || !this.props.sync) {
       return;
     }
     const newTopic = this.props.newTopicParams?._topicName === this.props.topic;
@@ -620,12 +615,9 @@ class MessagesView extends React.Component {
 
   // Don't use React.createRef as the ref.current is not available in componentDidMount in this component.
   handleScrollReference(node) {
-    this.messagesScroller?.removeEventListener('scroll', this.handleScrollEvent);
     this.messagesScroller = node;
     this.cancelReads();
-    if (node) {
-      node.addEventListener('scroll', this.handleScrollEvent);
-    }
+    if (!node) this.pendingJump = null;
   }
 
   // Get older messages and show/hide [go to latest message] button.
@@ -913,67 +905,67 @@ class MessagesView extends React.Component {
     }
   }
 
+  // Bind the destination and quote before starting any file reads, canvas
+  // work or uploads. Retries receive this snapshot even after a remount.
+  attachmentContext() {
+    return {
+      session: this.props.composer,
+      topic: this.props.tinode.cacheGetTopic(this.state.topic),
+      reply: this.state.reply
+    };
+  }
+
   // sendMessage sends the message with an optional subscription to topic first.
-  async sendMessage(msg, uploadCompletionPromise, uploader) {
-    const topic = this.props.tinode.cacheGetTopic(this.state.topic);
-    if (!topic || topic._deleted || topic._revoked) {
+  async sendMessage(msg, uploadCompletionPromise, uploader, context) {
+    const topic = context ? context.topic : this.props.tinode.cacheGetTopic(this.state.topic);
+    if (!topic || topic._deleted || topic._revoked || context?.session?.closed) {
       return false;
     }
-    const reply = this.state.reply;
+    const reply = context ? context.reply : this.state.reply;
     const forward = this.props.forwardMessage;
     let head;
     if (!msg && this.props.forwardMessage) {
       // We are forwarding a message.
       msg = this.props.forwardMessage.msg;
       head = this.props.forwardMessage.head;
-    } else if (this.state.reply) {
-      if (this.state.reply.editing) {
+    } else if (reply) {
+      if (reply.editing) {
         if (msg == this.state.contentToEdit) {
           // Message unchanged.
           this.handleCancelReply();
           return;
         }
         // Editing an existing message.
-        head = {replace: ':' + this.state.reply.seq};
-      } else if (this.state.reply.content) {
+        head = {replace: ':' + reply.seq};
+      } else if (reply.content) {
         // Replying to a message in this topic.
         // Turn it into Drafty so we can make a quoted Drafty object later.
-        head = {reply: '' + this.state.reply.seq};
+        head = {reply: '' + reply.seq};
         if (typeof msg == 'string') {
           msg = Drafty.parse(msg);
         }
-        msg = Drafty.append(Drafty.sanitizeEntities(this.state.reply.content), msg);
+        msg = Drafty.append(Drafty.sanitizeEntities(reply.content), msg);
       }
     }
-    const saved = await this.props.sendMessage(msg, uploadCompletionPromise, uploader, head);
-    if (saved && (reply || forward) && this.state.reply === reply && this.props.forwardMessage === forward) {
+    const saved = await this.props.sendMessage(msg, uploadCompletionPromise, uploader, head, topic);
+    if (saved && topic.name === this.state.topic && (reply || forward) && this.state.reply === reply && this.props.forwardMessage === forward) {
       this.handleCancelReply();
     }
     return saved;
   }
 
-  // Keep the source blobs in memory for a user-initiated full retry. A
-  // failed upload never creates a durable message or consumes a retry slot.
-  trackUpload(uploader, retry) {
-    const topic = this.state.topic;
-    uploader.onUploadFailed = () => {
-      if (topic === this.state.topic) {
-        this.setState(({uploadFailures = []}) => ({uploadFailures: [...uploadFailures, {topic, retry}]}));
-      }
-    };
-  }
-
   // sendFileAttachment sends the file as Drafty message:
   // - if file is too large, upload it and send a s link.
   // - if file is small enough, just send it in-band.
-  sendFileAttachment(file) {
+  sendFileAttachment(file, context = this.attachmentContext()) {
+    if (context.session.closed) return;
     // Server-provided limit reduced for base64 encoding and overhead.
     const maxInbandAttachmentSize = (this.props.tinode.getServerParam('maxMessageSize',
       MAX_INBAND_ATTACHMENT_SIZE) * 0.75 - 1024) | 0;
 
     if (TheCard.isFileSupported(file.type, file.name) || file.type == TheCard.contentType) {
       // This is a vCard file, try to convert and send as TheCard.
-      if (this.sendTheCardAttachment(file, maxInbandAttachmentSize)) {
+      if (this.sendTheCardAttachment(file, maxInbandAttachmentSize, context)) {
         // Successfully sent as TheCard.
         return;
       }
@@ -992,7 +984,8 @@ class MessagesView extends React.Component {
         this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
         return;
       }
-      this.trackUpload(uploader, () => this.sendFileAttachment(file));
+      context.session.track(uploader, context.topic.name, file.name,
+        view => view.sendFileAttachment(file, context));
       const uploadCompletionPromise = uploader.upload(file);
       const msg = Drafty.attachFile(null, {
         mime: jsonMimeConverter(file.type),
@@ -1001,7 +994,7 @@ class MessagesView extends React.Component {
         urlPromise: uploadCompletionPromise
       });
       // Pass data and the uploader to the TinodeWeb.
-      this.sendMessage(msg, uploadCompletionPromise, uploader);
+      this.sendMessage(msg, uploadCompletionPromise, uploader, context);
     } else {
       // Small enough to send inband.
       fileToBase64(file)
@@ -1010,13 +1003,13 @@ class MessagesView extends React.Component {
           data: b64.bits,
           filename: b64.name,
           size: file.size
-        })))
+        }), null, null, context))
         .catch(err => this.props.onError(err.message, 'err'));
     }
   }
 
   // Convert attached vCard to TheCard and send.
-  sendTheCardAttachment(file, maxInbandAttachmentSize) {
+  sendTheCardAttachment(file, maxInbandAttachmentSize, context) {
     if (file.size > maxInbandAttachmentSize) {
       // Cannot convert to TheCard, send as a generic file attachment instead.
       return false;
@@ -1024,13 +1017,13 @@ class MessagesView extends React.Component {
 
     if (file.type == TheCard.contentType) {
       // Already TheCard, no need to convert.
-      this.sendMessage(Drafty.appendTheCard(null, file.object));
+      this.sendMessage(Drafty.appendTheCard(null, file.object), null, null, context);
       return true;
     }
 
     importVCard(file)
       .then(card => {
-        this.sendMessage(Drafty.appendTheCard(null, card));
+        this.sendMessage(Drafty.appendTheCard(null, card), null, null, context);
       })
       .catch(err => {
         this.props.onError(this.props.intl.formatMessage(messages.cannot_parse_vcard, {error: err.message}), 'err');
@@ -1071,7 +1064,8 @@ class MessagesView extends React.Component {
   }
 
   // sendImageAttachment sends the image bits as Drafty message.
-  sendImageAttachment(caption, blob, image = this.state.imagePreview) {
+  sendImageAttachment(caption, blob, image = this.state.imagePreview, context = this.attachmentContext()) {
+    if (context.session.closed) return;
     const {mime, width, height, filename: fname} = image;
 
     // Server-provided limit reduced for base64 encoding and overhead.
@@ -1085,7 +1079,8 @@ class MessagesView extends React.Component {
         this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
         return;
       }
-      this.trackUpload(uploader, () => this.sendImageAttachment(caption, blob, image));
+      context.session.track(uploader, context.topic.name, fname,
+        view => view.sendImageAttachment(caption, blob, image, context));
       const uploadCompletionPromise = uploader.upload(blob);
       uploadCompletionPromise.catch(() => {}); // Preview processing may finish after the request.
 
@@ -1109,7 +1104,7 @@ class MessagesView extends React.Component {
             msg = Drafty.append(msg, Drafty.parse(caption));
           }
           // Pass data and the uploader to the TinodeWeb.
-          this.sendMessage(msg, uploadCompletionPromise, uploader);
+          this.sendMessage(msg, uploadCompletionPromise, uploader, context);
         })
         .catch(err => this.props.onError(err, 'err'));
       return;
@@ -1131,12 +1126,13 @@ class MessagesView extends React.Component {
           msg = Drafty.appendLineBreak(msg);
           msg = Drafty.append(msg, Drafty.parse(caption));
         }
-        this.sendMessage(msg);
+        this.sendMessage(msg, null, null, context);
       });
   }
 
   // sendVideoAttachment sends the video bits as Drafty message.
-  sendVideoAttachment(caption, videoBlob, previewBlob, params) {
+  sendVideoAttachment(caption, videoBlob, previewBlob, params, context = this.attachmentContext()) {
+    if (context.session.closed) return;
     const width = params.width;
     const height = params.height;
 
@@ -1154,7 +1150,8 @@ class MessagesView extends React.Component {
         return;
       }
 
-      this.trackUpload(uploader, () => this.sendVideoAttachment(caption, videoBlob, previewBlob, params));
+      context.session.track(uploader, context.topic.name, params.name,
+        view => view.sendVideoAttachment(caption, videoBlob, previewBlob, params, context));
       uploads[0] = videoBlob.size > maxInbandAttachmentSize * 0.675 ? uploader.upload(videoBlob) : null;
       uploads[1] = previewBlob.size > maxInbandAttachmentSize * 0.275 ? uploader.upload(previewBlob) : null;
     }
@@ -1179,7 +1176,7 @@ class MessagesView extends React.Component {
             msg = Drafty.appendLineBreak(msg);
             msg = Drafty.append(msg, Drafty.parse(caption));
           }
-          this.sendMessage(msg);
+          this.sendMessage(msg, null, null, context);
       });
       return;
     }
@@ -1219,7 +1216,7 @@ class MessagesView extends React.Component {
           msg = Drafty.append(msg, Drafty.parse(caption));
         }
         // Pass data and the uploader to the TinodeWeb.
-        this.sendMessage(msg, uploadCompletionPromise, uploader);
+        this.sendMessage(msg, uploadCompletionPromise, uploader, context);
       })
       .catch(err => this.props.onError(err.message, 'err'));
   }
@@ -1239,9 +1236,11 @@ class MessagesView extends React.Component {
       return;
     }
 
+    const topic = this.state.topic;
     // Get image dimensions and size, optionally scale it down.
     imageScaled(file, MAX_IMAGE_DIM, MAX_IMAGE_DIM, maxExternAttachmentSize, false)
       .then(scaled => {
+        if (topic !== this.state.topic) return;
         this.setState({imagePreview: {
           url: URL.createObjectURL(scaled.blob),
           blob: scaled.blob,
@@ -1270,7 +1269,8 @@ class MessagesView extends React.Component {
   }
 
   // sendAudioAttachment sends audio bits inband as Drafty message (no preview).
-  sendAudioAttachment(url, preview, duration) {
+  sendAudioAttachment(url, preview, duration, context = this.attachmentContext()) {
+    if (context.session.closed) return;
     fetch(url)
       .then(result => result.blob())
       .then(blob => {
@@ -1283,7 +1283,8 @@ class MessagesView extends React.Component {
             this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
             return;
           }
-          this.trackUpload(uploader, () => this.sendAudioAttachment(url, preview, duration));
+          context.session.track(uploader, context.topic.name, '',
+        view => view.sendAudioAttachment(url, preview, duration, context));
           const uploadCompletionPromise = uploader.upload(blob);
           const msg = Drafty.appendAudio(null, {
             mime: blob.type,
@@ -1293,7 +1294,7 @@ class MessagesView extends React.Component {
             urlPromise: uploadCompletionPromise
           });
           // Pass data and the uploader to the TinodeWeb.
-          this.sendMessage(msg, uploadCompletionPromise, uploader);
+          this.sendMessage(msg, uploadCompletionPromise, uploader, context);
         } else {
           // Small enough to send inband.
           blobToBase64(blob)
@@ -1304,7 +1305,7 @@ class MessagesView extends React.Component {
                 size: blob.size,
                 duration: duration,
                 preview: preview,
-              }))
+              }), null, null, context);
             })
         }
       })
@@ -1503,6 +1504,7 @@ class MessagesView extends React.Component {
 
     } else {
       let component2;
+      const target = this.attachmentContext();
       if (this.state.imagePreview) {
         // Preview image before sending.
         component2 = (
@@ -1514,7 +1516,7 @@ class MessagesView extends React.Component {
               reply={this.state.reply}
               onCancelReply={this.handleCancelReply}
               onClose={this.handleClosePreview}
-              onSendMessage={this.sendImageAttachment} />
+              onSendMessage={(caption, blob) => this.sendImageAttachment(caption, blob, this.state.imagePreview, target)} />
           </Suspense>
         );
       } else if (this.state.videoPreview) {
@@ -1528,7 +1530,7 @@ class MessagesView extends React.Component {
               onError={this.props.onError}
               onCancelReply={this.handleCancelReply}
               onClose={this.handleClosePreview}
-              onSendMessage={this.sendVideoAttachment} />
+              onSendMessage={(...args) => this.sendVideoAttachment(...args, target)} />
           </Suspense>;
 
       } else if (this.state.imagePostview) {
@@ -1789,7 +1791,12 @@ class MessagesView extends React.Component {
               </button>
               <div id="messages-panel" tabIndex={0} ref={this.handleScrollReference} data-testid="msg-list"
                 data-synced-to={win?.syncedTo || 0} data-sync-state={syncError ? 'error' : win?.state || 'idle'}>
-                <MessageWindow key={topic.name} ref={this.list} items={items} high={topic.seq}
+                <MessageWindow key={topic.name}
+                  position={this.previewPosition?.topic === topic.name ? this.previewPosition : null}
+                  onDetach={position => {
+                    this.previewPosition = this.state.topic === topic.name ? {...position, topic: topic.name} : null;
+                  }}
+                  onScroll={this.handleScrollEvent} ref={this.list} items={items} high={topic.seq}
                   className={groupTopic ? 'chat-box group' : 'chat-box'} draw={draw} onLayout={this.updateReads}
                   onJump={this.handleQuoteClick} searchLabel={formatMessage({
                     id: 'search_loaded_messages', defaultMessage: 'Search loaded messages'
@@ -1814,15 +1821,21 @@ class MessagesView extends React.Component {
                     onClick={this.handleEnablePeer}><FormattedMessage id="enable_peers_messaging"
                     defaultMessage="Enable" description="Call to action to enable peer's messaging" /></a>.
               </div> : null}
-            {this.state.uploadFailures?.map((failure, i) => failure.topic === topic.name && !topic._revoked &&
+            {this.props.uploadFailures?.map((failure, i) => failure.topic === topic.name && !topic._revoked &&
               <div role="alert" className="sync-alert" key={i}>
-                <FormattedMessage id="upload_failed_retry" defaultMessage="Upload failed. Check your connection and retry." />
-                <button type="button" data-testid="upload-retry" disabled={!this.state.isWriter || !this.props.connected}
+                <span>{failure.name} {failure.retry ?
+                  <FormattedMessage id="upload_failed_retry" defaultMessage="Upload failed. Check your connection and retry." /> :
+                  <FormattedMessage id="upload_reselect" defaultMessage="Upload interrupted. Select the file again after reload." />}
+                </span>
+                {failure.retry && <button type="button" data-testid="upload-retry"
+                  disabled={!this.state.isWriter || !this.props.connected}
                   onClick={() => {
-                    this.setState(prev => ({uploadFailures: prev.uploadFailures.filter(f => f !== failure)}));
-                    failure.retry();
+                    if (this.props.composer.remove(failure)) failure.retry(this);
                   }}>
                   <FormattedMessage id="outbox_retry" defaultMessage="Retry" />
+                </button>}
+                <button type="button" data-testid="upload-cancel" onClick={() => this.props.composer.remove(failure)}>
+                  <FormattedMessage id="button_cancel" defaultMessage="Cancel" description="Button [Cancel]" />
                 </button>
               </div>)}
             {this.state.unconfirmed ?
@@ -1831,8 +1844,14 @@ class MessagesView extends React.Component {
               <SendMessage
                 tinode={this.props.tinode}
                 topicName={this.state.topic}
-                draft={this.draft?.topic === this.state.topic ? this.draft.text : ''}
-                onSaveDraft={(topic, text) => { this.draft = {topic, text}; }}
+                draft={this.props.composer?.drafts.get(this.state.topic)}
+                onSaveDraft={(name, text) => {
+                  const session = this.props.composer;
+                  if (session && !session.closed) {
+                    if (text) session.drafts.set(name, text);
+                    else session.drafts.delete(name);
+                  }
+                }}
                 noInput={!!this.props.forwardMessage}
                 disabled={topic._revoked || !this.state.isWriter || this.state.deleted}
                 reply={this.state.reply}

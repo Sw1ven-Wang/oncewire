@@ -101,7 +101,7 @@ class SendMessage extends React.PureComponent {
   }
 
   componentWillUnmount() {
-    this.props.onSaveDraft?.(this.props.topicName, this.state.message);
+    if (!this.props.reply?.editing) this.props.onSaveDraft?.(this.props.topicName, this.state.message);
     if (this.messageEditArea) {
       this.messageEditArea.removeEventListener('paste', this.handlePasteEvent, false);
     }
@@ -120,7 +120,8 @@ class SendMessage extends React.PureComponent {
     }
 
     if (prevProps.topicName != this.props.topicName) {
-      this.setState({message: this.props.initMessage || '', audioRec: false, quote: null});
+      if (!prevProps.reply?.editing) prevProps.onSaveDraft?.(prevProps.topicName, this.state.message);
+      this.setState({message: this.props.initMessage || this.props.draft || '', audioRec: false, quote: null});
     } else if (prevProps.initMessage != this.props.initMessage) {
       const msg = this.props.initMessage || '';
       this.setState({message: msg}, _ => {

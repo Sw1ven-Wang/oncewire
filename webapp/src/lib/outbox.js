@@ -383,7 +383,9 @@ export default class Outbox {
       if (this.revoked.has(row.topic)) {
         return this.failRevoked(entry);
       }
-      if (err.code === 403 || err.code === 404) {
+      // A declined first invitation is not revocation of an existing
+      // subscription. Keep the original draft available for manual retry.
+      if (!topic._previewPeer && (err.code === 403 || err.code === 404)) {
         if (!topic.isSubscribed() && this.sync) {
           this.sync.revoke(topic);
           return;

@@ -133,7 +133,7 @@ class ContactList extends React.PureComponent {
               received={deliveryStatus}
               unread={this.props.showUnread ? c.unread : 0}
               now={c.online && this.props.connected}
-              acs={c.acs}
+              acs={c._previewPeer ? null : c.acs}
               showMode={this.props.showMode}
               badges={badges}
               showCheckmark={showCheckmark}
@@ -148,6 +148,7 @@ class ContactList extends React.PureComponent {
               isDangerous={c.trusted && c.trusted.danger}
               deleted={c._deleted}
               onSelected={this.props.onTopicSelected}
+              uploadFailed={this.props.uploadFailures?.some(f => f.topic === key)}
               item={key}
               index={index}
               key={key} />

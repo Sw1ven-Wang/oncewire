@@ -8,6 +8,7 @@ import { getMessaging as firebaseGetMessaging, getToken as firebaseGetToken,
 
 import { Drafty, Tinode } from 'tinode-sdk';
 
+import ComposerSession from '../lib/composer-session.js';
 import HistorySync from '../lib/history-sync.js';
 import Outbox, { clientId } from '../lib/outbox.js';
 import Alert from '../widgets/alert.jsx';
@@ -20,7 +21,7 @@ const InfoView = React.lazy(_ => import('./info-view.jsx'));
 const MessagesView = React.lazy(_ => import('./messages-view.jsx'));
 import SidepanelView from './sidepanel-view.jsx';
 
-import { API_KEY, APP_NAME, BASE_APP_NAME, DEFAULT_COLOR_SCHEME, DEFAULT_P2P_ACCESS_MODE, DEFAULT_TEXT_SIZE, FORWARDED_PREVIEW_LENGTH,
+import { API_KEY, APP_NAME, BASE_APP_NAME, DEFAULT_COLOR_SCHEME, DEFAULT_TEXT_SIZE, FORWARDED_PREVIEW_LENGTH,
   LOGGING_ENABLED, MEDIA_BREAKPOINT, WAKE_UP_TICK, WAKE_UP_TIMEOUT } from '../config.js';
 import { CALL_STATE_NONE, CALL_STATE_OUTGOING_INITATED,
          CALL_STATE_INCOMING_RECEIVED, CALL_STATE_IN_PROGRESS,
@@ -276,6 +277,7 @@ class TinodeWeb extends React.Component {
       topicSelectedOnline: false,
       topicSelectedAcs: null,
       newTopicParams: null,
+      uploadFailures: [],
       loginDisabled: false,
       displayMobile: (window.innerWidth <= MEDIA_BREAKPOINT),
       infoPanel: undefined,
@@ -858,7 +860,7 @@ class TinodeWeb extends React.Component {
       this.handleError(err.message, 'err');
       console.warn("Login failed", err);
       if (!autoLogin) {
-        if (token && (err.code === 401 || err.code === 403)) {
+        if (token && [400, 401, 403, 404].includes(err.code)) {
           this.handleLogout();
         }
         HashNavigation.navigateTo('');
@@ -880,6 +882,18 @@ class TinodeWeb extends React.Component {
     if (!reconnected) {
       this.outbox?.close();
       const server = (this.state.secureConnection ? 'https://' : 'http://') + this.state.serverAddress;
+      this.composer?.close();
+      this.composer = new ComposerSession(server, this.tinode.getCurrentUserID(),
+        uploadFailures => this.setState({uploadFailures}));
+      for (const [name, fn] of this.composer.previews) {
+        if (!Tinode.isP2PTopicName(name)) continue;
+        const topic = this.tinode.getTopic(name);
+        if (!topic.acs?.isJoiner()) {
+          topic._previewPeer = true;
+          topic.public = {fn};
+        }
+      }
+      this.setState({uploadFailures: this.composer.failures});
       this.outbox = new Outbox(this.tinode, server, () =>
         this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err'),
         {selectedTopic: () => this.state.topicSelected});
@@ -895,7 +909,16 @@ class TinodeWeb extends React.Component {
     const sync = outbox.sync;
     this.tinode.onTopicLeft = topic => sync.left(topic);
     this.tinode.onTopicRevoked = topic => sync.revoke(topic);
-    this.tinode.onTopicAccess = (topic, acs) => sync.access(topic, acs);
+    this.tinode.onTopicAccess = (topic, acs) => {
+      sync.access(topic, acs);
+      if (topic._previewPeer && (topic.isSubscribed() || !topic._new)) {
+        delete topic._previewPeer;
+        this.composer.previews.delete(topic.name);
+        this.composer.save();
+        this.resetContactList();
+        if (this.state.topicSelected === topic.name && !topic._revoked) sync.open(topic);
+      }
+    };
     this.tinode.onTopicData = topic => sync.notify(topic);
     this.tinode.onTopicDelete = topic => {
       const win = sync.windows.get(topic.name);
@@ -1239,8 +1262,8 @@ class TinodeWeb extends React.Component {
   //  - uploadCompletionPromise - resolves after uploading attachments
   //  - uploader - for tracking progress
   //  - head - head dictionary to be attached to the message
-  handleSendMessage(msg, uploadCompletionPromise, uploader, head) {
-    const topic = this.tinode.getTopic(this.state.topicSelected);
+  handleSendMessage(msg, uploadCompletionPromise, uploader, head, topic = this.tinode.getTopic(this.state.topicSelected)) {
+    if (!this.outbox?.active() || this.tinode.cacheGetTopic(topic.name) !== topic) return false;
     return this.sendMessageToTopic(topic, msg, uploadCompletionPromise, uploader, head);
   }
 
@@ -1265,10 +1288,9 @@ class TinodeWeb extends React.Component {
         topic.queueDraft(pub);
         try {
           await uploadCompletionPromise;
+          uploader.finishUpload?.(false);
         } catch (err) {
-          if (!pub._cancelled && outbox.active()) {
-            uploader.onUploadFailed?.();
-          }
+          uploader.finishUpload?.(!pub._cancelled);
           return false;
         } finally {
           topic.flushMessage(pub.seq);
@@ -1574,10 +1596,17 @@ class TinodeWeb extends React.Component {
 
     const params = {};
     if (Tinode.isP2PTopicName(topicName)) {
-      // Because we are initiating the subscription, set 'want' to all permissions.
-      params.sub = {mode: DEFAULT_P2P_ACCESS_MODE};
-      // Give the other user all permissions too.
-      params.desc = {defacs: {auth: DEFAULT_P2P_ACCESS_MODE}};
+      // Opening a search result is local. The outbox subscribes only after
+      // committing the first message; a plain subscription preserves ACLs.
+      const peer = this.tinode.getTopic(topicName);
+      peer._previewPeer = true;
+      peer.public = this.state.searchResults.find(user => (user.topic || user.user) === topicName)?.public ||
+        peer.userDesc(topicName)?.public;
+      this.composer.previews.set(topicName, peer.public?.fn);
+      this.composer.save();
+      this.resetContactList();
+      this.handleTopicSelected(topicName);
+      return;
     } else {
       topicName = topicName || this.tinode.newGroupTopicName(isChannel);
       if (newTopicParams) {
@@ -1595,6 +1624,7 @@ class TinodeWeb extends React.Component {
       this.outbox.resume(newName).catch(this.outbox.report);
     }
     let nextState = {};
+    if (this.state.newTopicParams?._topicName === oldName) nextState.newTopicParams = null;
     if (this.state.callShouldStart) {
       nextState = {callState: CALL_STATE_IN_PROGRESS, callShouldStart: false};
     }
@@ -1680,6 +1710,8 @@ class TinodeWeb extends React.Component {
   }
 
   handleLogout() {
+    this.composer?.close();
+    this.composer = null;
     this.outbox?.close();
     updateFavicon(0);
 
@@ -1957,20 +1989,25 @@ class TinodeWeb extends React.Component {
       return;
     }
 
-    // Invite acknowledgements contain access modes, but no names or
-    // avatars. Fetch the updated roster once the whole batch has settled.
-    const changes = [
-      ...(added || []).map(uid => topic.invite(uid, null)),
-      ...(removed || []).map(uid => topic.delSubscription(uid))
-    ];
-    if (changes.length) {
-      Promise.allSettled(changes).then(results => {
-        if (!topic.isSubscribed()) return;
-        const failed = results.find(result => result.status === 'rejected');
-        if (failed) this.handleError(failed.reason.message, 'err');
-        return topic.getMeta(topic.startMetaQuery().withSub().build());
-      }).catch(err => this.handleError(err.message, 'err'));
-    }
+    // Resolve names before removing subscriptions. A disconnect can reject
+    // every operation and detach the topic before allSettled completes.
+    const session = this.composer;
+    const ids = [...added, ...removed];
+    if (!ids.length) return;
+    const names = ids.map(uid => topic.subscriber(uid)?.public?.fn ||
+      this.state.searchableContacts?.find(c => c.user === uid)?.public?.fn || uid);
+    const changes = ids.map(async (uid, i) => i < added.length ?
+      topic.invite(uid, null) : topic.delSubscription(uid));
+    Promise.allSettled(changes).then(results => {
+      if (session !== this.composer) return;
+      const failed = names.filter((_, i) => results[i].status === 'rejected');
+      if (failed.length) {
+        this.handleError(this.props.intl.formatMessage({
+          id: 'member_change_failed', defaultMessage: 'Could not update members {names}. Check permissions and connection, then retry.'
+        }, {names: failed.join('、')}), 'err');
+      }
+      if (topic.isSubscribed()) return topic.getMeta(topic.startMetaQuery().withSub().build());
+    }).catch(err => this.handleError(err.message, 'err'));
   }
 
   handleValidateCredentialsRequest(cred, code, token) {
@@ -2296,6 +2333,7 @@ class TinodeWeb extends React.Component {
             errorActionText={this.state.errorActionText}
 
             topicSelected={this.state.topicSelected}
+            uploadFailures={this.state.uploadFailures}
             chatList={this.state.chatList}
             credMethod={this.state.credMethod}
             credCode={this.state.credCode}
@@ -2412,6 +2450,8 @@ class TinodeWeb extends React.Component {
               showContextMenu={this.handleShowContextMenu}
               onChangePermissions={this.handleChangePermissions}
               onNewChat={this.handleNewChatInvitation}
+              composer={this.composer}
+              uploadFailures={this.state.uploadFailures}
               sendMessage={this.handleSendMessage}
               onVideoCallClosed={this.handleCallClose} />
             </Suspense>

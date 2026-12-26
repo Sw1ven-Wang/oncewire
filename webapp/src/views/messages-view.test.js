@@ -36,3 +36,21 @@ test('a delayed submit after deletion cannot recreate a removed topic', async ()
   expect(tinode.getTopic).not.toHaveBeenCalled();
   expect(view.props.sendMessage).not.toHaveBeenCalled();
 });
+
+test('opening a preview cancels the in-progress jump when the scroller detaches', () => {
+  const view = {pendingJump: {}, cancelReads: jest.fn()};
+  MessagesView.prototype.handleScrollReference.call(view, null);
+  expect(view.pendingJump).toBeNull();
+});
+
+test('retrying a reply never borrows the current edit or destination', async () => {
+  const topic = {name: 'grpA'};
+  const sendMessage = jest.fn().mockResolvedValue(true);
+  const view = {
+    state: {topic: 'grpB', reply: {seq: 7, editing: true}},
+    props: {tinode: {cacheGetTopic: id => id === topic.name ? topic : null}, sendMessage}
+  };
+  const context = {topic, reply: {seq: 3, content: {txt: 'quote'}}};
+  await MessagesView.prototype.sendMessage.call(view, {txt: 'file'}, null, null, context);
+  expect(sendMessage).toHaveBeenCalledWith(expect.anything(), null, null, {reply: '3'}, topic);
+});

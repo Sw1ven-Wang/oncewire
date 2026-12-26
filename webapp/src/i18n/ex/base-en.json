@@ -634,6 +634,9 @@
     "defaultMessage": "Login",
     "description": "Placeholer for username/login"
   },
+  "member_change_failed": {
+    "defaultMessage": "Could not update members {names}. Check permissions and connection, then retry."
+  },
   "member_count": {
     "defaultMessage": "{count, plural, one {{count, number} member} two {{count, number} members} three {{count, number} members} few {{count, number} members} many {{count, number} members} other {{count, number} members}}",
     "description": "Count of group topic members"
@@ -1172,12 +1175,18 @@
     "defaultMessage": "Update available.",
     "description": "Message shown when an app update is available."
   },
+  "upload_failed": {
+    "defaultMessage": "Upload failed"
+  },
   "upload_failed_retry": {
     "defaultMessage": "Upload failed. Check your connection and retry."
   },
   "upload_finishing": {
     "defaultMessage": "finishing...",
     "description": "Notification that upload is finishing"
+  },
+  "upload_reselect": {
+    "defaultMessage": "Upload interrupted. Select the file again after reload."
   },
   "user_not_found": {
     "defaultMessage": "Not found",

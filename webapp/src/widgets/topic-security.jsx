@@ -209,6 +209,8 @@ class TopicSecurity extends React.PureComponent {
                   <div className="quoted">
                     <div><FormattedMessage id="permissions_authenticated" defaultMessage="Authenticated"
                       description="Title for editing default authenticated permissions" /> <tt className={this.props.owner ? 'clickable' : null}
+                      role={this.props.owner ? 'button' : undefined} tabIndex={this.props.owner ? 0 : undefined}
+                      onKeyDown={this.props.owner ? activateButton : undefined}
                       onClick={(e) => {
                         e.preventDefault();
                         if (this.props.owner) {
@@ -218,6 +220,8 @@ class TopicSecurity extends React.PureComponent {
                     </div>
                     <div><FormattedMessage id="permissions_anonymous" defaultMessage="Anonymous"
                       description="Title for editing default anonymous permissions" /> <tt className={this.props.owner ? 'clickable' : null}
+                      role={this.props.owner ? 'button' : undefined} tabIndex={this.props.owner ? 0 : undefined}
+                      onKeyDown={this.props.owner ? activateButton : undefined}
                       onClick={(e) => {
                         e.preventDefault();
                         if (this.props.owner) {

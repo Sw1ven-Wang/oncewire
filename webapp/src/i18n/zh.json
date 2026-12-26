@@ -2112,5 +2112,23 @@
     "defaultMessage": "Download failed. Check your connection and try again.",
     "missing": false,
     "obsolete": false
+  },
+  "upload_failed": {
+    "translation": "附件未上传，请打开会话处理",
+    "defaultMessage": "Upload failed",
+    "missing": false,
+    "obsolete": false
+  },
+  "upload_reselect": {
+    "translation": "上传已中断，刷新后无法恢复文件，请重新选择。",
+    "defaultMessage": "Upload interrupted. Select the file again after reload.",
+    "missing": false,
+    "obsolete": false
+  },
+  "member_change_failed": {
+    "translation": "以下成员更新失败，请检查权限和网络后重试：{names}。",
+    "defaultMessage": "Could not update members {names}. Check permissions and connection, then retry.",
+    "missing": false,
+    "obsolete": false
   }
 }

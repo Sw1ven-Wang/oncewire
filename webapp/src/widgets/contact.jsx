@@ -145,7 +145,9 @@ class Contact extends React.Component {
           </div>
           {this.props.showMode ?
             <span><ContactBadges badges={badges} /></span> :
-            this.props.small ? null : <div className="contact-comment">{marker}<span>{comment}</span></div>}
+            this.props.small ? null : <div className="contact-comment">{this.props.uploadFailed ?
+              <strong role="status" className="upload-failed"><FormattedMessage id="upload_failed" defaultMessage="Upload failed" /></strong>
+              : <>{marker}<span>{comment}</span></>}</div>}
         </div>
         {this.props.showContextMenu ?
           <span className="menuTrigger">

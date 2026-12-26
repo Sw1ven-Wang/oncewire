@@ -270,6 +270,7 @@ class SidepanelView extends React.PureComponent {
             topicSelected={this.props.topicSelected}
             archive={view == 'archive'}
             blocked={view == 'blocked'}
+            uploadFailures={this.props.uploadFailures}
             chatList={this.props.chatList}
             showContextMenu={this.props.showContextMenu}
             onTopicSelected={this.props.onTopicSelected}
