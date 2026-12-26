@@ -1,0 +1,30 @@
+{
+  "project": "tinode-lab-mod",
+  "base": "http://127.0.0.1:6060",
+  "buildId": "im-c5ed03f",
+  "seededMessages": 1500,
+  "loginHeading": "登录\nperson_add settings",
+  "hasChineseLogin": true,
+  "externalCdnRequests": 0,
+  "memberCountText": "3 位成员",
+  "dateDividerTexts": [],
+  "domMetrics": {
+    "isVirtual": true,
+    "loadedAttr": "1503",
+    "domMsgRows": 67,
+    "scrollerNodes": 672,
+    "longTasks": 7,
+    "maxTaskMs": 113,
+    "totalTaskMs": 499,
+    "heapMiB": 10
+  },
+  "midArrival": {
+    "jumpedToBottom": false,
+    "newMsgBadge": "1"
+  },
+  "narrow360": {
+    "overflow": 0,
+    "inputInside": true
+  },
+  "pageErrors": []
+}
