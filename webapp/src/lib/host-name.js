@@ -4,7 +4,7 @@ import { KNOWN_HOSTS, DEFAULT_HOST } from '../config.js';
 export function detectServerAddress() {
   let host = DEFAULT_HOST;
   if (typeof window.location == 'object') {
-    if (window.location.protocol == 'file:' || window.location.hostname == 'localhost') {
+    if (window.location.protocol == 'file:') {
       host = KNOWN_HOSTS.local;
     } else if (window.location.hostname) {
       host = window.location.hostname + (window.location.port ? ':' + window.location.port : '');

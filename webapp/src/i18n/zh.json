@@ -765,14 +765,14 @@
     "defaultMessage": "sending...",
     "description": "Message being sent, in place of time stamp",
     "missing": false,
-    "obsolete": false
+    "obsolete": true
   },
   "message_sending_failed": {
     "translation": "发送失败",
     "defaultMessage": "failed",
     "description": "Failed to send message, in place of time stamp",
     "missing": false,
-    "obsolete": false
+    "obsolete": true
   },
   "messages_not_readable": {
     "translation": "无消息访问权限",
@@ -1960,6 +1960,66 @@
     "translation": "添加成员",
     "defaultMessage": "add members",
     "description": "Placeholder in group members input field",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_accepted": {
+    "translation": "服务端已接收",
+    "defaultMessage": "Accepted by server",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_discard": {
+    "translation": "删除草稿",
+    "defaultMessage": "Delete draft",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_failed": {
+    "translation": "明确失败",
+    "defaultMessage": "Failed",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_read": {
+    "translation": "对方已读",
+    "defaultMessage": "Read",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_received": {
+    "translation": "对方已收到",
+    "defaultMessage": "Delivered",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_retry": {
+    "translation": "重试",
+    "defaultMessage": "Retry",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_sending": {
+    "translation": "发送中",
+    "defaultMessage": "Sending",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_storage_error": {
+    "translation": "无法保存待发消息，请检查浏览器存储空间和权限后重试。",
+    "defaultMessage": "Could not save the outbox. Check browser storage and try again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_unconfirmed": {
+    "translation": "待确认",
+    "defaultMessage": "Unconfirmed",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_reupload": {
+    "translation": "附件不存在，请重新上传。",
+    "defaultMessage": "Attachment missing. Please upload it again.",
     "missing": false,
     "obsolete": false
   }

@@ -1,5 +1,6 @@
 // Edit account parameters.
 import React from 'react';
+import BuildLabel from '../widgets/build-label.jsx';
 import { FormattedMessage } from 'react-intl';
 
 import { Tinode } from 'tinode-sdk';
@@ -29,7 +30,7 @@ export default class AccSupportView extends React.PureComponent {
           <div className="panel-form-row">
             <label className="small"><FormattedMessage id="label_client" defaultMessage="Client:"
               description="Label for a client version" /></label>
-            {APP_NAME}
+            {APP_NAME} <BuildLabel />
           </div>
           <div className="panel-form-row">
             <label className="small"><FormattedMessage id="label_sdk" defaultMessage="SDK:" /></label>

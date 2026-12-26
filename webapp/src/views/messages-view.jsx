@@ -145,7 +145,6 @@ class MessagesView extends React.Component {
     this.componentSetup = this.componentSetup.bind(this);
     this.leave = this.leave.bind(this);
     this.sendMessage = this.sendMessage.bind(this);
-    this.retrySend = this.retrySend.bind(this);
     this.sendImageAttachment = this.sendImageAttachment.bind(this);
     this.sendVideoAttachment = this.sendVideoAttachment.bind(this);
     this.sendFileAttachment = this.sendFileAttachment.bind(this);
@@ -571,25 +570,14 @@ class MessagesView extends React.Component {
           this.setState({deleted: false});
         }
         this.props.onNewTopicCreated(this.props.topic, ctrl.topic);
-        // If there are unsent messages (except hard-failed and video call messages),
-        // try sending them now. Hard-failed and unsent video call messages will be dropped.
-        let discard = [];
+        // Only call invitations are disposable. The outbox owns all reliable retries.
+        const discard = [];
         topic.queuedMessages(pub => {
-          if (pub._sending) {
-            return;
-          }
-          if (pub._fatal || (pub.head && pub.head.webrtc)) {
-            // Filter out unsent failed & video call messages.
+          if (!pub._sending && pub.head?.webrtc) {
             discard.push(pub.seq);
-            return;
-          }
-          if (topic.isSubscribed()) {
-            this.retrySend(pub);
           }
         });
-        if (discard.length > 0) {
-          topic.delMessagesList(discard, true);
-        }
+        discard.forEach(seq => topic.flushMessage(seq));
       })
       .catch(err => {
         console.error("Failed subscription to", this.state.topic, err);
@@ -1026,13 +1014,14 @@ class MessagesView extends React.Component {
   }
 
   // sendMessage sends the message with an optional subscription to topic first.
-  sendMessage(msg, uploadCompletionPromise, uploader) {
+  async sendMessage(msg, uploadCompletionPromise, uploader) {
+    const reply = this.state.reply;
+    const forward = this.props.forwardMessage;
     let head;
     if (!msg && this.props.forwardMessage) {
       // We are forwarding a message.
       msg = this.props.forwardMessage.msg;
       head = this.props.forwardMessage.head;
-      this.handleCancelReply();
     } else if (this.state.reply) {
       if (this.state.reply.editing) {
         if (msg == this.state.contentToEdit) {
@@ -1051,19 +1040,12 @@ class MessagesView extends React.Component {
         }
         msg = Drafty.append(Drafty.sanitizeEntities(this.state.reply.content), msg);
       }
+    }
+    const saved = await this.props.sendMessage(msg, uploadCompletionPromise, uploader, head);
+    if (saved && (reply || forward) && this.state.reply === reply && this.props.forwardMessage === forward) {
       this.handleCancelReply();
     }
-    this.props.sendMessage(msg, uploadCompletionPromise, uploader, head);
-  }
-
-  // Retry sending a message.
-  retrySend(pub) {
-    this.props.sendMessage(pub.content, undefined, undefined, pub.head)
-      .then(_ => {
-        // All good. Remove the original message draft from the cache.
-        const topic = this.props.tinode.getTopic(this.state.topic);
-        topic.delMessagesList([pub.seq], true);
-      });
+    return saved;
   }
 
   // sendFileAttachment sends the file as Drafty message:
@@ -1745,6 +1727,10 @@ class MessagesView extends React.Component {
                 userAvatar={userAvatar}
                 sequence={sequence}
                 received={deliveryStatus}
+                cmid={msg.head?.['x-im-cmid']}
+                reupload={msg._reupload}
+                retry={msg._retry}
+                discard={msg._discard}
                 uploader={msg._uploader}
                 userIsWriter={this.state.isWriter}
                 userIsAdmin={this.state.isAdmin}

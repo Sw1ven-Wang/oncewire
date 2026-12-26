@@ -15,9 +15,20 @@
  * @param {number} code - Numeric error code (mirrors HTTP status codes).
  */
 export default class CommError extends Error {
-  constructor(message, code) {
+  static isAttachRequired(err) {
+    return err.code === 409 && err.params?.what !== 'cmid' && /must attach first/i.test(err.text || err.message);
+  }
+
+  static isDefiniteFailure(err) {
+    return !err.transport && err.code >= 400 && err.code < 500 && err.code !== 429 &&
+      !CommError.isAttachRequired(err);
+  }
+
+  constructor(message, code, params) {
     super(`${message} (${code})`);
     this.name = 'CommError';
     this.code = code;
+    this.text = message;
+    this.params = params;
   }
 }

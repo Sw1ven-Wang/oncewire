@@ -128,7 +128,7 @@ class BaseChatMessage extends React.PureComponent {
     e.preventDefault();
     e.stopPropagation();
     const menuItems = [];
-    if (this.props.received == Tinode.MESSAGE_STATUS_FAILED) {
+    if (!this.props.cmid && this.props.received == Tinode.MESSAGE_STATUS_FAILED) {
       menuItems.push('menu_item_send_retry');
     }
     if (this.props.received > Tinode.MESSAGE_STATUS_FATAL) {
@@ -233,7 +233,8 @@ class BaseChatMessage extends React.PureComponent {
     }
 
     return (
-      <li ref={this.props.innerRef} className={sideClass}>
+      <li ref={this.props.innerRef} className={sideClass} data-testid="msg"
+        data-seq={this.props.seq} data-cmid={this.props.cmid || ''}>
         {this.props.isGroup && this.props.response ?
           <div className="avatar-box">
             {fullDisplay ?
@@ -256,10 +257,13 @@ class BaseChatMessage extends React.PureComponent {
                 <ReceivedMarker
                   edited={this.props.edited}
                   timestamp={this.props.timestamp}
+                  reupload={this.props.reupload}
+                  retry={this.props.retry}
+                  discard={this.props.discard}
                   received={this.props.received} />
                 : null}
             </div>
-            {this.props.showContextMenu ?
+            {this.props.showContextMenu && !this.props.retry ?
               <span className="menuTrigger">
                 <a href="#" onClick={this.handleContextClick}>
                   <i className="material-icons">expand_more</i>

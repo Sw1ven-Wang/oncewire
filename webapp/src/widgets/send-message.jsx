@@ -182,12 +182,16 @@ class SendMessage extends React.PureComponent {
     this.props.onAttachAudio(url, preview, duration);
   }
 
-  handleSend(e) {
+  async handleSend(e) {
     e.preventDefault();
     const message = this.state.message.trim();
     if (message || this.props.acceptBlank || this.props.noInput) {
-      this.props.onSendMessage(message);
-      this.setState({message: ''});
+      const input = this.state.message;
+      const topic = this.props.topicName;
+      const saved = await this.props.onSendMessage(message);
+      if (saved !== false && topic === this.props.topicName && input === this.state.message) {
+        this.setState({message: ''});
+      }
     }
   }
 

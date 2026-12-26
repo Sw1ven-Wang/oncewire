@@ -1,3 +1,57 @@
+@font-face {
+  font-family: "Material Icons";
+  src: url("../umd/fonts/material-icons.woff2") format("woff2");
+  font-display: block;
+}
+
+@font-face {
+  font-family: Roboto;
+  src: url("../umd/fonts/roboto-latin-300-normal.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Roboto;
+  src: url("../umd/fonts/roboto-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Roboto;
+  src: url("../umd/fonts/roboto-latin-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Roboto;
+  src: url("../umd/fonts/roboto-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Roboto;
+  src: url("../umd/fonts/roboto-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Roboto;
+  src: url("../umd/fonts/roboto-latin-700-italic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light dark;
 
@@ -2575,6 +2629,22 @@ Font from 3x to almost normal, from 1 to 5 emojis in a message */
   height: 0;
 }
 
+.chat-box .timestamp button {
+  margin: 0;
+  margin-inline-start: 0.4em;
+  min-width: 0;
+  height: auto;
+  line-height: 1.5;
+  padding: 0.15em 0.35em;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.chat-box .timestamp .reupload {
+  display: block;
+  white-space: normal;
+}
+
 .chat-box .timestamp {
   position: relative;
   font-size: 80%;
@@ -2986,6 +3056,16 @@ ul.tabbar li.active > a {
 
 /* Material icons resized from the default 24pt */
 .material-icons {
+  font-family: "Material Icons";
+  font-style: normal;
+  font-weight: normal;
+  font-feature-settings: "liga";
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  display: inline-block;
   font-size: 1.4rem;
   line-height: 1;
   vertical-align: middle;

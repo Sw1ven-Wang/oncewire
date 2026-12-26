@@ -1,52 +1,56 @@
-// Received/read indicator.
 import React from 'react';
 import { defineMessages, injectIntl } from 'react-intl';
-
 import { Tinode } from 'tinode-sdk';
-
 import { deliveryMarker } from '../lib/utils.js';
 
-const messages = defineMessages({
-  message_sending: {
-    id: 'message_sending',
-    defaultMessage: 'sending...',
-    description: 'Message being sent, in place of time stamp'
-  },
-  message_sending_failed: {
-    id: 'message_sending_failed',
-    defaultMessage: 'failed',
-    description: 'Failed to send message, in place of time stamp'
-  },
-  message_edited_marker: {
+const labels = defineMessages({
+  sending: {id: 'outbox_sending', defaultMessage: 'Sending'},
+  unconfirmed: {id: 'outbox_unconfirmed', defaultMessage: 'Unconfirmed'},
+  failed: {id: 'outbox_failed', defaultMessage: 'Failed'},
+  accepted: {id: 'outbox_accepted', defaultMessage: 'Accepted by server'},
+  received: {id: 'outbox_received', defaultMessage: 'Delivered'},
+  read: {id: 'outbox_read', defaultMessage: 'Read'},
+  retry: {id: 'outbox_retry', defaultMessage: 'Retry'},
+  reupload: {id: 'outbox_reupload', defaultMessage: 'Attachment missing. Please upload it again.'},
+  discard: {id: 'outbox_discard', defaultMessage: 'Delete draft'},
+  edited: {
     id: 'message_edited_marker',
     defaultMessage: ', edited',
     description: 'Marker indicating that the message was edited'
   }
 });
 
-class ReceivedMarker extends React.PureComponent {
-  render() {
-    const {formatMessage} = this.props.intl;
-    let timestamp;
-    if (this.props.received <= Tinode.MESSAGE_STATUS_SENDING) {
-      timestamp = formatMessage(messages.message_sending);
-    } else if (this.props.received == Tinode.MESSAGE_STATUS_FAILED ||
-        this.props.received == Tinode.MESSAGE_STATUS_FATAL) {
-      timestamp = formatMessage(messages.message_sending_failed);
-    } else {
-      timestamp = this.props.timestamp.toLocaleTimeString(this.props.intl.locale, { timeStyle: 'short' });
-    }
-
-    const icon = deliveryMarker(this.props.received);
-    const marker = icon ? <i className={'material-icons small ' + icon.color}>{icon.name}</i> : null;
-    const edited = this.props.edited ? formatMessage(messages.message_edited_marker) : null;
-
-    return (
-      <span className="timestamp">
-        {timestamp}{edited}{'\u00a0'}{marker}
-      </span>
-    );
-  }
+const statuses = {
+  [Tinode.MESSAGE_STATUS_QUEUED]: 'sending',
+  [Tinode.MESSAGE_STATUS_SENDING]: 'sending',
+  [Tinode.MESSAGE_STATUS_FAILED]: 'unconfirmed',
+  [Tinode.MESSAGE_STATUS_FATAL]: 'failed',
+  [Tinode.MESSAGE_STATUS_SENT]: 'accepted',
+  [Tinode.MESSAGE_STATUS_RECEIVED]: 'received',
+  [Tinode.MESSAGE_STATUS_READ]: 'read'
 };
+
+function ReceivedMarker({intl, received, retry, discard, reupload, timestamp, edited}) {
+  const status = statuses[received];
+  const pending = status === 'unconfirmed' || status === 'failed';
+  const icon = status === 'unconfirmed' ? {name: 'schedule'} : deliveryMarker(received) || {name: 'access_time'};
+  return (
+    <span className="timestamp">
+      {!pending && status !== 'sending' && timestamp.toLocaleTimeString(intl.locale, {timeStyle: 'short'})}
+      {edited && intl.formatMessage(labels.edited)}
+      {status && <span data-testid="msg-status" data-status={status}>
+        {' '}<i className={'material-icons small ' + (icon.color || '')}>{icon.name}</i>
+        {' '}{intl.formatMessage(labels[status])}
+      </span>}
+      {status === 'failed' && reupload && <span className="reupload">{intl.formatMessage(labels.reupload)}</span>}
+      {pending && retry && <button type="button" data-testid="msg-retry" onClick={retry}>
+        {intl.formatMessage(labels.retry)}
+      </button>}
+      {status === 'failed' && discard && <button type="button" onClick={discard}>
+        {intl.formatMessage(labels.discard)}
+      </button>}
+    </span>
+  );
+}
 
 export default injectIntl(ReceivedMarker);

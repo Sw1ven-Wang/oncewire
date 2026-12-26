@@ -1,6 +1,6 @@
 // Must be located at the root.
-importScripts('https://cdn.jsdelivr.net/npm/firebase@13.4.0/firebase-app-compat.js');
-importScripts('https://cdn.jsdelivr.net/npm/firebase@13.4.0/firebase-messaging-compat.js');
+importScripts('/umd/firebase-app-compat.js');
+importScripts('/umd/firebase-messaging-compat.js');
 importScripts('firebase-init.js');
 importScripts('version.js');
 
@@ -186,7 +186,7 @@ self.addEventListener('fetch', event => {
   }
 
   // Bypass caching for the service worker file itself to prevent update loops.
-  if (event.request.url.includes('service-worker.js')) {
+  if (event.request.url.includes('service-worker.js') || new URL(event.request.url).pathname === '/build-id.txt') {
     return;
   }
 

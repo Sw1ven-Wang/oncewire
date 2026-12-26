@@ -1,7 +1,7 @@
 const CopyPlugin = require('copy-webpack-plugin');
 const path = require('path');
 
-module.exports = (env, argv) => {
+function appConfig(argv) {
   const mode = argv.mode === 'production' ? 'prod' : 'dev';
   const maxAssetSize = mode === 'prod' ? 360000 : 1512000;
   return {
@@ -60,21 +60,58 @@ module.exports = (env, argv) => {
     plugins: [
       new CopyPlugin({
         patterns: [
-          { from: `node_modules/tinode-sdk/umd/tinode.${mode}.js`, to: `tinode.${mode}.js` },
-          { from: `node_modules/tinode-sdk/umd/tinode.${mode}.js.map`, to: `tinode.${mode}.js.map` },
+          { from: mode === 'prod' ? 'index.html' : 'index-dev.html', to: '[name][ext]' },
+          ...['qrcodejs', 'material-icons', '@fontsource/roboto', '@formatjs/intl-segmenter'].map(pkg => ({
+            from: 'node_modules/' + pkg + '/LICENSE' + (pkg.startsWith('@formatjs') ? '.md' : ''),
+            to: 'licenses/' + path.basename(pkg) + '.txt',
+          })),
+          { from: 'node_modules/qrcodejs/qrcode.min.js', to: 'qrcode.min.js' },
+          { from: 'node_modules/material-icons/iconfont/material-icons.woff2', to: 'fonts/[name][ext]' },
+          ...['300-normal', '400-normal', '400-italic', '500-normal', '700-normal', '700-italic'].map(style => ({
+            from: `node_modules/@fontsource/roboto/files/roboto-latin-${style}.woff2`,
+            to: 'fonts/[name][ext]',
+          })),
+          ...['app', 'messaging'].map(name => ({
+            from: `node_modules/firebase/firebase-${name}-compat.js`,
+            to: '[name][ext]',
+          })),
         ],
       }),
     ],
-    externalsType: 'module',
+    externalsType: 'var',
     externals: {
-      'livekit-client': 'var LivekitClient',
-      'qrcodejs': 'var QRCode',
-      'react': 'react',
-      'react/jsx-runtime': 'react/jsx-runtime',
-      'react/jsx-dev-runtime': 'react/jsx-dev-runtime',
-      'react-dom/client': 'react-dom/client',
-      'react-intl-original': 'react-intl-original',
-      'tinode-sdk': 'var tinode',
+      'qrcodejs': 'QRCode',
+      'tinode-sdk': 'tinode',
     },
   };
 }
+
+function sdkConfig(production) {
+  const mode = production ? 'production' : 'development';
+  return {
+    name: `sdk-${mode}`,
+    optimization: {minimize: production},
+    mode,
+    target: ['web', 'es2020'],
+    entry: [
+      '@formatjs/intl-segmenter/polyfill.js',
+      './vendor/tinode-js/src/tinode.js',
+    ],
+    output: {
+      path: path.resolve(__dirname, 'umd'),
+      filename: production ? 'tinode.prod.js' : 'tinode.dev.js',
+      library: {name: 'tinode', type: 'umd'},
+    },
+    devtool: 'source-map',
+  };
+}
+
+module.exports = (env, argv) => {
+  const configs = [sdkConfig(false)];
+  if (argv.mode === 'production') {
+    configs.push(sdkConfig(true));
+  }
+  configs.push(appConfig(argv));
+  configs.parallelism = 1;
+  return configs;
+};

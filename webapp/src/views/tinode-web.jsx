@@ -8,6 +8,7 @@ import { getMessaging as firebaseGetMessaging, getToken as firebaseGetToken,
 
 import { Drafty, Tinode } from 'tinode-sdk';
 
+import Outbox, { clientId } from '../lib/outbox.js';
 import Alert from '../widgets/alert.jsx';
 import ContextMenu from '../widgets/context-menu.jsx';
 import ForwardDialog from '../widgets/forward-dialog.jsx';
@@ -35,6 +36,10 @@ import { defaultWallpaper, updateFavicon } from '../lib/utils.js';
 const POP_SOUND = new Audio('audio/msg.m4a');
 
 const messages = defineMessages({
+  storage_error: {
+    id: 'outbox_storage_error',
+    defaultMessage: 'Could not save the outbox. Check browser storage and try again.'
+  },
   reconnect_countdown: {
     id: 'reconnect_countdown',
     defaultMessage: 'Disconnected. Reconnecting in {seconds}…',
@@ -357,8 +362,8 @@ class TinodeWeb extends React.Component {
     });
 
     new Promise((resolve, reject) => {
-      this.tinode = TinodeWeb.tnSetup(this.state.serverAddress, isSecureConnection(), this.state.transport,
-        this.props.intl.locale, this.state.persist, resolve);
+      this.tinode = TinodeWeb.tnSetup(this.state.serverAddress, this.state.secureConnection, this.state.transport,
+        this.props.intl.locale, resolve);
       this.tinode.onConnect = this.handleConnected;
       this.tinode.onDisconnect = this.handleDisconnect;
       this.tinode.onAutoreconnectIteration = this.handleAutoreconnectIteration;
@@ -366,7 +371,7 @@ class TinodeWeb extends React.Component {
       this.tinode.onDataMessage = this.handleDataMessage;
     }).then(_ => {
       // Initialize desktop alerts.
-      if (this.state.desktopAlertsEnabled) {
+      if (this.state.desktopAlertsEnabled && this.state.desktopAlerts) {
         this.initFCMessaging().catch(_ => {
           // do nothing: handled earlier.
           // catch needed to pervent unnecessary logging of error.
@@ -406,6 +411,7 @@ class TinodeWeb extends React.Component {
   }
 
   componentWillUnmount() {
+    this.outbox?.close();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('hashchange', this.handleHashRoute);
     window.removeEventListener('online', this.handleOnlineOn);
@@ -418,9 +424,9 @@ class TinodeWeb extends React.Component {
   }
 
   // Setup transport (usually websocket) and server address. This will terminate connection with the server.
-  static tnSetup(serverAddress, secureConnection, transport, locale, persistentCache, onSetupCompleted) {
+  static tnSetup(serverAddress, secureConnection, transport, locale, onSetupCompleted) {
     const tinode = new Tinode({appName: APP_NAME, host: serverAddress, apiKey: API_KEY, transport: transport,
-      secure: secureConnection, persist: persistentCache}, onSetupCompleted);
+      secure: secureConnection, memoryOnly: true}, onSetupCompleted);
     tinode.setHumanLanguage(locale);
     tinode.enableLogging(LOGGING_ENABLED, true);
     return tinode;
@@ -677,26 +683,20 @@ class TinodeWeb extends React.Component {
       });
     }
 
-    if (this.state.desktopAlertsEnabled && !this.state.firebaseToken) {
+    if (this.state.desktopAlertsEnabled && this.state.desktopAlerts && !this.state.firebaseToken) {
       // Firefox and Safari: "The Notification permission may only be requested from inside a
       // short running user-generated event handler".
       this.initFCMessaging();
     }
   }
 
-  // Enable or disable saving the password and IndexedDB.
+  // Remember the token only. The SDK's shared database is not scoped by account.
   handlePersistenceChange(persist) {
-    if (persist) {
-      this.tinode.initStorage().then(_ => {
-        LocalStorageUtil.setObject('keep-logged-in', true);
-        this.setState({persist: true});
-      });
-    } else {
-      this.tinode.clearStorage().then(_ => {
-        LocalStorageUtil.setObject('keep-logged-in', false);
-        this.setState({persist: false});
-      });
+    LocalStorageUtil.setObject('keep-logged-in', persist);
+    if (!persist) {
+      localStorage.removeItem('auth-token');
     }
+    this.setState({persist});
   }
 
   // Connection succeeded.
@@ -850,6 +850,13 @@ class TinodeWeb extends React.Component {
   }
 
   handleLoginSuccessful() {
+    if (!this.outbox?.active()) {
+      this.outbox?.close();
+      const server = (this.state.secureConnection ? 'https://' : 'http://') + this.state.serverAddress;
+      this.outbox = new Outbox(this.tinode, server, () =>
+        this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err'));
+    }
+    const outbox = this.outbox;
     this.handleError();
 
     // Refresh authentication token.
@@ -882,7 +889,7 @@ class TinodeWeb extends React.Component {
         withTags().
         withCred().
         build()
-      ).catch(err => {
+      ).then(() => outbox.restore().catch(outbox.report)).catch(err => {
         this.tinode.disconnect();
         localStorage.removeItem('auth-token');
         this.handleError(err.message, 'err');
@@ -1151,65 +1158,54 @@ class TinodeWeb extends React.Component {
   // User is sending a message, either plain text or a drafty object, possibly
   // with attachments.
   //  - msg - Drafty message with content
-  //  - promise - Promise to be resolved when the upload is completed
-  //  - uploadCompletionPromise - for tracking progress
+  //  - uploadCompletionPromise - resolves after uploading attachments
+  //  - uploader - for tracking progress
   //  - head - head dictionary to be attached to the message
   handleSendMessage(msg, uploadCompletionPromise, uploader, head) {
     const topic = this.tinode.getTopic(this.state.topicSelected);
     return this.sendMessageToTopic(topic, msg, uploadCompletionPromise, uploader, head);
   }
 
-  sendMessageToTopic(topic, msg, uploadCompletionPromise, uploader, head) {
-    msg = topic.createMessage(msg, false);
-    // The uploader is used to show progress.
-    msg._uploader = uploader;
-
-    if (head) {
-      msg.head = Object.assign(msg.head || {}, head);
+  async sendMessageToTopic(topic, msg, uploadCompletionPromise, uploader, head) {
+    const pub = topic.createMessage(msg, false);
+    pub.head = {...pub.head, ...head};
+    if (pub.head.webrtc) {
+      try {
+        return await topic.publishDraft(pub, topic.isSubscribed() ? undefined : topic.subscribe());
+      } catch (err) {
+        this.handleError(err.message, 'err');
+        return {code: err.code || 500};
+      }
     }
 
-    const completion = [];
-    if (uploadCompletionPromise) {
-      completion.push(uploadCompletionPromise);
-    }
-
-    if (!topic.isSubscribed()) {
-      // Topic is not subscribed yet. Subscribe.
-      const subscribePromise =
-        topic.subscribe()
-          .then(_ => {
-            // If there are unsent messages (except video call messages),
-            // try sending them now. Unsent video call messages will be dropped.
-            let calls = [];
-            topic.queuedMessages(pub => {
-              if (pub._sending || pub.seq == msg.seq) {
-                return;
-              }
-              if (pub.head && pub.head.webrtc) {
-                // Filter out unsent video call messages.
-                calls.push(pub.seq);
-                return;
-              }
-              if (topic.isSubscribed()) {
-                topic.publishMessage(pub);
-              }
-            });
-            if (calls.length > 0) {
-              topic.delMessagesList(calls, true);
-            }
-          });
-      completion.push(subscribePromise);
-    }
-
-    // TODO: check if return is required.
-    return topic.publishDraft(msg, Promise.all(completion))
-      .then(ctrl => {
-        if (topic.isArchived()) {
-          topic.archive(false);
+    const outbox = this.outbox;
+    try {
+      const id = clientId();
+      if (uploadCompletionPromise) {
+        // Show a cancellable preview only. Drafty fills in the references on upload completion.
+        pub._uploader = uploader;
+        topic.queueDraft(pub);
+        try {
+          await uploadCompletionPromise;
+        } catch (err) {
+          if (!pub._cancelled) {
+            this.handleError(err.message, 'err');
+          }
+          return false;
+        } finally {
+          topic.flushMessage(pub.seq);
+          topic.onData?.();
         }
-        return ctrl;
-      })
-      .catch(err => this.handleError(err.message, 'err'));
+        if (pub._cancelled || !outbox.active()) {
+          return false;
+        }
+      }
+      await outbox.enqueue(topic, pub, id);
+      return true;
+    } catch (err) {
+      this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err');
+      return false;
+    }
   }
 
   handleNewChatInvitation(topicName, action) {
@@ -1359,6 +1355,7 @@ class TinodeWeb extends React.Component {
 
   // User updated global parameters.
   handleGlobalSettings(settings) {
+    this.outbox?.close();
     const serverAddress = settings.serverAddress || this.state.serverAddress;
     const transport = settings.transport || this.state.transport;
     const secureConnection = settings.secureConnection === undefined ?
@@ -1369,7 +1366,7 @@ class TinodeWeb extends React.Component {
       this.tinode.disconnect();
     }
     this.tinode = TinodeWeb.tnSetup(serverAddress, secureConnection, transport,
-      this.props.intl.locale, LocalStorageUtil.getObject('keep-logged-in'));
+      this.props.intl.locale);
     this.tinode.onConnect = this.handleConnected;
     this.tinode.onDisconnect = this.handleDisconnect;
     this.tinode.onAutoreconnectIteration = this.handleAutoreconnectIteration;
@@ -1602,6 +1599,7 @@ class TinodeWeb extends React.Component {
   }
 
   handleLogout() {
+    this.outbox?.close();
     updateFavicon(0);
 
     // Remove stored data.
@@ -1636,8 +1634,8 @@ class TinodeWeb extends React.Component {
     this.setState(this.getBlankState());
 
     cleared.then(_ => {
-      this.tinode = TinodeWeb.tnSetup(this.state.serverAddress, isSecureConnection(),
-        this.state.transport, this.props.intl.locale, LocalStorageUtil.getObject('keep-logged-in'), _ => {
+      this.tinode = TinodeWeb.tnSetup(this.state.serverAddress, this.state.secureConnection,
+        this.state.transport, this.props.intl.locale, _ => {
           this.tinode.onConnect = this.handleConnected;
           this.tinode.onDisconnect = this.handleDisconnect;
           this.tinode.onAutoreconnectIteration = this.handleAutoreconnectIteration;
@@ -2094,6 +2092,7 @@ class TinodeWeb extends React.Component {
   }
 
   handleDataMessage(data) {
+    this.outbox?.confirm(data);
     if (data.head && data.head.webrtc && data.head.webrtc == CALL_HEAD_STARTED && Tinode.isP2PTopicName(data.topic)) {
       // If it's a video call invite message.
       // See if we need to display incoming call UI.
