@@ -350,6 +350,48 @@ func TestProxyWaitsForJoin(t *testing.T) {
 	}
 }
 
+// Others leave or are refused while a join is on its way.
+func TestProxyRemembersJoins(t *testing.T) {
+	c, h := testCluster(t)
+	c.rehash([]string{"b"})
+	c.nodes["b"].p2mSender = newForwardQueue(16)
+	h.unreg = make(chan *topicUnreg, 1)
+	topic := onlineTopic("grpIdle")
+	topic.isProxy, topic.masterNode, topic.masterLink = true, "b", c.linkTo("b")
+	topic.reg, topic.exit = make(chan *ClientComMessage, 4), make(chan *shutDown, 1)
+	topic.unreg, topic.proxy = make(chan *ClientComMessage, 4), make(chan *ClusterResp, 4)
+	first, refused, waiting := test_makeSession(types.Uid(7)), test_makeSession(types.Uid(8)), test_makeSession(types.Uid(9))
+	first.sid, refused.sid, waiting.sid = "first", "refused", "waiting"
+	first.subs = map[string]*Subscription{}
+	first.addSub("grpIdle", &Subscription{})
+	topic.sessions[first] = perSessionData{uid: first.uid}
+	go topic.runProxy(h)
+	defer func() { topic.exit <- &shutDown{reason: StopShutdown}; <-topic.done }()
+	topic.reg <- joinRequest(waiting)
+	topic.reg <- joinRequest(refused)
+	time.Sleep(50 * time.Millisecond)
+	topic.unreg <- &ClientComMessage{sess: first}
+	time.Sleep(50 * time.Millisecond)
+	answer := func(sid string) {
+		link := c.linkTo("b")
+		topic.proxy <- &ClusterResp{Node: "b", Generation: link.peerGeneration, Fingerprint: link.fingerprint,
+			ReqGeneration: link.generation, SrvMsg: ErrPermissionDenied("1", "grpIdle", types.TimeNow()),
+			OrigSid: sid, OrigReqType: ProxyReqJoin}
+	}
+	answer("refused")
+	select {
+	case <-h.unreg:
+		t.Fatal("unloaded, the answer to the join has nowhere to go")
+	case <-time.After(idleProxyTopicTimeout + 500*time.Millisecond):
+	}
+	answer("waiting")
+	select {
+	case <-h.unreg:
+	case <-time.After(idleProxyTopicTimeout + 500*time.Millisecond):
+		t.Fatal("not unloaded without sessions")
+	}
+}
+
 // Everything at this node goes through the hub.
 func TestHubDoesNotWaitForTopic(t *testing.T) {
 	h := &Hub{topics: &sync.Map{}}

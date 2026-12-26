@@ -545,3 +545,18 @@ test.each(['missing', 'late'])('rejoin without new messages keeps the read barri
   // Only the last page was displayed: 15-200 must stay unread.
   expect(win.displayed(Array.from({length: 100}, (_, i) => 201 + i))).toBeUndefined();
 });
+
+test('a busy server decides when to continue loading history', async () => {
+  const sync = manager();
+  topic.getMeta = jest.fn().mockRejectedValue({code: 503, params: {what: 'overload', retry_after: 5000}});
+  await sync.open(topic);
+  await jest.advanceTimersByTimeAsync(4900);
+  expect(topic.getMeta).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(40000);
+  expect(topic.getMeta.mock.calls.length).toBeGreaterThan(5);
+  expect(sync.window(topic).state).not.toBe('error');
+  topic.getMeta.mockResolvedValue({desc: {}});
+  await jest.advanceTimersByTimeAsync(7000);
+  expect(sync.window(topic).state).toBe('idle');
+  sync.close();
+});

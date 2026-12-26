@@ -6,7 +6,7 @@ x-node: &node
   restart: on-failure
   # 接近容器上限时加紧回收内存，给历史回复限额（见 README.md）留出余量。
   environment: { GOMEMLIMIT: 300MiB }
-  volumes: ["./tinode-cluster.conf:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
+  volumes: ["${CONF:-./tinode-cluster.conf}:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
   mem_limit: 384m
   depends_on: { init: { condition: service_completed_successfully } }
 services:

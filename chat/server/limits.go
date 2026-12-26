@@ -160,6 +160,9 @@ const (
 	// was held back does not cause the next overload.
 	overloadRise int32 = 100
 	overloadFall int32 = 50
+	// The same when the signals are below their limits but not by far. Without it a node
+	// which has become a bit slower for good would refuse work forever.
+	overloadDrift int32 = 10
 	// Below this level only bulk reads are refused.
 	overloadPubLevel = 0.3
 	// Always let some messages through: they show when the database recovers.
@@ -170,8 +173,8 @@ const (
 )
 
 // overloadGuard refuses a part of new work while the database is too slow. The
-// part grows while a signal is over its limit, shrinks when all of them are
-// below a half of it, and stays the same in between.
+// part grows while a signal is over its limit. It shrinks otherwise: fast when all
+// signals are below a half of the limit, slowly in between.
 type overloadGuard struct {
 	maxInflight int
 	maxLatency  time.Duration
@@ -254,10 +257,12 @@ func (g *overloadGuard) step(now time.Time) {
 		}
 	} else {
 		g.bad = 0
+		fall := overloadDrift
 		if calm {
-			if level -= overloadFall; level < 0 {
-				level = 0
-			}
+			fall = overloadFall
+		}
+		if level -= fall; level < 0 {
+			level = 0
 		}
 	}
 	g.level.Store(level)

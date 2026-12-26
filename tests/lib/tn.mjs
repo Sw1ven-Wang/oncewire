@@ -10,6 +10,7 @@ export const CMID = 'x-im-cmid';
 // 比服务端默认值（10 条/秒，突发 30）略低。返回还要等多少毫秒。
 const RATE = 9, BURST = 20, full = new Map();
 function turn(uid) {
+  if (process.env.MSG_RATE === '0') return 0; // 服务端也以 MSG_RATE=0 启动
   const now = Date.now(), at = Math.max(now, full.get(uid) || 0) + 1000 / RATE;
   full.set(uid, at);
   return Math.max(0, Math.ceil(at - now - BURST * 1000 / RATE));

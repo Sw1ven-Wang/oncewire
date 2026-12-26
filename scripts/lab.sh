@@ -30,6 +30,11 @@ build() {
   docker build -q -f deploy/Dockerfile --build-arg "BUILD_ID=$ID" --build-arg "GO_TAGS=${GO_TAGS:-mysql}" -t "$IMAGE" "$CTX" >/dev/null
   mkdir -p .run; echo "$ID" > ".run/$TAG.build"
 }
+# MSG_RATE=0：关闭单账号限速，只供需要快速写入大量消息的 M1–M3 测试套件使用。
+if [ -n "${MSG_RATE:-}" ]; then
+  mkdir -p .run; SRC=tinode; [ "$MODE" != cluster ] || SRC=tinode-cluster
+  export CONF=$ROOT/.run/$SRC-rate.conf; sed "s/\"user_msg_rate\": [0-9.]*/\"user_msg_rate\": $MSG_RATE/" "deploy/$SRC.conf" >"$CONF"; chmod a+r "$CONF"
+fi
 chmod a+r deploy/*.conf # 容器内以非 root 运行，避免受 umask 077 影响
 case $ACTION in
   build) build ;;

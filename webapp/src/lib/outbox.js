@@ -9,8 +9,8 @@ export function clientId(random = crypto) {
 
 export const definiteFailure = CommError.isDefiniteFailure;
 
-// The server has refused to take the message for now. It's certainly not saved.
-const throttleReason = err => err.transport ? null : err.code === 429 ? 'rate' :
+// The server has refused to take the message for now. This attempt saved nothing.
+export const throttleReason = err => err.transport ? null : err.code === 429 ? 'rate' :
   err.code === 503 && err.params?.what === 'overload' ? 'overload' : null;
 // Give up waiting for a turn after this long and let the user decide.
 const THROTTLE_LIMIT = 120000;
@@ -70,6 +70,8 @@ export default class Outbox {
     // one in the original order; newer messages wait behind them.
     this.throttled = new Set();
     this.throttledUntil = 0;
+    // One of them is being sent.
+    this.pacing = false;
   }
 
   active() {
@@ -83,6 +85,7 @@ export default class Outbox {
     this.entries.forEach(entry => clearTimeout(entry.timer));
     this.entries.clear();
     clearTimeout(this.paceTimer);
+    clearTimeout(this.expireTimer);
     this.throttled.clear();
   }
 
@@ -141,11 +144,52 @@ export default class Outbox {
   }
 
   hold(entry, reason) {
-    entry.draft._throttled = reason;
+    entry.draft._throttled = this.reason = reason;
     entry.draft._failed = false;
     this.throttled.add(entry);
+    if (!entry.row.throttled) {
+      // The time limit counts from now, also for those which only wait behind
+      // the others. Keep it, and the order, across a page reload.
+      const since = entry.row.throttled = Date.now();
+      update(entry.row, row => {
+        if (row.failed || row.throttled) return false;
+        row.throttled = since;
+        row.reason = reason;
+        return true;
+      }).catch(this.report);
+    }
     entry.topic.onData?.();
     this.pace();
+    this.expire();
+  }
+
+  // Runs on its own: sending may be impossible for the whole time.
+  expire() {
+    clearTimeout(this.expireTimer);
+    if (!this.throttled.size || !this.active()) return;
+    const end = Math.min(...[...this.throttled].map(e => e.row.throttled)) + THROTTLE_LIMIT;
+    this.expireTimer = setTimeout(() => {
+      [...this.throttled].filter(e => Date.now() - e.row.throttled >= THROTTLE_LIMIT)
+        .forEach(e => this.giveUp(e));
+      this.expire();
+    }, Math.max(0, end - Date.now()));
+  }
+
+  // Leave the message to the user, or to the next reconnect.
+  giveUp(entry) {
+    this.release(entry);
+    entry.draft._failed = true;
+    entry.topic.onData?.();
+    const {row} = entry, attempts = row.attempts;
+    row.attempts = this.retries + 1;
+    row.throttled = 0;
+    return update(row, current => {
+      // Another tab may be sending it.
+      if (current.attempts !== attempts || current.until > Date.now()) return false;
+      current.attempts = this.retries + 1;
+      current.throttled = 0;
+      return true;
+    }).catch(this.report);
   }
 
   release(entry) {
@@ -155,16 +199,20 @@ export default class Outbox {
 
   pace() {
     clearTimeout(this.paceTimer);
-    if (!this.throttled.size || !this.active()) return;
+    if (this.pacing || !this.throttled.size || !this.active()) return;
     this.paceTimer = setTimeout(async () => {
       // Continued by resume() if the connection or all of the topics are lost.
       if (!this.active() || !this.client.isAuthenticated()) return;
       const next = [...this.throttled].filter(e => !this.recoveries.has(e.row.topic))
         .sort((a, b) => a.row.created - b.row.created)[0];
       if (!next) return;
-      this.release(next);
-      await this.run(next);
-      this.pace();
+      this.pacing = true;
+      try {
+        await this.run(next);
+      } finally {
+        this.pacing = false;
+        this.pace();
+      }
     }, Math.max(0, this.throttledUntil - Date.now()));
   }
 
@@ -198,6 +246,7 @@ export default class Outbox {
       }
       if (!needed()) {
         this.recoveries.delete(name);
+        this.pace();
         return;
       }
       try {
@@ -220,7 +269,9 @@ export default class Outbox {
               await Promise.all(pending.map(e => this.recordFailure(e, err))).catch(this.report);
             } else {
               this.sync?.unavailable(topic, err);
+              [...this.throttled].filter(e => e.row.topic === name).forEach(e => this.giveUp(e));
             }
+            this.pace();
           }
         }
         return;
@@ -283,8 +334,12 @@ export default class Outbox {
       return this.failRevoked(entry);
     }
     if (!entry.flight && !entry.timer && !row.failed && row.attempts <= this.retries) {
-      if (initial && this.throttled.size) {
-        this.hold(entry, [...this.throttled][0].draft._throttled);
+      if (initial && (this.throttled.size || this.pacing)) {
+        this.hold(entry, this.reason);
+      } else if (!initial && Date.now() - row.throttled < THROTTLE_LIMIT) {
+        entry.row = row;
+        this.throttledUntil = Math.max(this.throttledUntil, Math.min(row.resume || 0, Date.now() + 60000));
+        this.hold(entry, row.reason);
       } else if (initial) {
         this.run(entry);
       } else {
@@ -456,15 +511,17 @@ export default class Outbox {
     if (reason) {
       const since = row.throttled || Date.now();
       const waiting = Date.now() - since < THROTTLE_LIMIT;
+      const wait = Math.min(60000, Math.max(250, +err.params?.retry_after || 1000));
       await update(row, current => {
         if (current.attempts !== row.attempts) return false;
         // Does not count as an attempt: the outcome is known.
         current.attempts = row.attempts = waiting ? Math.max(0, row.attempts - 1) : this.retries + 1;
         current.throttled = row.throttled = waiting ? since : 0;
+        current.reason = reason;
+        current.resume = Date.now() + wait;
         current.until = row.until = 0;
         return true;
       });
-      const wait = Math.min(60000, Math.max(250, +err.params?.retry_after || 1000));
       this.throttledUntil = Math.max(this.throttledUntil, Date.now() + wait);
       if (waiting && !entry.removed && !row.revoked) {
         this.hold(entry, reason);
@@ -484,6 +541,7 @@ export default class Outbox {
       }
       current.failed = row.failed = draft._fatal;
       current.reupload = row.reupload = draft._reupload;
+      current.throttled = row.throttled = 0;
       current.until = row.until = 0;
       return true;
     });

@@ -16,11 +16,11 @@ services:
     image: ${IMAGE}
     entrypoint: ["./init-db", "--config=/etc/tinode/tinode.conf", "--data=sample/data.json"]
     command: ["${INIT_FLAGS:---reset=false}"]
-    volumes: ["./tinode.conf:/etc/tinode/tinode.conf:ro"]
+    volumes: ["${CONF:-./tinode.conf}:/etc/tinode/tinode.conf:ro"]
     depends_on: { db: { condition: service_healthy } }
   tinode:
     image: ${IMAGE}
-    volumes: ["./tinode.conf:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
+    volumes: ["${CONF:-./tinode.conf}:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
     ports: ["127.0.0.1:${HTTP_PORT}:6060"]
     mem_limit: 512m
     environment: { GOMEMLIMIT: 400MiB }

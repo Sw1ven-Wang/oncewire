@@ -38,9 +38,14 @@ func (t *Topic) runProxy(hub *Hub) {
 				// Response (ctrl message) will be handled when it's received via the proxy channel.
 				logs.Warn.Printf("proxy topic[%s]: route join request from proxy to master failed - %s", t.name, err)
 				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
-			} else if len(t.sessions) == 0 {
-				// The response has nowhere to go if the topic is unloaded before it arrives.
-				killTimer.Reset(proxyJoinTimeout)
+			} else {
+				if t.joining == nil {
+					t.joining = make(map[string]time.Time)
+				}
+				t.joining[msg.sess.sid] = time.Now().Add(proxyJoinTimeout)
+				if len(t.sessions) == 0 {
+					killTimer.Reset(t.proxyIdleTimeout())
+				}
 			}
 			if msg.sess.inflightReqs != nil {
 				msg.sess.inflightReqs.Done()
@@ -170,6 +175,21 @@ func (t *Topic) runProxy(hub *Hub) {
 	}
 }
 
+// proxyIdleTimeout tells how long the topic stays without sessions. The answers to
+// forwarded {sub} have nowhere to go if the topic is unloaded before they arrive.
+func (t *Topic) proxyIdleTimeout() time.Duration {
+	wait := idleProxyTopicTimeout
+	now := time.Now()
+	for sid, until := range t.joining {
+		if left := until.Sub(now); left <= 0 {
+			delete(t.joining, sid)
+		} else if left > wait {
+			wait = left
+		}
+	}
+	return wait
+}
+
 // Takes a session leave request, forwards it to the topic master and
 // modifies the local state accordingly.
 // Returns whether the operation was successful.
@@ -222,7 +242,7 @@ func (t *Topic) handleProxyLeaveRequest(msg *ClientComMessage, killTimer *time.T
 	}
 	if len(t.sessions) == 0 {
 		// No more sessions attached. Start the countdown.
-		killTimer.Reset(idleProxyTopicTimeout)
+		killTimer.Reset(t.proxyIdleTimeout())
 	}
 	return err == nil
 }
@@ -259,7 +279,7 @@ func (t *Topic) syncMaster(killTimer *time.Timer) {
 	t.masterNode, t.masterLink = node, link
 	t.dropHistory()
 	t.invalidateProxySessions()
-	killTimer.Reset(idleProxyTopicTimeout)
+	killTimer.Reset(t.proxyIdleTimeout())
 }
 
 // fromMaster checks that the response belongs to the current subscriptions.
@@ -282,7 +302,7 @@ func (t *Topic) masterDropped(chanSubs bool, killTimer *time.Timer) {
 		}
 	}
 	if len(t.sessions) == 0 {
-		killTimer.Reset(idleProxyTopicTimeout)
+		killTimer.Reset(t.proxyIdleTimeout())
 	}
 }
 
@@ -368,8 +388,6 @@ func (t *Topic) dropHistory() {
 
 // proxyMasterResponse at proxy topic processes a master topic response to an earlier request.
 func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
-	// Kills topic after a period of inactivity.
-	keepAlive := idleProxyTopicTimeout
 	if msg.Reset {
 		t.masterDropped(msg.ResetChan, killTimer)
 		return
@@ -397,7 +415,7 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 			// Ctrl broadcast. E.g. for user eviction.
 			t.proxyCtrlBroadcast(msg.SrvMsg)
 			if len(t.sessions) == 0 {
-				killTimer.Reset(keepAlive)
+				killTimer.Reset(t.proxyIdleTimeout())
 			}
 		default:
 		}
@@ -413,6 +431,7 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 			if ctrl == nil {
 				break
 			}
+			delete(t.joining, msg.OrigSid)
 			// If the join also requested metadata, then more packets follow, such as 204 or
 			// 208. They must not attach a session which has left in the meantime.
 			attached := false
@@ -440,7 +459,7 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 			if len(t.sessions) > 0 {
 				killTimer.Stop()
 			} else {
-				killTimer.Reset(keepAlive)
+				killTimer.Reset(t.proxyIdleTimeout())
 			}
 		case ProxyReqBroadcast, ProxyReqMeta, ProxyReqCall:
 			// no processing
@@ -453,7 +472,7 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 				}
 				// All sessions are gone. Start the kill timer.
 				if len(t.sessions) == 0 {
-					killTimer.Reset(keepAlive)
+					killTimer.Reset(t.proxyIdleTimeout())
 				}
 				if msg.SrvMsg.Ctrl.Id == "" {
 					// The client has not asked for it.

@@ -1,3 +1,5 @@
+import { throttleReason } from './outbox.js';
+
 // One volatile history window per topic. Neither "read" nor the largest seen
 // sequence number is a completeness cursor. All ranges are half open.
 const PAGE = 100;
@@ -566,7 +568,7 @@ export default class HistorySync {
           win.positioned = true;
         }
         win.state = 'idle';
-        win.failures = 0;
+        win.failures = win.refusals = 0;
         if (joining) {
           this.outbox.resume(topic.name).catch(this.outbox.report);
         }
@@ -582,12 +584,18 @@ export default class HistorySync {
       if (err.code === 409) {
         topic._resetSub();
       }
+      if (throttleReason(err) && (win.refusals = (win.refusals || 0) + 1) <= 30) {
+        // The server is busy and says when to come back. What has been loaded stays.
+        const wait = Math.min(60000, Math.max(250, +err.params.retry_after || 1000));
+        win.retry = setTimeout(() => this.request(topic, true), wait * (1 + Math.random() / 4));
+        return;
+      }
       win.failures = (win.failures || 0) + 1;
       if (win.failures <= 3) {
         win.retry = setTimeout(() => this.request(topic, true), jitter(500 * 2 ** (win.failures - 1)));
       } else {
         win.state = 'error';
-        win.failures = 0;
+        win.failures = win.refusals = 0;
       }
     }).finally(() => {
       win.flight = null;

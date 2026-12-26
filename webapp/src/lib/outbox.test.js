@@ -432,3 +432,84 @@ test('waiting messages survive a reconnect, a discard and a revoked chat', async
   expect(client.publishMessage).not.toHaveBeenCalled();
   expect(first(box).draft).toMatchObject({_fatal: true, _throttled: undefined});
 });
+
+test('waiting ends in time when the chat cannot be joined again', async () => {
+  const {box, client, topic} = setup();
+  const other = client.getTopic('grpOther');
+  other._attached = true;
+  client.publishMessage = jest.fn().mockRejectedValue(busy(429, 'rate', 20000));
+  await box.enqueue(topic, {content: 'a'}, 'a');
+  await first(box).flight;
+  jest.advanceTimersByTime(1);
+  await box.enqueue(other, {content: 'b'}, 'b');
+  topic._attached = false;
+  topic.subscribe = jest.fn().mockRejectedValue({code: 503});
+  client.publishMessage = jest.fn().mockResolvedValue({code: 202, params: {seq: 1}});
+  box.onTerm(topic.name);
+  await advance(box, 30000);
+  expect(box.recoveries.size).toBe(0);
+  expect(contents(client)).toEqual(['b']);
+  expect(first(box).draft).toMatchObject({_failed: true, _throttled: undefined});
+  topic._attached = true;
+  await first(box).draft._retry();
+  expect(box.entries.size).toBe(0);
+});
+
+test('the time limit does not depend on sending and covers queued messages', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage = jest.fn().mockRejectedValue(busy(503, 'overload', 5000));
+  await box.enqueue(topic, {content: 'a'}, 'a');
+  await first(box).flight;
+  await box.enqueue(topic, {content: 'b'}, 'b');
+  client._authenticated = false;
+  await advance(box, 119000);
+  expect([...box.entries.values()].map(e => e.draft._failed)).toEqual([false, false]);
+  await advance(box, 2000);
+  expect([...box.entries.values()].map(e => e.draft._failed)).toEqual([true, true]);
+  // A reconnect is a new chance.
+  client._authenticated = true;
+  client.publishMessage = jest.fn().mockResolvedValue({code: 202, params: {seq: 1}});
+  await box.resume(topic.name);
+  await advance(box, 3000);
+  expect(box.entries.size).toBe(0);
+});
+
+test('a reload keeps the order and the pause', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage = jest.fn().mockRejectedValue(busy(429, 'rate', 10000));
+  for (const name of ['a', 'b', 'c', 'd']) {
+    await box.enqueue(topic, {content: name}, name);
+    await first(box).flight;
+    jest.advanceTimersByTime(1);
+  }
+  await advance(box, 200);
+  box.close();
+  const next = setup();
+  let seq = 0;
+  next.client.publishMessage = jest.fn(async () => ({code: 202, params: {seq: ++seq}}));
+  await next.box.restore();
+  await advance(next.box, 9000);
+  expect(next.client.publishMessage).not.toHaveBeenCalled();
+  await advance(next.box, 2000);
+  expect(contents(next.client)).toEqual(['a', 'b', 'c', 'd']);
+});
+
+test('a new message does not overtake the one being sent after a pause', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage = jest.fn().mockRejectedValue(busy(429, 'rate', 1000));
+  await box.enqueue(topic, {content: 'a'}, 'a');
+  await first(box).flight;
+  let finish;
+  client.publishMessage = jest.fn(() => new Promise((resolve, reject) => { finish = {resolve, reject}; }));
+  await jest.advanceTimersByTimeAsync(1100);
+  for (let i = 0; i < 20 && !finish; i++) await new Promise(setImmediate);
+  expect(contents(client)).toEqual(['a']);
+  jest.advanceTimersByTime(1);
+  await box.enqueue(topic, {content: 'b'}, 'b');
+  await jest.advanceTimersByTimeAsync(500);
+  expect(contents(client)).toEqual(['a']);
+  client.publishMessage.mockResolvedValue({code: 202, params: {seq: 2}});
+  finish.reject(busy(429, 'rate', 1000));
+  await advance(box, 2500);
+  expect(contents(client)).toEqual(['a', 'a', 'b']);
+});

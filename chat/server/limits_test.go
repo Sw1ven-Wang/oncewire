@@ -213,13 +213,19 @@ func TestOverloadByLatency(t *testing.T) {
 		t.Fatal("nothing would show that the database has recovered")
 	}
 
-	// Between a half of the limit and the limit nothing changes.
+	// Between a half of the limit and the limit it recovers too, but slowly.
 	run(overloadWindow, 70*time.Millisecond, 20)
 	level := g.level.Load()
-	run(50, 70*time.Millisecond, 20)
-	if g.level.Load() != level || level == 0 {
-		t.Fatal("oscillates", level, g.level.Load())
+	run(20, 70*time.Millisecond, 20)
+	if now := g.level.Load(); level == 0 || now != level-20*overloadDrift {
+		t.Fatal("not slow", level, now)
 	}
+	run(100, 70*time.Millisecond, 20)
+	if g.level.Load() != 0 {
+		t.Fatal("refuses work without an overload", g.level.Load())
+	}
+	run(20, time.Second, 20)
+	level = g.level.Load()
 
 	last, ticks := level, 0
 	for ; g.level.Load() > 0; ticks++ {

@@ -160,7 +160,9 @@ func (n *ClusterNode) p2mSenderLoop() {
 			req.CliMsg.Origin.trace("forwarded", "to", n.name)
 		}
 		if err := n.proxyToMaster(req); err == nil {
-			metrics.forwards.Inc()
+			if req.CliMsg != nil {
+				metrics.forwards.Inc()
+			}
 		} else {
 			logs.Warn.Println("p2mSenderLoop: call failed", n.name, err)
 			// Enqueue succeeded, so the originating proxy is no longer
