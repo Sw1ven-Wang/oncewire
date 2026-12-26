@@ -1089,6 +1089,11 @@ func userUpdater() {
 				// Sequence deltas include own messages and deletion holes. Read a
 				// single snapshot for all recipients, also after ownership changes.
 				if store.VisibleUnread() {
+					// The badge of every recipient is counted for every message.
+					// It's the most expensive query: don't if nobody needs it.
+					if !push.Enabled() {
+						continue
+					}
 					pushCounts.pushWithUnread(upd.PushRcpt, allUids, store.Users.GetUnreadCount, push.Push)
 					continue
 				}

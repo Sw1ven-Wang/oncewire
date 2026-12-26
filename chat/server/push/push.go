@@ -157,6 +157,16 @@ func Init(jsconfig json.RawMessage) ([]string, error) {
 	return enabled, nil
 }
 
+// Enabled tells if there is anybody to deliver notifications.
+func Enabled() bool {
+	for _, hnd := range handlers {
+		if hnd.IsReady() {
+			return true
+		}
+	}
+	return false
+}
+
 // Push a single message to devices.
 func Push(msg *Receipt) {
 	if handlers == nil {

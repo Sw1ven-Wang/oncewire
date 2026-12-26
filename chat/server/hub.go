@@ -472,6 +472,8 @@ func (h *Hub) unloadMasters() {
 					online := responds() || probes >= unloadProbes
 					select {
 					case <-t.done:
+						// The next topic gets its time too.
+						timer.Reset(limit)
 						continue
 					default:
 					}

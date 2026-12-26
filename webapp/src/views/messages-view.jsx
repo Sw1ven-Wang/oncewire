@@ -258,6 +258,7 @@ class MessagesView extends React.Component {
   }
 
   componentDidMount() {
+    this.unmounted = false;
     document.addEventListener('visibilitychange', this.updateReads);
     window.addEventListener('focus', this.updateReads);
     window.addEventListener('blur', this.cancelReads);
@@ -270,7 +271,7 @@ class MessagesView extends React.Component {
   }
 
   componentWillUnmount() {
-
+    this.unmounted = true;
     document.removeEventListener('visibilitychange', this.updateReads);
     window.removeEventListener('focus', this.updateReads);
     window.removeEventListener('blur', this.cancelReads);
@@ -582,7 +583,7 @@ class MessagesView extends React.Component {
     const requested = this.props.topic;
     topic.subscribe(undefined, this.props.newTopicParams)
       .then(ctrl => {
-        if (this.props.topic !== requested) {
+        if (this.unmounted || this.props.topic !== requested) {
           this.props.onNewTopicCreated(requested, ctrl.topic);
           return;
         }
