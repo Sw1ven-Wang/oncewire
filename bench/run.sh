@@ -19,8 +19,8 @@ storm() {
 }
 for s in "$@"; do for i in $(seq "$REPEAT"); do
   if [ "$s" = storm ]; then storm; continue; fi
-  # slow：3 个连接停止读取，大消息；flood：一个账号另发 FLOOD 条/秒。
-  case $s in slow) extra="-scenario hot -slow 3 -bytes 6000";; flood) extra="-scenario many -flood ${FLOOD:-100}";; *) extra="-scenario $s";; esac
+  # slow：3 个连接停止读取，大消息，总量须超过网络缓冲（约 20 MB）才会填满发送队列；flood：一个账号另发 FLOOD 条/秒。
+  case $s in slow) extra="-scenario hot -slow 3 -bytes ${SLOW_BYTES:-12000}";; flood) extra="-scenario many -flood ${FLOOD:-100}";; *) extra="-scenario $s";; esac
   .run/bench -url "$URL" $extra -users "$USERS" -members "$MEMBERS" -rate "$RATE" -warm "${WARM}s" -time "${TIME}s" -label "$LABEL" >.run/bench.json 2>.run/bench.err &
   pid=$!; until grep -q 已就绪 .run/bench.err; do kill -0 $pid || { cat .run/bench.err; exit 1; }; sleep .2; done
   sleep "$WARM"; q0=$(statements); declare -A c0; for b in $BOXES; do c0[$b]=$(cpu "$b"); done; t0=$(date +%s%N)

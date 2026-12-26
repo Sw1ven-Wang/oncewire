@@ -39,14 +39,14 @@ sequenceDiagram
 
 | 步骤 | 位置 |
 | --- | --- |
-| 写入待发箱 | [`enqueue`](../../webapp/src/lib/outbox.js#L89) |
-| 发送并等待确认 | [`attempt`](../../webapp/src/lib/outbox.js#L364) |
-| 服务端收包 | [`readLoop`](../../chat/server/hdl_websock.go#L41) → [`dispatchRaw`](../../chat/server/session.go#L560) → [`publish`](../../chat/server/session.go#L818) |
-| 会话协程处理 | [`handlePubBroadcast`](../../chat/server/topic.go#L1495) → [`saveAndBroadcastMessage`](../../chat/server/topic.go#L1259) |
+| 写入待发箱 | [`enqueue`](../../webapp/src/lib/outbox.js#L92) |
+| 发送并等待确认 | [`attempt`](../../webapp/src/lib/outbox.js#L436) |
+| 服务端收包 | [`readLoop`](../../chat/server/hdl_websock.go#L46) → [`dispatchRaw`](../../chat/server/session.go#L590) → [`publish`](../../chat/server/session.go#L848) |
+| 会话协程处理 | [`handlePubBroadcast`](../../chat/server/topic.go#L1544) → [`saveAndBroadcastMessage`](../../chat/server/topic.go#L1297) |
 | 事务与去重 | [`saveMessageAttempt`](../../chat/server/db/mysql/message_save.go#L94) |
 | 事务提交点 | [提交](../../chat/server/db/mysql/message_save.go#L188 "err = tx.Commit()") |
-| 推送给在线的人 | [`broadcastToSessions`](../../chat/server/topic.go#L1711) |
-| 确认后移出待发箱 | [`remove`](../../webapp/src/lib/outbox.js#L306) |
+| 推送给在线的人 | [`broadcastToSessions`](../../chat/server/topic.go#L1767) |
+| 确认后移出待发箱 | [`remove`](../../webapp/src/lib/outbox.js#L378) |
 
 ## 确认丢失时
 
@@ -69,12 +69,12 @@ flowchart TD
 ```
 
 - **事务提交点**是图中标 ★ 的两处。消息和去重记录在同一个事务里，不会只写入一半。
-- **恢复入口**有三个：断线重连、刷新页面、手动重试。它们都走同一段代码 [`track`](../../webapp/src/lib/outbox.js#L259) → [`run`](../../webapp/src/lib/outbox.js#L342)。
+- **恢复入口**有三个：断线重连、刷新页面、手动重试。它们都走同一段代码 [`track`](../../webapp/src/lib/outbox.js#L327) → [`run`](../../webapp/src/lib/outbox.js#L414)。
 - 自动重试最多 3 次，之后由用户决定。
 
 ## 离线的人怎样补齐
 
-Bob 离线时，消息只存在 MySQL。Bob 回来后，网页比较“自己连续知道到第几条”和“会话最新序号”，把中间缺的按页拉回来。见 [`fill`](../../webapp/src/lib/history-sync.js#L181)。
+Bob 离线时，消息只存在 MySQL。Bob 回来后，网页比较“自己连续知道到第几条”和“会话最新序号”，把中间缺的按页拉回来。见 [`fill`](../../webapp/src/lib/history-sync.js#L183)。
 
 实时推送也可能漏。收到第 42 条而第 41 条缺失时，网页会补拉第 41 条，不会假装已经连续。
 

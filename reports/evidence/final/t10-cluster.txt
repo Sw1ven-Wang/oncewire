@@ -1,0 +1,13 @@
+OBSERVE 没有慢连接时（毫秒） {"确认P95":9.7,"接收P95":10,"接收最大":32.3}
+PASS 前提：慢客户端已订阅
+OBSERVE 大消息阶段（毫秒） {"确认P95":1328,"接收P95":1328.7,"接收最大":1357.6}
+OBSERVE 有慢连接时（毫秒） {"确认P95":29.2,"接收P95":29.6,"接收最大":55.1} 用时 18831ms
+PASS 全部消息已保存 {"202":1602}
+PASS 正常客户端各收到 1602 条，编号连续、顺序一致
+PASS 正常客户端延迟不受影响 接收 P95 10 → 29.6ms
+PASS 慢连接被断开并计数一次 queue_full
+PASS 日志有一行原因、队列长度，不含正文 W2026/12/26 19:01:50 session: disconnecting a slow client, reason=queue_full queue=544 sid='CnUSZgpg3i0' uid='R7KLO6tdGFM'
+PASS 慢连接确实已关闭
+PASS 重连后补齐 1242 条，内容逐条一致
+PASS 连接数回到原值 0 → 0 协程 116 → 126
+exit 0

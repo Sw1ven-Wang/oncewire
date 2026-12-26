@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math/rand/v2"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -99,11 +100,25 @@ func recoverSlow(slow []*client) map[string]any {
 	lock.Unlock()
 	closed, silent, incomplete := 0, 0, 0
 	for _, c := range slow {
+		c.ws.NetConn().(*net.TCPConn).SetReadBuffer(4 << 20)
 		c.reading.Unlock()
+	}
+	// 读完网络里积压的数据，直到补齐、连接断开，或连续 5 秒没有新消息。只等固定时间会把
+	// “断开的信号还没读到”误判为“连接还在”。
+	for _, c := range slow {
+		for before, quiet := -1, time.Now(); !c.gone.Load() && time.Since(quiet) < 5*time.Second; time.Sleep(100 * time.Millisecond) {
+			missing, _, _ := c.lacking(last)
+			if missing == 0 {
+				break
+			}
+			if missing != before {
+				before, quiet = missing, time.Now()
+			}
+		}
 	}
 	var times []time.Duration
 	for _, c := range slow {
-		if !c.complete(last, 8*time.Second) {
+		if missing, _, _ := c.lacking(last); missing > 0 {
 			_, _, since := c.lacking(last)
 			if c.gone.Load() {
 				closed++

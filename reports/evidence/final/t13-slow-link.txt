@@ -1,0 +1,14 @@
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+locator.innerText: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator('[data-testid=transfer]')
+
+    at <仓库>/tests/m6-slow-link.mjs:9:188
+    at async file://<仓库>/tests/m6-slow-link.mjs:9:11 {
+  name: 'TimeoutError'
+}
+
+Node.js v24.23.0

@@ -8,18 +8,18 @@
 
 | 能力 | 上游已有，直接复用 | 本项目的改动 | 证据 |
 | --- | --- | --- | --- |
-| 发送与重试 | WebSocket 协议、权限检查、会话序号 | **新增**业务编号、数据库去重表、单事务写入；浏览器待发箱，刷新后仍可重试 | T02–T05，[`saveMessageAttempt`](../chat/server/db/mysql/message_save.go#L1)、[`Outbox`](../webapp/src/lib/outbox.js#L1) |
+| 发送与重试 | WebSocket 协议、权限检查、会话序号 | **新增**业务编号、数据库去重表、单事务写入；浏览器待发箱，刷新后仍可重试 | T02–T05，[`saveMessageAttempt`](../chat/server/db/mysql/message_save.go#L94)、[`Outbox`](../webapp/src/lib/outbox.js#L57) |
 | 状态提示 | 发送中、已收到、已读 | **新增**待确认、明确失败、发送太快、服务器繁忙，并配重试按钮 | T02、T12 |
-| 离线补拉 | 按序号查询历史与缺口 | **修复**补拉与实时消息交叉时的遗漏；连续同步位置与已读位置分开保存 | T06，[`HistorySync`](../webapp/src/lib/history-sync.js#L1) |
+| 离线补拉 | 按序号查询历史与缺口 | **修复**补拉与实时消息交叉时的遗漏；连续同步位置与已读位置分开保存 | T06，[`HistorySync`](../webapp/src/lib/history-sync.js#L239) |
 | 多端已读 | `note read` 协议 | **修复**位置回退、后台标签页误清未读；未读数不再包含自己的消息 | T07 |
 | 群成员与附件权限 | 会话权限位、随机文件名 | **修复**移出后仍能凭旧链接下载附件；移出后各节点立即停止推送 | T08 |
 | 网页 | 会话列表、消息气泡、多语言 | **新增**长列表虚拟化与阅读位置保持、成员操作的失败提示、窄屏布局、中文文案补齐 | T09，`tests/m3-product.mjs` |
-| 慢连接 | 每连接一个发送队列 | **修复**队列满时只丢消息、不断开，客户端无从发现缺失；现在断开整条连接并计数，重连后补齐 | T10，[`queueOut`](../chat/server/session.go#L1) |
+| 慢连接 | 每连接一个发送队列 | **改进**发送队列上限从 128 条提高到 512 条，短暂卡顿不再断线；断开时统一关闭整条连接，记录原因并计入指标。原版在测试中同样会断开跟不上的连接 | T10，[`queueOut`](../chat/server/session.go#L435) |
 | 大批历史 | 逐条放入发送队列 | **修复**多人同时补拉可耗尽内存；历史回复按批发送并限制总字节 | `tests/cluster_history_memory.mjs` |
-| 集群 | 会话归属、代理转发、选主 | **修复**主节点卡住或断网后出现两个主节点、重启后沿用失效连接、应答丢失；**新增**租约 | T11，`tests/cluster_partition.mjs`，[`leaseHeld`](../chat/server/cluster_lease.go#L1) |
-| 限流与过载 | 无 | **新增**按账号限速、按写库耗时与并发逐步收紧和放开 | T12，[`limitsConfig`](../chat/server/limits.go#L1) |
+| 集群 | 会话归属、代理转发、选主 | **修复**主节点卡住或断网后出现两个主节点、重启后沿用失效连接、应答丢失；**新增**租约 | T11，`tests/cluster_partition.mjs`，[`leaseHeld`](../chat/server/cluster_lease.go#L73) |
+| 限流与过载 | 无 | **新增**按账号限速、按写库耗时与并发逐步收紧和放开 | T12，[`limitsConfig`](../chat/server/limits.go#L16) |
 | 监控 | expvar 统计 | **新增** Prometheus 指标、Grafana 面板、不含正文与账号的发送追踪；关闭公网端口上的 `/debug/vars` | [部署说明](../deploy/README.md) |
-| 文件上传 | 小文件整体上传、下载、无引用回收 | **新增**大于 4 MiB 的文件分片上传、续传、完整性校验、过期清理 | T13，[`Transfers`](../webapp/src/lib/transfers.js#L1) |
+| 文件上传 | 小文件整体上传、下载、无引用回收 | **新增**大于 4 MiB 的文件分片上传、续传、完整性校验、过期清理 | T13，[`Transfers`](../webapp/src/lib/transfers.js#L70) |
 | 数据库升级 | 版本号与升级框架 | **新增** 116→117（去重表）、117→118（上传会话）；备份与恢复命令 | T14，`tests/m6-upgrade.sh` |
 
 SDK 的改动直接保存在 `webapp/vendor/tinode-js/`，网页构建时使用这份源码，不从 npm 下载。

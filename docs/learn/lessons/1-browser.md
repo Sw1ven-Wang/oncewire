@@ -9,10 +9,10 @@
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
 | [`clientId`](../../../webapp/src/lib/outbox.js#L5) | 无 | 128 位随机业务编号 |
-| [`enqueue`](../../../webapp/src/lib/outbox.js#L89) | 会话、消息 | 写入本地数据库，成功后才显示气泡 |
-| [`run`](../../../webapp/src/lib/outbox.js#L342) | 一条待发记录 | 保证同一条同时只有一次发送，多个标签页也不例外 |
-| [`attempt`](../../../webapp/src/lib/outbox.js#L364) | 同上 | 订阅会话、发送、判断结果 |
-| [`recordFailure`](../../../webapp/src/lib/outbox.js#L453) | 错误 | 区分“确定失败”和“结果未知”，后者安排重试 |
+| [`enqueue`](../../../webapp/src/lib/outbox.js#L92) | 会话、消息 | 写入本地数据库，成功后才显示气泡 |
+| [`run`](../../../webapp/src/lib/outbox.js#L414) | 一条待发记录 | 保证同一条同时只有一次发送，多个标签页也不例外 |
+| [`attempt`](../../../webapp/src/lib/outbox.js#L436) | 同上 | 订阅会话、发送、判断结果 |
+| [`recordFailure`](../../../webapp/src/lib/outbox.js#L526) | 错误 | 区分“确定失败”和“结果未知”，后者安排重试 |
 
 **要点**：写入本地失败就不发送，也不显示气泡。发送内容取自当时存下的记录，不取自界面上的气泡，所以重试不会夹带后来的改动。
 
