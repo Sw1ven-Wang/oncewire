@@ -1,0 +1,27 @@
+package types
+
+import (
+	"errors"
+	"time"
+)
+
+var ErrMessageIDConflict = errors.New("message id conflict")
+
+// MessageDedupKey identifies a publish request within its topic and sender.
+// A zero key is used for legacy writes.
+type MessageDedupKey struct {
+	ID   string
+	Hash [32]byte
+
+	// RejectNew prevents a fresh insert while allowing a previous result to
+	// be returned, e.g. when a retried call invitation is already active.
+	RejectNew error
+}
+
+type MessageSaveResult struct {
+	Duplicate  bool
+	Deleted    bool
+	Seq        int
+	CreatedAt  time.Time
+	MarkedRead bool
+}

@@ -1103,6 +1103,21 @@ func (mr *MockMessagesPersistenceInterfaceMockRecorder) Save(msg, attachmentURLs
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*MockMessagesPersistenceInterface)(nil).Save), msg, attachmentURLs, readBySender)
 }
 
+// SaveNumbered mocks base method.
+func (m *MockMessagesPersistenceInterface) SaveNumbered(msg *types.Message, attachmentURLs []string, readBySender bool, key types.MessageDedupKey) (types.MessageSaveResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SaveNumbered", msg, attachmentURLs, readBySender, key)
+	ret0, _ := ret[0].(types.MessageSaveResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SaveNumbered indicates an expected call of SaveNumbered.
+func (mr *MockMessagesPersistenceInterfaceMockRecorder) SaveNumbered(msg, attachmentURLs, readBySender, key interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveNumbered", reflect.TypeOf((*MockMessagesPersistenceInterface)(nil).SaveNumbered), msg, attachmentURLs, readBySender, key)
+}
+
 // MockDevicePersistenceInterface is a mock of DevicePersistenceInterface interface.
 type MockDevicePersistenceInterface struct {
 	ctrl     *gomock.Controller

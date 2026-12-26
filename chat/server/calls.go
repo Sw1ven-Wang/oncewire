@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strconv"
 	"time"
@@ -176,6 +177,9 @@ func initVideoCalls(jsconfig json.RawMessage) error {
 func (call *videoCall) messageHead(head map[string]any, newState string, duration int) map[string]any {
 	if head == nil {
 		head = map[string]any{}
+	} else {
+		head = maps.Clone(head)
+		delete(head, clientMessageIDHeader)
 	}
 
 	head["replace"] = ":" + strconv.Itoa(call.seq)
@@ -296,8 +300,8 @@ func (t *Topic) handleCallEvent(msg *ClientComMessage) {
 				origHead = msgCopy.Pub.Head
 			} // else fetch the original message from store and use its head.
 			head := t.currentCall.messageHead(origHead, replaceWith, 0)
-			if err := t.saveAndBroadcastMessage(&msgCopy, originatorUid, false, nil,
-				head, t.currentCall.content); err != nil {
+			if _, err := t.saveAndBroadcastMessage(&msgCopy, originatorUid, false, nil,
+				head, t.currentCall.content, nil); err != nil {
 				return
 			}
 			// Add callee data to t.currentCall.
@@ -415,7 +419,7 @@ func (t *Topic) maybeEndCallInProgress(from string, msg *ClientComMessage, callD
 		origHead = msgCopy.Pub.Head
 	} // else fetch the original message from store and use its head.
 	head := t.currentCall.messageHead(origHead, replaceWith, int(callDuration))
-	if err := t.saveAndBroadcastMessage(&msgCopy, originatorUid, false, nil, head, t.currentCall.content); err != nil {
+	if _, err := t.saveAndBroadcastMessage(&msgCopy, originatorUid, false, nil, head, t.currentCall.content, nil); err != nil {
 		logs.Err.Printf("topic[%s]: failed to write finalizing message for call seq id %d - '%s'", t.name, t.currentCall.seq, err)
 	}
 

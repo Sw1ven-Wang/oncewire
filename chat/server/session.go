@@ -683,7 +683,6 @@ func (s *Session) leave(msg *ClientComMessage) {
 
 // Broadcast a message to all topic subscribers
 func (s *Session) publish(msg *ClientComMessage) {
-	// TODO(gene): Check for repeated messages with the same ID
 	var resp *ServerComMessage
 	msg.RcptTo, resp = s.expandTopicName(msg)
 	if resp != nil {
