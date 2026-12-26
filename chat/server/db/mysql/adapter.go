@@ -41,7 +41,7 @@ type adapter struct {
 }
 
 const (
-	adpVersion  = 117
+	adpVersion  = 118
 	adapterName = "mysql"
 
 	defaultDSN      = "root:@tcp(localhost:3306)/tinode?parseTime=true"
@@ -563,6 +563,14 @@ func (a *adapter) CreateDb(reset bool) error {
 		return err
 	}
 
+	if _, err = tx.Exec(createChunkUploadsTable); err != nil {
+		return err
+	}
+
+	if _, err = tx.Exec(createChunkPartsTable); err != nil {
+		return err
+	}
+
 	if _, err = tx.Exec(
 		`CREATE TABLE kvmeta(` +
 			"`key`       VARCHAR(64) NOT NULL," +
@@ -837,6 +845,19 @@ func (a *adapter) UpgradeDb() error {
 			return err
 		}
 		if err := bumpVersion(a, 117); err != nil {
+			return err
+		}
+	}
+
+	if a.version == 117 {
+		// Chunked upload sessions and parts (idempotent DDL for crash-safe reruns).
+		if _, err := a.db.Exec(createChunkUploadsTable); err != nil {
+			return err
+		}
+		if _, err := a.db.Exec(createChunkPartsTable); err != nil {
+			return err
+		}
+		if err := bumpVersion(a, 118); err != nil {
 			return err
 		}
 	}

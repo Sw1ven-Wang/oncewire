@@ -187,6 +187,8 @@ var globals struct {
 	maxFileUploadSize int64
 	// Periodicity of a garbage collector for abandoned media uploads.
 	mediaGcPeriod time.Duration
+	// Chunked upload manager.
+	chunkedUploads *chunkedUploadManager
 
 	// Prioritize X-Forwarded-For header as the source of IP address of the client.
 	useXForwardedFor bool
@@ -253,6 +255,8 @@ type mediaConfig struct {
 	GcPeriod int `json:"gc_period"`
 	// Number of entries to delete in one pass
 	GcBlockSize int `json:"gc_block_size"`
+	// Chunked upload configuration
+	Chunked *chunkedMediaConfig `json:"chunked"`
 	// Individual handler config params to pass to handlers unchanged.
 	Handlers map[string]json.RawMessage `json:"handlers"`
 }
@@ -660,6 +664,31 @@ func main() {
 					logs.Info.Println("Stopped files garbage collector")
 				}()
 			}
+			if config.Media.Chunked != nil && config.Media.Chunked.MaxSize > 0 {
+				globals.chunkedUploads = newChunkedUploadManager(config.Media.Chunked)
+				chunkedGcPeriod := defaultChunkedGcPeriodSec
+				chunkedGcBlock := defaultChunkedGcBlockSize
+				if config.Media.Chunked.GcPeriod > 0 {
+					chunkedGcPeriod = config.Media.Chunked.GcPeriod
+				} else if config.Media.GcPeriod > 0 {
+					chunkedGcPeriod = config.Media.GcPeriod
+				}
+				if config.Media.Chunked.GcBlockSize > 0 {
+					chunkedGcBlock = config.Media.Chunked.GcBlockSize
+				} else if config.Media.GcBlockSize > 0 {
+					chunkedGcBlock = config.Media.GcBlockSize
+				}
+				stopChunkedGc := chunkedRunGarbageCollection(
+					time.Duration(chunkedGcPeriod)*time.Second,
+					globals.chunkedUploads.rowRetention,
+					globals.chunkedUploads.mergeLease,
+					chunkedGcBlock,
+				)
+				defer func() {
+					stopChunkedGc <- true
+					logs.Info.Println("Stopped chunked files garbage collector")
+				}()
+			}
 		}
 	}
 
@@ -803,6 +832,8 @@ func main() {
 	if config.Media != nil {
 		// Handle uploads of large files.
 		mux.Handle(config.ApiPath+"v0/file/u/", gh.CompressHandler(http.HandlerFunc(largeFileReceiveHTTP)))
+		// Handle resumable chunked uploads of large files.
+		mux.Handle(config.ApiPath+"v0/file/chunked/", gh.CompressHandler(http.HandlerFunc(largeFileChunkedHTTP)))
 		// Serve large files.
 		mux.Handle(config.ApiPath+"v0/file/s/", gh.CompressHandler(http.HandlerFunc(largeFileServeHTTP)))
 		logs.Info.Println("Large media handling enabled", config.Media.UseHandler)

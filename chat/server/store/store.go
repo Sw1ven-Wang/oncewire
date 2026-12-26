@@ -1176,6 +1176,10 @@ func SetTestUidGenerator(g types.UidGenerator) {
 	uGen = g
 }
 
+func SetTestAdapter(a adapter.Adapter) {
+	adp = a
+}
+
 func init() {
 	Store = storeObj{}
 	Users = usersMapper{}
@@ -1229,14 +1233,16 @@ func FileAccessible(fid, uid types.Uid) bool {
 	if fid.IsZero() || uid.IsZero() {
 		return false
 	}
-	if a, ok := adp.(interface {
-		FileAccessible(types.Uid, types.Uid) (bool, error)
-	}); ok {
-		allowed, err := a.FileAccessible(fid, uid)
-		if err != nil {
-			logs.Warn.Println("file permission check:", err)
+	if adp != nil && adp.IsOpen() {
+		if a, ok := adp.(interface {
+			FileAccessible(types.Uid, types.Uid) (bool, error)
+		}); ok {
+			allowed, err := a.FileAccessible(fid, uid)
+			if err != nil {
+				logs.Warn.Println("file permission check:", err)
+			}
+			return err == nil && allowed
 		}
-		return err == nil && allowed
 	}
 	fd, err := Files.Get(fid.String())
 	return err == nil && fd != nil && fd.User == uid.String()

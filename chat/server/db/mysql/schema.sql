@@ -23,7 +23,7 @@ CREATE TABLE kvmeta(
 	INDEX kvmeta_createdat_key(createdat, `key`)
 );
 
-INSERT INTO kvmeta(`key`, `value`) VALUES("version", "117");
+INSERT INTO kvmeta(`key`, `value`) VALUES("version", "118");
 
 CREATE TABLE users(
 	id 			BIGINT NOT NULL,
@@ -248,3 +248,41 @@ CREATE TABLE filemsglinks(
 	FOREIGN KEY(topic) REFERENCES topics(name) ON DELETE CASCADE,
 	FOREIGN KEY(userid) REFERENCES users(id) ON DELETE CASCADE
 );
+
+# Resumable chunked file upload sessions.
+CREATE TABLE IF NOT EXISTS chunkuploads(
+	id         CHAR(11) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	userid     BIGINT NOT NULL,
+	clientkey  VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	topic      CHAR(25) NOT NULL,
+	name       VARCHAR(255) NOT NULL,
+	mimetype   VARCHAR(255) NOT NULL,
+	size       BIGINT NOT NULL,
+	chunksize  BIGINT NOT NULL,
+	chunks     INT NOT NULL,
+	sha256     CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	state      VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	fileid     BIGINT DEFAULT NULL,
+	fileurl    VARCHAR(512) DEFAULT NULL,
+	mergeepoch INT NOT NULL DEFAULT 0,
+	mergeuntil DATETIME(3) DEFAULT NULL,
+	createdat  DATETIME(3) NOT NULL,
+	updatedat  DATETIME(3) NOT NULL,
+	expiresat  DATETIME(3) NOT NULL,
+	PRIMARY KEY(id),
+	UNIQUE INDEX chunkuploads_userid_clientkey(userid, clientkey),
+	INDEX chunkuploads_userid_state_expiresat(userid, state, expiresat),
+	INDEX chunkuploads_state_expiresat(state, expiresat),
+	FOREIGN KEY(userid) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+# Committed chunks of a chunked upload session.
+CREATE TABLE IF NOT EXISTS chunkparts(
+	uploadid  CHAR(11) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	chunkidx  INT NOT NULL,
+	size      BIGINT NOT NULL,
+	sha256    CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	createdat DATETIME(3) NOT NULL,
+	PRIMARY KEY(uploadid, chunkidx),
+	FOREIGN KEY(uploadid) REFERENCES chunkuploads(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
