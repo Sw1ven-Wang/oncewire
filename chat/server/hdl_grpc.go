@@ -92,7 +92,7 @@ func (sess *Session) readGrpcLoop(stream pbx.Node_MessageLoopServer) error {
 
 func (sess *Session) sendMessageGrpc(msg any) bool {
 	if len(sess.send) > sendQueueLimit {
-		logs.Err.Println("grpc: outbound queue limit exceeded", sess.sid)
+		sess.disconnectSlow(slowQueueFull)
 		return false
 	}
 	statsInc("OutgoingMessagesGrpcTotal", 1)

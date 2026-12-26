@@ -14,29 +14,41 @@ import (
 	"github.com/tinode/chat/server/store/types"
 )
 
+// How long a topic without sessions waits for the master to answer a {sub}. One
+// request to the database may take 10 seconds.
+const proxyJoinTimeout = 30 * time.Second
+
 func (t *Topic) runProxy(hub *Hub) {
 	defer close(t.done)
 	defer t.dropHistory()
 
 	killTimer := time.NewTimer(time.Hour)
 	killTimer.Stop()
+	// The hub has been asked to end this topic: the master's answer to another
+	// {sub} would not be received.
+	unloading := false
 
 	for {
 		select {
 		case msg := <-t.reg:
 			// Request to add a connection to this topic
-			if t.isInactive() {
+			if t.isInactive() || unloading {
 				msg.sess.queueOut(ErrLockedReply(msg, types.TimeNow()))
 			} else if err := globals.cluster.routeToTopicMaster(ProxyReqJoin, msg, t.name, msg.sess); err != nil {
 				// Response (ctrl message) will be handled when it's received via the proxy channel.
 				logs.Warn.Printf("proxy topic[%s]: route join request from proxy to master failed - %s", t.name, err)
 				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+			} else if len(t.sessions) == 0 {
+				// The response has nowhere to go if the topic is unloaded before it arrives.
+				killTimer.Reset(proxyJoinTimeout)
 			}
 			if msg.sess.inflightReqs != nil {
 				msg.sess.inflightReqs.Done()
 			}
 
 		case msg := <-t.unreg:
+			// msg.init changes below if the whole session is leaving.
+			counted := msg.init
 			if !t.handleProxyLeaveRequest(msg, killTimer) {
 				sid := "nil"
 				if msg.sess != nil {
@@ -45,7 +57,7 @@ func (t *Topic) runProxy(hub *Hub) {
 				logs.Warn.Printf("proxy topic[%s]: failed to update proxy topic state for leave request - sid %s", t.name, sid)
 				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
 			}
-			if msg.init && msg.sess.inflightReqs != nil {
+			if counted && msg.sess.inflightReqs != nil {
 				// If it's a client initiated request.
 				msg.sess.inflightReqs.Done()
 			}
@@ -54,7 +66,7 @@ func (t *Topic) runProxy(hub *Hub) {
 			// Content message intended for broadcasting to recipients
 			if err := globals.cluster.routeToTopicMaster(ProxyReqBroadcast, msg, t.name, msg.sess); err != nil {
 				logs.Warn.Printf("topic proxy[%s]: route broadcast request from proxy to master failed - %s", t.name, err)
-				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+				msg.reply(ErrServiceUnavailableReply(msg, types.TimeNow()))
 			}
 
 		case msg := <-t.serverMsg:
@@ -102,6 +114,7 @@ func (t *Topic) runProxy(hub *Hub) {
 
 		case request := <-t.userDelete:
 			if t.handleUserDelete(hub, request) {
+				t.rejectRequests(request.reason)
 				for s := range t.sessions {
 					s.detachSession(t.name)
 				}
@@ -128,10 +141,11 @@ func (t *Topic) runProxy(hub *Hub) {
 			t.syncMaster(killTimer)
 
 		case sd := <-t.exit:
-			if sd.reason == StopRehashing {
-				t.rejectPending()
+			if sd.reason != StopShutdown {
+				t.rejectRequests(sd.reason)
+			}
+			if sd.reason == StopRehashing || sd.reason == StopNone {
 				t.invalidateProxySessions()
-				go t.rejectLate()
 			}
 			// Tell sessions to remove the topic
 			for s := range t.sessions {
@@ -150,6 +164,7 @@ func (t *Topic) runProxy(hub *Hub) {
 
 		case <-killTimer.C:
 			// Topic timeout
+			unloading = true
 			hub.unreg <- &topicUnreg{rcptTo: t.name}
 		}
 	}
@@ -337,6 +352,7 @@ func (t *Topic) confirmHistory(msg *ClusterResp) {
 	if parts == nil || !parts.refused || msg.SrvMsg.Ctrl == nil || msg.SrvMsg.Ctrl.Code != http.StatusAlreadyReported {
 		return
 	}
+	metrics.throttled[throttledHistory].Inc()
 	delete(t.history, msg.OrigSid)
 	ctrl := msg.SrvMsg.Ctrl
 	msg.SrvMsg = ErrServiceUnavailableExplicitTs(ctrl.Id, ctrl.Topic, types.TimeNow(), ctrl.Timestamp)

@@ -32,6 +32,11 @@ const (
 	pingPeriod = (pongWait * 9) / 10
 )
 
+func isTimeout(err error) bool {
+	timeout, ok := err.(net.Error)
+	return ok && timeout.Timeout()
+}
+
 func (sess *Session) closeWS() {
 	if sess.proto == WEBSOCK {
 		sess.ws.Close()
@@ -60,6 +65,9 @@ func (sess *Session) readLoop() {
 				websocket.CloseNormalClosure) {
 				logs.Err.Println("ws: readLoop", sess.sid, err)
 			}
+			if isTimeout(err) {
+				sess.markEnded(endTimeout)
+			}
 			return
 		}
 		statsInc("IncomingMessagesWebsockTotal", 1)
@@ -69,7 +77,7 @@ func (sess *Session) readLoop() {
 
 func (sess *Session) sendMessage(msg any) bool {
 	if len(sess.send) > sendQueueLimit {
-		logs.Err.Println("ws: outbound queue limit exceeded", sess.sid)
+		sess.disconnectSlow(slowQueueFull)
 		return false
 	}
 
@@ -78,9 +86,8 @@ func (sess *Session) sendMessage(msg any) bool {
 		if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure,
 			websocket.CloseNormalClosure) {
 			logs.Err.Println("ws: writeLoop", sess.sid, err)
-		} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
-			logs.Warn.Printf("ws: disconnecting a slow client, nothing read for %v, sid='%s' uid='%s'",
-				writeWait, sess.sid, sess.uid)
+		} else if isTimeout(err) {
+			sess.disconnectSlow(slowWrite)
 		}
 		return false
 	}
@@ -146,6 +153,8 @@ func (sess *Session) writeLoop() {
 				if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure,
 					websocket.CloseNormalClosure) {
 					logs.Err.Println("ws: writeLoop ping", sess.sid, err)
+				} else if isTimeout(err) {
+					sess.disconnectSlow(slowWrite)
 				}
 				return
 			}

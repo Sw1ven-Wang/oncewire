@@ -230,6 +230,7 @@ func (ss *SessionStore) Shutdown() {
 	shutdown := NoErrShutdown(types.TimeNow())
 	for _, s := range ss.sessCache {
 		if !s.isMultiplex() {
+			s.markEnded(endShutdown)
 			_, data := s.serialize(shutdown)
 			s.stopSession(data)
 		}
@@ -250,6 +251,7 @@ func (ss *SessionStore) EvictUser(uid types.Uid, skipSid string) {
 	evicted.AsUser = uid.UserId()
 	for _, s := range ss.sessCache {
 		if s.uid == uid && !s.isMultiplex() && s.sid != skipSid {
+			s.markEnded(endEvicted)
 			_, data := s.serialize(evicted)
 			s.stopSession(data)
 			delete(ss.sessCache, s.sid)
@@ -302,6 +304,8 @@ func NewSessionStore(lifetime time.Duration) *SessionStore {
 
 	statsRegisterInt("LiveSessions")
 	statsRegisterInt("TotalSessions")
+	// Clients disconnected because they did not read fast enough.
+	statsRegisterInt("SlowClientDisconnects")
 
 	return ss
 }

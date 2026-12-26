@@ -364,6 +364,9 @@ type ClientComMessage struct {
 	// Timestamp when this message was received by the server.
 	Timestamp time.Time `json:"-"`
 
+	// Where and when a {pub} was received.
+	Origin *PubOrigin `json:"-"`
+
 	// Originating session to send an aknowledgement to.
 	sess *Session
 	// The message is initialized (true) as opposite to being used as a wrapper for session.
@@ -861,6 +864,8 @@ type ServerComMessage struct {
 	SkipSid string `json:"-"`
 	// User id affected by this message.
 	uid types.Uid
+	// Set in replies to {pub}, and in traced {data}.
+	Origin *PubOrigin `json:"-"`
 	// The history reply this message is a part of, for accounting of memory.
 	history *historyReply
 }
@@ -879,6 +884,7 @@ func (src *ServerComMessage) copy() *ServerComMessage {
 		sess:      src.sess,
 		SkipSid:   src.SkipSid,
 		uid:       src.uid,
+		Origin:    src.Origin,
 	}
 
 	dst.Ctrl = src.Ctrl.copy()
@@ -1701,6 +1707,27 @@ func ErrClusterUnreachableExplicitTs(id, topic string, serverTs, incomingReqTs t
 // ErrServiceUnavailableReply server overloaded error in response to a client request (503).
 func ErrServiceUnavailableReply(msg *ClientComMessage, ts time.Time) *ServerComMessage {
 	return ErrServiceUnavailableExplicitTs(msg.Id, msg.Original, ts, msg.Timestamp)
+}
+
+// ErrOverloadedReply the request was refused to protect the database, nothing was saved (503).
+func ErrOverloadedReply(msg *ClientComMessage, ts time.Time, retryAfter time.Duration) *ServerComMessage {
+	reply := ErrServiceUnavailableReply(msg, ts)
+	reply.Ctrl.Params = retryParams("overload", retryAfter)
+	return reply
+}
+
+// ErrTooManyRequestsReply the user sends messages too often, nothing was saved (429).
+func ErrTooManyRequestsReply(msg *ClientComMessage, ts time.Time, retryAfter time.Duration) *ServerComMessage {
+	reply := ErrServiceUnavailableReply(msg, ts)
+	reply.Ctrl.Code = http.StatusTooManyRequests
+	reply.Ctrl.Text = "too many requests"
+	reply.Ctrl.Params = retryParams("rate", retryAfter)
+	return reply
+}
+
+// retryParams tells the client how long to wait, in milliseconds rounded up.
+func retryParams(what string, retryAfter time.Duration) map[string]any {
+	return map[string]any{"what": what, "retry_after": int((retryAfter + time.Millisecond - 1) / time.Millisecond)}
 }
 
 // ErrServiceUnavailableExplicitTs server overloaded error with explicit server and

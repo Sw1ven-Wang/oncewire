@@ -156,14 +156,19 @@ func (n *ClusterNode) p2mSenderLoop() {
 			return
 		}
 
-		if err := n.proxyToMaster(req); err != nil {
+		if req.CliMsg != nil {
+			req.CliMsg.Origin.trace("forwarded", "to", n.name)
+		}
+		if err := n.proxyToMaster(req); err == nil {
+			metrics.forwards.Inc()
+		} else {
 			logs.Warn.Println("p2mSenderLoop: call failed", n.name, err)
 			// Enqueue succeeded, so the originating proxy is no longer
 			// waiting for the forwarding result. Only report failed RPCs.
 			if msg := req.CliMsg; msg != nil && msg.sess != nil && msg.Id != "" {
 				switch req.ReqType {
 				case ProxyReqJoin, ProxyReqMeta, ProxyReqBroadcast, ProxyReqLeave:
-					msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+					msg.reply(ErrServiceUnavailableReply(msg, types.TimeNow()))
 				}
 			}
 		}

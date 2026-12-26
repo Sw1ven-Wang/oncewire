@@ -127,7 +127,7 @@ func (l *historyLedger) add(r *historyReply, size int) error {
 	if refused {
 		l.lock.Unlock()
 		if stuck != nil {
-			stuck.disconnectSlow()
+			stuck.disconnectSlow(slowHistory)
 		}
 		return errHistoryBusy
 	}
@@ -245,15 +245,33 @@ func historySize(head map[string]any, content any) int {
 	return size
 }
 
+// slowReason tells how the server has found out that a client is slow.
+type slowReason int
+
+const (
+	// Too many messages are waiting.
+	slowQueueFull slowReason = iota
+	// One message could not be written in time.
+	slowWrite
+	// Others need the memory, see historyLedger.
+	slowHistory
+)
+
+var slowReasons = []string{slowQueueFull: "queue_full", slowWrite: "write_timeout", slowHistory: "history_stall"}
+
 // disconnectSlow closes the connection of a client which does not read its
 // replies. The rest is cleaned up the same way as when the client disconnects.
-func (s *Session) disconnectSlow() {
+// It never blocks, and does nothing if the client is already being disconnected.
+func (s *Session) disconnectSlow(reason slowReason) {
 	// The client of a multiplexing session is connected to another node.
 	if s.isMultiplex() || !s.disconnecting.CompareAndSwap(false, true) {
 		return
 	}
-	logs.Warn.Printf("session: disconnecting a slow client, history not read for %v, sid='%s' uid='%s'",
-		historyStall, s.sid, s.uid)
+	s.markEnded(endSlow)
+	metrics.slow[reason].Inc()
+	statsInc("SlowClientDisconnects", 1)
+	logs.Warn.Printf("session: disconnecting a slow client, reason=%s queue=%d sid='%s' uid='%s'",
+		slowReasons[reason], len(s.send), s.sid, s.uid)
 	switch s.proto {
 	case WEBSOCK:
 		// Called by topics. Closing a TLS connection may take time.
@@ -337,6 +355,7 @@ func (s *Session) beginHistory(msg *ClientComMessage) bool {
 	if s.historyReqs.begin(msg.Id, msg.Original) {
 		return true
 	}
+	metrics.throttled[throttledHistory].Inc()
 	logs.Warn.Println("session: too many unfinished history requests", s.sid)
 	s.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
 	return false
@@ -344,6 +363,7 @@ func (s *Session) beginHistory(msg *ClientComMessage) bool {
 
 // written updates the accounting after a message was written to the client.
 func (s *Session) written(msg *ServerComMessage) {
+	msg.acked()
 	if msg.history != nil {
 		historyMemory.free(msg)
 	}

@@ -22,7 +22,7 @@ import (
 
 func (sess *Session) sendMessageLp(wrt http.ResponseWriter, msg any) bool {
 	if len(sess.send) > sendQueueLimit {
-		logs.Err.Println("longPoll: outbound queue limit exceeded", sess.sid)
+		sess.disconnectSlow(slowQueueFull)
 		return false
 	}
 

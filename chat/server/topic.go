@@ -687,7 +687,7 @@ func (t *Topic) handleTopicTermination(sd *shutDown) {
 	if sd.reason != StopDeleted && (t.uncertainSave || t.announcedID < t.lastID) && !t.reconcileBroadcasts() {
 		logs.Warn.Println("cluster: unable to reconcile messages before shutdown", t.name)
 	}
-	// Handle four cases:
+	// Handle five cases:
 	// 1. Topic is shutting down by timer due to inactivity (reason == StopNone)
 	// 2. Topic is being deleted (reason == StopDeleted)
 	// 3. System shutdown (reason == StopShutdown, done != nil).
@@ -703,12 +703,13 @@ func (t *Topic) handleTopicTermination(sd *shutDown) {
 
 		// Inform plugins that the topic is deleted
 		pluginTopic(t, plgActDel)
+		t.rejectRequests(sd.reason)
 
-	case StopRehashing, StopFenced:
+	case StopNone, StopRehashing, StopFenced:
 		// Replies to remote sessions must go out before their connection is dropped.
-		t.rejectPending()
+		t.rejectRequests(sd.reason)
+		// Even an idle topic may have got a session after it asked to be unloaded.
 		t.releaseSessions()
-		go t.rejectLate()
 	}
 	// In case of a system shutdown don't bother with notifications. They won't be delivered anyway.
 
@@ -750,6 +751,17 @@ func (t *Topic) releaseSessions() {
 // use the topic when it was terminated.
 const lateRequestTimeout = 3 * time.Second
 
+// rejectRequests must be called before the sessions are detached. A client which
+// gets no answer waits, and until a {sub} is finished its connection accepts no
+// other requests.
+func (t *Topic) rejectRequests(reason int) {
+	t.rejectPending()
+	// Only attached sessions send requests bypassing the hub.
+	if len(t.sessions) > 0 || reason != StopNone {
+		go t.rejectLate()
+	}
+}
+
 // rejectPending answers requests which the terminated topic is not going to handle.
 func (t *Topic) rejectPending() {
 	for len(t.reg)+len(t.unreg)+len(t.clientMsg)+len(t.meta) > 0 {
@@ -781,7 +793,7 @@ func (t *Topic) rejectNext(expired <-chan time.Time) bool {
 		return true
 	}
 	if msg.init && msg.Id != "" {
-		msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+		msg.reply(ErrServiceUnavailableReply(msg, types.TimeNow()))
 	}
 	if counted && msg.sess.inflightReqs != nil {
 		msg.sess.inflightReqs.Done()
@@ -1255,10 +1267,32 @@ const clientMessageIDHeader = "x-im-cmid"
 var clientMessageIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 var errNewCallRejected = errors.New("new call rejected")
 
+// saveMessage measures one attempt to write a message to the database.
+func saveMessage(save func() (types.MessageSaveResult, error)) (types.MessageSaveResult, error) {
+	start := time.Now()
+	globals.overload.begin(start)
+	result, err := save()
+	now := time.Now()
+	globals.overload.end(start, now)
+	metrics.saveSeconds.Observe(now.Sub(start).Seconds())
+	switch {
+	case errors.Is(err, errNewCallRejected):
+	case errors.Is(err, types.ErrNotFound), errors.Is(err, types.ErrAttachmentMissing), errors.Is(err, types.ErrMessageIDConflict):
+		metrics.saved[saveRejected].Inc()
+	case err != nil:
+		metrics.saved[saveFailed].Inc()
+	case result.Duplicate:
+		metrics.duplicates.Inc()
+	default:
+		metrics.saved[saveOK].Inc()
+	}
+	return result, err
+}
+
 // Saves a message and reports whether a new message was committed and broadcast.
 func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, attachments []string, head map[string]any, content any, callRejection *ServerComMessage) (bool, error) {
 	if globals.cluster.isPartitioned() {
-		msg.sess.queueOut(ErrClusterUnreachableReply(msg, msg.Timestamp))
+		msg.reply(ErrClusterUnreachableReply(msg, msg.Timestamp))
 		return false, types.ErrInternal
 	}
 	pud, userFound := t.perUser[asUid]
@@ -1267,7 +1301,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		// If it's not 'sys' check write permission.
 		mode := pud.modeWant & pud.modeGiven
 		if pud.deleted || !mode.IsWriter() || (t.cat == types.TopicCatGrp && (!mode.IsJoiner() || !mode.IsReader())) {
-			msg.sess.queueOut(ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp))
+			msg.reply(ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp))
 			return false, types.ErrPermissionDenied
 		}
 	}
@@ -1301,7 +1335,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		if !ok || !clientMessageIDPattern.MatchString(cmid) {
 			reply := ErrMalformed(msg.Id, t.original(asUid), msg.Timestamp)
 			reply.Ctrl.Params = map[string]any{"what": "cmid"}
-			msg.sess.queueOut(reply)
+			msg.reply(reply)
 			return false, types.ErrMalformed
 		}
 		key := types.MessageDedupKey{ID: cmid}
@@ -1310,41 +1344,47 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 			if callRejection != nil {
 				key.RejectNew = errNewCallRejected
 			}
-			result, err = store.Messages.SaveNumbered(outgoing, attachments, readBySender, key)
+			result, err = saveMessage(func() (types.MessageSaveResult, error) {
+				return store.Messages.SaveNumbered(outgoing, attachments, readBySender, key)
+			})
 		}
 	} else if callRejection != nil {
-		msg.sess.queueOut(callRejection)
+		msg.reply(callRejection)
 		return false, nil
 	} else {
-		err, result.MarkedRead = store.Messages.Save(outgoing, attachments, readBySender)
+		result, err = saveMessage(func() (types.MessageSaveResult, error) {
+			err, markedRead := store.Messages.Save(outgoing, attachments, readBySender)
+			return types.MessageSaveResult{MarkedRead: markedRead}, err
+		})
 	}
 	switch {
 	case errors.Is(err, errNewCallRejected):
-		msg.sess.queueOut(callRejection)
+		msg.reply(callRejection)
 		return false, nil
 	case errors.Is(err, types.ErrNotFound):
-		msg.sess.queueOut(ErrTopicNotFound(msg.Id, t.original(asUid), types.TimeNow(), msg.Timestamp))
+		msg.reply(ErrTopicNotFound(msg.Id, t.original(asUid), types.TimeNow(), msg.Timestamp))
 		return false, err
 	case errors.Is(err, types.ErrAttachmentMissing):
 		reply := ErrMalformed(msg.Id, t.original(asUid), msg.Timestamp)
 		reply.Ctrl.Code = http.StatusUnprocessableEntity
 		reply.Ctrl.Text = types.ErrAttachmentMissing.Error()
 		reply.Ctrl.Params = map[string]any{"what": "attachment"}
-		msg.sess.queueOut(reply)
+		msg.reply(reply)
 		return false, err
 	case errors.Is(err, types.ErrMessageIDConflict):
 		reply := ErrMalformed(msg.Id, t.original(asUid), msg.Timestamp)
 		reply.Ctrl.Code = http.StatusConflict
 		reply.Ctrl.Text = types.ErrMessageIDConflict.Error()
 		reply.Ctrl.Params = map[string]any{"what": "cmid"}
-		msg.sess.queueOut(reply)
+		msg.reply(reply)
 		return false, err
 	case err != nil:
 		t.uncertainSave = true
 		logs.Warn.Printf("topic[%s]: failed to save message: %v", t.name, err)
-		msg.sess.queueOut(ErrUnknown(msg.Id, t.original(asUid), msg.Timestamp))
+		msg.reply(ErrUnknown(msg.Id, t.original(asUid), msg.Timestamp))
 		return false, err
 	case result.Duplicate:
+		msg.Origin.trace("duplicate")
 		if result.Seq > t.lastID {
 			t.lastID = result.Seq
 			t.touched = result.CreatedAt
@@ -1355,12 +1395,13 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 			params["deleted"] = true
 		}
 		reply.Ctrl.Params = params
-		msg.sess.queueOut(reply)
+		msg.reply(reply)
 		// A previous recovery may have stalled even beyond this duplicate.
 		t.recoverBroadcasts(t.lastID)
 		return false, nil
 	}
 
+	msg.Origin.trace("saved")
 	t.lastID = max(t.lastID, outgoing.SeqId)
 	t.touched = msg.Timestamp
 
@@ -1373,7 +1414,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 	if msg.Id != "" && msg.sess != nil {
 		reply := NoErrAccepted(msg.Id, t.original(asUid), msg.Timestamp)
 		reply.Ctrl.Params = map[string]any{"seq": outgoing.SeqId}
-		msg.sess.queueOut(reply)
+		msg.reply(reply)
 	}
 
 	// Never deliver a later sequence across a failed read. The saved
@@ -1396,6 +1437,10 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		AsUser:    msg.AsUser,
 		Timestamp: msg.Timestamp,
 		sess:      msg.sess,
+	}
+	if msg.Origin != nil && msg.Origin.Trace != "" {
+		// Other nodes report how many copies they deliver.
+		data.Origin = msg.Origin
 	}
 	if noEcho {
 		data.SkipSid = msg.sess.sid
@@ -1496,12 +1541,12 @@ func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
 	asUid := types.ParseUserId(msg.AsUser)
 	if t.isInactive() {
 		// Ignore broadcast - topic is paused or being deleted.
-		msg.sess.queueOut(ErrLocked(msg.Id, t.original(asUid), msg.Timestamp))
+		msg.reply(ErrLocked(msg.Id, t.original(asUid), msg.Timestamp))
 		return
 	}
 
 	if t.isReadOnly() {
-		msg.sess.queueOut(ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp))
+		msg.reply(ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp))
 		return
 	}
 
@@ -1516,6 +1561,13 @@ func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
 		case t.currentCall != nil:
 			callRejection = ErrCallBusyReply(msg, types.TimeNow())
 		}
+	}
+
+	// Nothing has been written yet. After this point the message is not refused.
+	if wait := globals.overload.admitPub(); wait > 0 {
+		metrics.throttled[throttledOverload].Inc()
+		msg.reply(ErrOverloadedReply(msg, types.TimeNow(), wait))
+		return
 	}
 
 	// Save to DB at master topic.
@@ -1711,6 +1763,7 @@ func (t *Topic) handlePresence(msg *ServerComMessage) {
 func (t *Topic) broadcastToSessions(msg *ServerComMessage) {
 	// List of sessions to be dropped.
 	var dropSessions []*Session
+	copies := 0
 	// Broadcast the message. Only {data}, {pres}, {info} are broadcastable.
 	// {meta} and {ctrl} are sent to the session only
 	for sess, pssd := range t.sessions {
@@ -1782,10 +1835,20 @@ func (t *Topic) broadcastToSessions(msg *ServerComMessage) {
 		// Topic name may be different depending on the user to which the `sess` belongs.
 		t.prepareBroadcastableMessage(msgCopy, pssd.uid, pssd.isChanSub)
 		// Send message to session.
-		if !sess.queueOut(msgCopy) {
+		if sess.queueOut(msgCopy) {
+			if !sess.isMultiplex() {
+				copies++
+			}
+		} else if sess.isMultiplex() {
 			logs.Warn.Printf("topic[%s]: connection stuck, detaching - %s", t.name, sess.sid)
 			dropSessions = append(dropSessions, sess)
 		}
+		// Otherwise the client is slow. Its connection is being closed, after which
+		// the session leaves all its topics, including this one.
+	}
+	if msg.Data != nil {
+		metrics.deliveries.Add(float64(copies))
+		msg.Origin.trace("broadcast", "copies", copies)
 	}
 
 	// Drop "bad" sessions.
@@ -2920,6 +2983,11 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 
 		// Empty queries are ignored with "NoContent".
 		if query != "" {
+			if wait := globals.overload.admitBulk(); wait > 0 {
+				metrics.throttled[throttledOverload].Inc()
+				sess.queueOut(ErrOverloadedReply(msg, now, wait))
+				return errors.New("search refused, the database is overloaded")
+			}
 			query, subs, err = pluginFind(asUid, query)
 			if err == nil && subs == nil && query != "" {
 				if and, opt, err := parseSearchQuery(query); err == nil {
@@ -3236,12 +3304,21 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 		if opts == nil {
 			opts = &types.QueryOpt{}
 		}
+		if isBulkRead(req) {
+			if wait := globals.overload.admitBulk(); wait > 0 {
+				metrics.throttled[throttledHistory].Inc()
+				sess.queueOut(ErrOverloadedReply(msg, now, wait))
+				return errors.New("history refused, the database is overloaded")
+			}
+		}
 		reply := historyMemory.open(sess)
 		opts.RawContent = true
 		opts.Admit = func(m *types.Message) error {
 			return historyMemory.add(reply, historySize(m.Head, m.Content))
 		}
+		start := time.Now()
 		messages, err := store.Messages.GetAll(t.name, asUid, opts)
+		metrics.historySeconds.Observe(time.Since(start).Seconds())
 		if err == nil {
 			// Not every adapter reports the rows.
 			size := 0
@@ -3256,6 +3333,7 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 			historyMemory.drop(reply)
 			switch err {
 			case errHistoryBusy:
+				metrics.throttled[throttledHistory].Inc()
 				sess.queueOut(ErrServiceUnavailableReply(msg, now))
 			case errHistoryTooLarge:
 				sess.queueOut(ErrTooLarge(msg.Id, msg.Original, now))
