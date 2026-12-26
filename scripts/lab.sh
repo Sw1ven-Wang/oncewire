@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 用法：scripts/lab.sh <mod|base|cluster> <up|down|status|logs|build|compose ...>
+# 用法：scripts/lab.sh <mod|base|cluster|fault> <up|down|status|logs|build|compose ...>
 #        scripts/lab.sh <mod|cluster> <backup|upgrade>   upgrade=先备份到 .run/ 再升级旧库
 #   mod=改造版单机 :6060   base=原版对照 :6070   cluster=改造版三节点 :6080（节点 6081-6083）
+#   fault=故障注入构建 :6065，仅供 T04，独立数据卷
 # down 只停容器，数据卷始终保留。
 set -euo pipefail
 cd "$(dirname "$0")/.."; ROOT=$PWD
@@ -10,8 +11,9 @@ FILE=deploy/compose.yml; TAG=mod; CTX=$ROOT
 case $MODE in
   mod) export HTTP_PORT=${HTTP_PORT:-6060} ;;
   base) export HTTP_PORT=${HTTP_PORT:-6070}; TAG=base; CTX=$ROOT/.cache/baseline ;;
+  fault) export HTTP_PORT=${HTTP_PORT:-6065}; TAG=fault; GO_TAGS='mysql faultinject' ;;
   cluster) export HTTP_PORT=${HTTP_PORT:-6080} PORT0=${PORT0:-6081} PORT1=${PORT1:-6082} PORT2=${PORT2:-6083}; FILE=deploy/compose.cluster.yml ;;
-  *) sed -n 2,5p "$0"; exit 2 ;;
+  *) sed -n 2,6p "$0"; exit 2 ;;
 esac
 export IMAGE=${IMAGE:-tinode-lab:$TAG}
 dc() { docker compose -p "${PROJECT:-tinode-lab-$MODE}" -f "$FILE" "$@"; }
@@ -21,9 +23,10 @@ build() {
     ID=0.25.5-upstream
   else
     ID="im-$(git describe --always --dirty --exclude '*' 2>/dev/null || echo nogit)"
+    [ "$TAG" != fault ] || ID="$ID-fault"
   fi
   echo "从源码构建 $IMAGE（$ID）"
-  docker build -q -f deploy/Dockerfile --build-arg "BUILD_ID=$ID" -t "$IMAGE" "$CTX" >/dev/null
+  docker build -q -f deploy/Dockerfile --build-arg "BUILD_ID=$ID" --build-arg "GO_TAGS=${GO_TAGS:-mysql}" -t "$IMAGE" "$CTX" >/dev/null
   mkdir -p .run; echo "$ID" > ".run/$TAG.build"
 }
 chmod a+r deploy/*.conf # 容器内以非 root 运行，避免受 umask 077 影响
@@ -48,5 +51,5 @@ case $ACTION in
   status) dc ps ;;
   logs) dc logs --tail "${1:-100}" ;;
   compose) dc "$@" ;;
-  *) sed -n 2,5p "$0"; exit 2 ;;
+  *) sed -n 2,6p "$0"; exit 2 ;;
 esac

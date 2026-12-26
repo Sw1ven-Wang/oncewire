@@ -6,9 +6,10 @@ COPY chat/go.mod chat/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY chat/ ./
 ARG BUILD_ID=dev
+ARG GO_TAGS=mysql
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOFLAGS=-p=2 go build -trimpath -tags mysql -ldflags "-s -w -X main.buildstamp=${BUILD_ID}" -o /out/tinode ./server && \
-    CGO_ENABLED=0 GOFLAGS=-p=2 go build -trimpath -tags mysql -ldflags "-s -w" -o /out/init-db ./tinode-db
+    CGO_ENABLED=0 GOFLAGS=-p=2 go build -trimpath -tags "${GO_TAGS}" -ldflags "-s -w -X main.buildstamp=${BUILD_ID}" -o /out/tinode ./server && \
+    CGO_ENABLED=0 GOFLAGS=-p=2 go build -trimpath -tags "${GO_TAGS}" -ldflags "-s -w" -o /out/init-db ./tinode-db
 
 FROM node:24-alpine AS web
 WORKDIR /src

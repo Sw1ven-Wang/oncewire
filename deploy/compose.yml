@@ -20,8 +20,6 @@ services:
     depends_on: { db: { condition: service_healthy } }
   tinode:
     image: ${IMAGE}
-    environment: &env
-      TINODE_TEST_FAULTS: ${TINODE_TEST_FAULTS:-}
     volumes: ["./tinode.conf:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
     ports: ["127.0.0.1:${HTTP_PORT}:6060"]
     mem_limit: 512m
