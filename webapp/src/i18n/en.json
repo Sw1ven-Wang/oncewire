@@ -772,14 +772,14 @@
     "defaultMessage": "sending...",
     "description": "Message being sent, in place of time stamp",
     "missing": false,
-    "obsolete": false
+    "obsolete": true
   },
   "message_sending_failed": {
     "translation": "failed",
     "defaultMessage": "failed",
     "description": "Failed to send message, in place of time stamp",
     "missing": false,
-    "obsolete": false
+    "obsolete": true
   },
   "messages_not_readable": {
     "translation": "no access to messages",
@@ -1960,6 +1960,66 @@
     "translation": "add members",
     "defaultMessage": "add members",
     "description": "Placeholder in group members input field",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_accepted": {
+    "translation": "Accepted by server",
+    "defaultMessage": "Accepted by server",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_discard": {
+    "translation": "Delete draft",
+    "defaultMessage": "Delete draft",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_failed": {
+    "translation": "Failed",
+    "defaultMessage": "Failed",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_read": {
+    "translation": "Read",
+    "defaultMessage": "Read",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_received": {
+    "translation": "Delivered",
+    "defaultMessage": "Delivered",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_retry": {
+    "translation": "Retry",
+    "defaultMessage": "Retry",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_sending": {
+    "translation": "Sending",
+    "defaultMessage": "Sending",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_storage_error": {
+    "translation": "Could not save the outbox. Check browser storage and try again.",
+    "defaultMessage": "Could not save the outbox. Check browser storage and try again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_unconfirmed": {
+    "translation": "Unconfirmed",
+    "defaultMessage": "Unconfirmed",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_reupload": {
+    "translation": "Attachment missing. Please upload it again.",
+    "defaultMessage": "Attachment missing. Please upload it again.",
     "missing": false,
     "obsolete": false
   }

@@ -712,14 +712,6 @@
     "defaultMessage": "message not found",
     "description": "Pinned message is not found"
   },
-  "message_sending": {
-    "defaultMessage": "sending...",
-    "description": "Message being sent, in place of time stamp"
-  },
-  "message_sending_failed": {
-    "defaultMessage": "failed",
-    "description": "Failed to send message, in place of time stamp"
-  },
   "messages_not_readable": {
     "defaultMessage": "no access to messages",
     "description": "Message shown in topic without the read access"
@@ -771,6 +763,36 @@
   "online_now": {
     "defaultMessage": "online now",
     "description": "Indicator that the user or topic is currently online"
+  },
+  "outbox_accepted": {
+    "defaultMessage": "Accepted by server"
+  },
+  "outbox_discard": {
+    "defaultMessage": "Delete draft"
+  },
+  "outbox_failed": {
+    "defaultMessage": "Failed"
+  },
+  "outbox_read": {
+    "defaultMessage": "Read"
+  },
+  "outbox_received": {
+    "defaultMessage": "Delivered"
+  },
+  "outbox_retry": {
+    "defaultMessage": "Retry"
+  },
+  "outbox_reupload": {
+    "defaultMessage": "Attachment missing. Please upload it again."
+  },
+  "outbox_sending": {
+    "defaultMessage": "Sending"
+  },
+  "outbox_storage_error": {
+    "defaultMessage": "Could not save the outbox. Check browser storage and try again."
+  },
+  "outbox_unconfirmed": {
+    "defaultMessage": "Unconfirmed"
   },
   "panel_title_crop": {
     "defaultMessage": "Drag to Adjust",

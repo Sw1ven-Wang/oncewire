@@ -100,6 +100,7 @@ export default class Topic {
     this._messages = new CBuffer((a, b) => {
       return a.seq - b.seq;
     }, true);
+    this._clientMessageSeq = new Map();
     // Boolean, true if the topic is currently live
     this._attached = false;
     // Timestap of the most recently updated subscription.
@@ -262,11 +263,14 @@ export default class Topic {
     if (this._attached) {
       return Promise.resolve(this);
     }
+    if (this._subscribePromise) {
+      return this._subscribePromise;
+    }
 
     // Send subscribe message, handle async response.
     // If topic name is explicitly provided, use it. If no name, then it's a new group topic,
     // use "new".
-    return this._tinode.subscribe(this.name || Const.TOPIC_NEW, getParams, setParams).then(ctrl => {
+    this._subscribePromise = this._tinode.subscribe(this.name || Const.TOPIC_NEW, getParams, setParams).then(ctrl => {
       if (ctrl.code >= 300) {
         // Do nothing if subscription status has not changed.
         return ctrl;
@@ -307,7 +311,10 @@ export default class Topic {
         }
       }
       return ctrl;
+    }).finally(() => {
+      this._subscribePromise = null;
     });
+    return this._subscribePromise;
   }
 
   /**
@@ -344,11 +351,11 @@ export default class Topic {
    *
    * @returns {Promise} Promise to be resolved/rejected when the server responds to the request.
    */
-  publishMessage(pub) {
+  publishMessage(pub, timeout) {
     if (!this._attached) {
       return Promise.reject(new Error("Cannot publish on inactive topic"));
     }
-    if (this._sending) {
+    if (pub._sending) {
       return Promise.reject(new Error("The message is already being sent"));
     }
 
@@ -375,8 +382,15 @@ export default class Topic {
       }
     }
 
-    return this._tinode.publishMessage(pub, attachments).then(ctrl => {
+    const cmid = this._ownClientId(pub);
+    return this._tinode.publishMessage(pub, attachments, timeout).then(ctrl => {
       pub._sending = false;
+      if (cmid) {
+        if (!this._acceptClientMessage(pub, ctrl)) {
+          throw new Error('Missing publish confirmation');
+        }
+        return ctrl;
+      }
       pub.ts = ctrl.ts;
       this.swapMessageId(pub, ctrl.params.seq);
       this._maybeUpdateMessageVersionsCache(pub);
@@ -386,9 +400,13 @@ export default class Topic {
       this._tinode.logger("WARNING: Message rejected by the server", err);
       pub._sending = false;
       pub._failed = true;
+      if (CommError.isAttachRequired(err)) {
+        this._resetSub();
+      }
       if (this.onData) {
         this.onData();
       }
+      throw err;
     });
   }
 
@@ -406,25 +424,7 @@ export default class Topic {
    * @returns {Promise} derived promise.
    */
   publishDraft(pub, prom) {
-    const seq = pub.seq || this._getQueuedSeqId();
-    if (!pub._noForwarding) {
-      // The 'seq', 'ts', and 'from' are added to mimic {data}. They are removed later
-      // before the message is sent.
-      pub._noForwarding = true;
-      pub.seq = seq;
-      pub.ts = new Date();
-      pub.from = this._tinode.getCurrentUserID();
-
-      // Don't need an echo message because the message is added to local cache right away.
-      pub.noecho = true;
-      // Add to cache.
-      this._messages.put(pub);
-      this._tinode._db.addMessage(pub);
-
-      if (this.onData) {
-        this.onData(pub);
-      }
-    }
+    this.queueDraft(pub);
     // If promise is provided, send the queued message when it's resolved.
     // If no promise is provided, create a resolved one and send immediately.
     return (prom || Promise.resolve())
@@ -438,15 +438,43 @@ export default class Topic {
         return this.publishMessage(pub);
       }).catch(err => {
         this._tinode.logger("WARNING: Message draft rejected", err);
-        pub._sending = false;
         pub._failed = true;
-        pub._fatal = err instanceof CommError ? (err.code >= 400 && err.code < 500) : false;
+        pub._fatal = CommError.isDefiniteFailure(err);
         if (this.onData) {
           this.onData();
         }
-        // Rethrow to let caller know that the operation failed.
         throw err;
       });
+  }
+
+  // Queue a draft for display. Reliable drafts are persisted by the caller.
+  queueDraft(pub) {
+    if (!pub._noForwarding) {
+      // The 'seq', 'ts', and 'from' are added to mimic {data}. They are removed later
+      // before the message is sent.
+      pub._noForwarding = true;
+      pub.seq = pub.seq || this._getQueuedSeqId();
+      pub.ts = pub.ts || new Date();
+      pub.from = this._tinode.getCurrentUserID();
+
+      const cmid = this._ownClientId(pub);
+      if (cmid && this._clientMessageSeq.has(cmid)) {
+        return this.getClientMessage(cmid);
+      }
+      // Request echo for reliable drafts so data can also confirm a send.
+      pub.noecho = !cmid;
+      this._messages.put(pub);
+      if (cmid) {
+        this._clientMessageSeq.set(cmid, pub.seq);
+      } else {
+        this._tinode._db.addMessage(pub);
+      }
+
+      if (this.onData) {
+        this.onData(pub);
+      }
+    }
+    return pub;
   }
 
   /**
@@ -1223,7 +1251,7 @@ export default class Topic {
         // save displayable messages in a temporary buffer.
         let msgs = [];
         this._messages.forEach((msg, unused1, unused2, i) => {
-          if (Topic.#isReplacementMsg(msg)) {
+          if (Topic.#isReplacementMsg(msg) && msg.seq < Const.LOCAL_SEQID) {
             // Skip replacements.
             return;
           }
@@ -1268,6 +1296,87 @@ export default class Topic {
       return this._messages.getAt(idx);
     }
     return undefined;
+  }
+
+  _ownClientId(msg) {
+    return msg.from && this._tinode.isMe(msg.from) ? msg.head?.['x-im-cmid'] : undefined;
+  }
+
+  getClientMessage(cmid) {
+    const seq = this._clientMessageSeq.get(cmid);
+    return seq ? this.findMessage(seq) : undefined;
+  }
+
+  isClientMessageConfirmed(cmid) {
+    const seq = this._clientMessageSeq.get(cmid);
+    return seq === null || (seq > 0 && seq < Const.LOCAL_SEQID);
+  }
+
+  discardClientDraft(cmid) {
+    const seq = this._clientMessageSeq.get(cmid);
+    if (seq >= Const.LOCAL_SEQID) {
+      this._clientMessageSeq.delete(cmid);
+      this.flushMessage(seq);
+      this.onData?.();
+      this._tinode.getMeTopic()._refreshContact('read', this);
+    }
+  }
+
+  _acceptClientMessage(pub, ctrl) {
+    const cmid = this._ownClientId(pub);
+    if (!cmid || ctrl?.code !== 202 || !Number.isSafeInteger(ctrl.params?.seq) ||
+        ctrl.params.seq <= 0 || ctrl.params.seq >= Const.LOCAL_SEQID) {
+      return false;
+    }
+    const seq = ctrl.params.seq;
+    if (ctrl.params.deleted === true) {
+      const cached = this.getClientMessage(cmid);
+      if (cached && this._ownClientId(cached) === cmid) {
+        this.flushMessage(cached.seq);
+      }
+      this._clientMessageSeq.set(cmid, null);
+      this.onData?.();
+      this._tinode.getMeTopic()._refreshContact('read', this);
+    } else if (!this.isClientMessageConfirmed(cmid)) {
+      // A data echo may have already replaced the local draft.
+      this._routeData({
+        topic: this.name, seq, from: pub.from, ts: ctrl.ts || pub.ts,
+        content: pub.content, head: pub.head, _fromAck: true,
+      });
+    }
+    pub._confirmed?.();
+    return true;
+  }
+
+  _mergeClientMessage(data) {
+    const cmid = this._ownClientId(data);
+    if (data.seq >= Const.LOCAL_SEQID) {
+      return true;
+    }
+    const previous = cmid ? this._clientMessageSeq.get(cmid) : undefined;
+    if (previous === null || (previous < Const.LOCAL_SEQID && previous < data.seq)) {
+      return false;
+    }
+    if (previous && previous !== data.seq) {
+      this.flushMessage(previous);
+    }
+    const at = this._messages.find(data, true);
+    const before = this._messages.getAt(at - 1);
+    const existing = this.findMessage(data.seq);
+    if (existing?._deleted || (before?._deleted && data.seq < before.hi)) {
+      if (!cmid) {
+        return false;
+      }
+      this._clientMessageSeq.set(cmid, null);
+      this.onData?.();
+      return false;
+    }
+    if (cmid) {
+      this._clientMessageSeq.set(cmid, data.seq);
+    }
+    // Sequence numbers are unique within a topic. A real echo may enrich
+    // the provisional ack with server headers, subsequent broadcasts are repeats.
+    return !existing || existing._fromAck;
   }
   /**
    * Get the most recent non-deleted message from cache.
@@ -1719,6 +1828,9 @@ export default class Topic {
 
   // Process data message
   _routeData(data) {
+    if (!data._noForwarding && !this._mergeClientMessage(data)) {
+      return;
+    }
     if (data.content) {
       if (!this.touched || this.touched < data.ts) {
         this.touched = data.ts;
@@ -2073,6 +2185,7 @@ export default class Topic {
   // This topic is either deleted or unsubscribed from.
   _gone() {
     this._messages.reset();
+    this._clientMessageSeq.clear();
     this._tinode._db.remMessages(this.name);
     this._users = {};
     this.acs = new AccessMode(null);
@@ -2123,6 +2236,12 @@ export default class Topic {
     return db.readMessages(this.name, query)
       .then(msgs => {
         msgs.forEach(data => {
+          if (data.seq >= Const.LOCAL_SEQID && data.head?.['x-im-cmid']) {
+            return;
+          }
+          if (!this._mergeClientMessage(data)) {
+            return;
+          }
           if (data.seq > this._maxSeq) {
             this._maxSeq = data.seq;
           }

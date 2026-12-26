@@ -765,14 +765,14 @@
     "defaultMessage": "sending...",
     "description": "Message being sent, in place of time stamp",
     "missing": false,
-    "obsolete": false
+    "obsolete": true
   },
   "message_sending_failed": {
     "translation": "ошибка",
     "defaultMessage": "failed",
     "description": "Failed to send message, in place of time stamp",
     "missing": false,
-    "obsolete": false
+    "obsolete": true
   },
   "messages_not_readable": {
     "translation": "нет доступа к сообщениям",
@@ -1961,6 +1961,66 @@
     "defaultMessage": "add members",
     "description": "Placeholder in group members input field",
     "missing": false,
+    "obsolete": false
+  },
+  "outbox_accepted": {
+    "translation": "",
+    "defaultMessage": "Accepted by server",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_discard": {
+    "translation": "",
+    "defaultMessage": "Delete draft",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_failed": {
+    "translation": "",
+    "defaultMessage": "Failed",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_read": {
+    "translation": "",
+    "defaultMessage": "Read",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_received": {
+    "translation": "",
+    "defaultMessage": "Delivered",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_retry": {
+    "translation": "",
+    "defaultMessage": "Retry",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_sending": {
+    "translation": "",
+    "defaultMessage": "Sending",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_storage_error": {
+    "translation": "",
+    "defaultMessage": "Could not save the outbox. Check browser storage and try again.",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_unconfirmed": {
+    "translation": "",
+    "defaultMessage": "Unconfirmed",
+    "missing": true,
+    "obsolete": false
+  },
+  "outbox_reupload": {
+    "translation": "",
+    "defaultMessage": "Attachment missing. Please upload it again.",
+    "missing": true,
     "obsolete": false
   }
 }

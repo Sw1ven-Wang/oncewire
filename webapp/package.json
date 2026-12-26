@@ -12,7 +12,7 @@
   "scripts": {
     "start": "echo 'Read installation instructions'",
     "build": "npm run vers && npm run build:css && npm run extract && npm run build:i18n && npm run build:prod && npm run build:dev",
-    "clean": "rm umd/* && rm css/base.min.css && rm src/i18n.min/*",
+    "clean": "rm -rf umd && rm -f css/base.min.css src/i18n.min/*.json",
     "build:css": "postcss css/base.css > css/base.min.css",
     "build:dev": "webpack --mode development",
     "build:prod": "webpack --mode production",
@@ -22,7 +22,10 @@
     "vers": "node scripts/gen-version.js",
     "extract": "formatjs extract \"src/**/*.{js,jsx}\" --out-file src/i18n/ex/base-en.json --id-interpolation-pattern '[sha512:contenthash:base64:6]'",
     "compile": "formatjs compile",
-    "test": "jest"
+    "test": "jest --runInBand",
+    "test:sdk": "jest --runInBand vendor/tinode-js/src",
+    "test:web": "jest --runInBand --testPathPatterns=^src/",
+    "prebuild:prod": "npm run build:css"
   },
   "overrides": {
     "@babel/core": "$@babel/core",
@@ -40,6 +43,8 @@
   "files": [
     "umd/*.js",
     "umd/*.map",
+    "umd/fonts/*.woff2",
+    "umd/licenses/*.txt",
     "audio/*.m4a",
     "css/base.css",
     "css/base.min.css",
@@ -89,13 +94,15 @@
   "author": "Tinode Authors <info@tinode.co>",
   "license": "Apache-2.0",
   "dependencies": {
+    "@fontsource/roboto": "6.0.0",
+    "@formatjs/intl-segmenter": "12.3.7",
     "firebase": "^13.4.0",
     "libphonenumber-js": "^1.13.17",
-    "qrcodejs": "^1.0.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-intl": "^12.2.0",
-    "tinode-sdk": "^0.25.5",
+    "material-icons": "1.13.14",
+    "qrcodejs": "1.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-intl": "12.2.0",
     "webm-duration-fix": "^1.0.4"
   },
   "devDependencies": {
@@ -108,6 +115,7 @@
     "browserslist": "^4.29.6",
     "copy-webpack-plugin": "^14.0.0",
     "cssnano": "^9.9.0",
+    "fake-indexeddb": "6.2.9",
     "glob": "^14.0.6",
     "jest": "^30.5.2",
     "postcss": "^8.5.33",
@@ -119,5 +127,10 @@
     "@firebase/util@1.15.3": true,
     "@parcel/watcher@2.6.0": true,
     "protobufjs@7.6.6": true
+  },
+  "jest": {
+    "moduleNameMapper": {
+      "^tinode-sdk$": "<rootDir>/vendor/tinode-js/src/tinode.js"
+    }
   }
 }

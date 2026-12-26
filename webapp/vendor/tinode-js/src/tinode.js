@@ -71,7 +71,7 @@ import {
 
 // Re-export AccessMode
 export {
-  AccessMode
+  AccessMode, CommError
 };
 
 // Re-export TheCard
@@ -342,6 +342,8 @@ export class Tinode {
 
   // Cache of pending promises by message id.
   _pendingPromises = {};
+  // Timed-out publishes can still receive a valid confirmation on this connection.
+  _latePublishes = new Map();
   // The Timeout object returned by the reject expired promises setInterval.
   _expirePromises = null;
 
@@ -468,6 +470,11 @@ export class Tinode {
         }
         this.logger("Failed to initialize persistent cache:", err);
       });
+    } else if (config.memoryOnly) {
+      // A caller with its own persistence must not open or delete the shared SDK cache.
+      if (onComplete) {
+        queueMicrotask(onComplete);
+      }
     } else {
       this._db.deleteDatabase().then(_ => {
         if (onComplete) {
@@ -493,7 +500,7 @@ export class Tinode {
   }
 
   // Generator of default promises for sent packets.
-  #makePromise(id) {
+  #makePromise(id, timeout) {
     let promise = null;
     if (id) {
       promise = new Promise((resolve, reject) => {
@@ -503,6 +510,11 @@ export class Tinode {
           'reject': reject,
           'ts': new Date()
         };
+        if (timeout) {
+          this._pendingPromises[id].timer = setTimeout(() => {
+            this.#execPromise(id, 504, null, 'timeout');
+          }, timeout);
+        }
       });
     }
     return promise;
@@ -514,21 +526,22 @@ export class Tinode {
     const callbacks = this._pendingPromises[id];
     if (callbacks) {
       delete this._pendingPromises[id];
+      clearTimeout(callbacks.timer);
       if (code >= 200 && code < 400) {
         if (callbacks.resolve) {
           callbacks.resolve(onOK);
         }
       } else if (callbacks.reject) {
-        callbacks.reject(new CommError(errorText, code));
+        callbacks.reject(new CommError(errorText, code, onOK?.params));
       }
     }
   }
 
   // Send a packet. If packet id is provided return a promise.
-  #send(pkt, id) {
+  #send(pkt, id, timeout) {
     let promise;
     if (id) {
-      promise = this.#makePromise(id);
+      promise = this.#makePromise(id, timeout);
     }
     pkt = simplify(pkt);
     let msg = JSON.stringify(pkt);
@@ -588,6 +601,15 @@ export class Tinode {
 
         // Resolve or reject a pending promise, if any
         if (pkt.ctrl.id) {
+          const late = this._latePublishes.get(pkt.ctrl.id);
+          if (late) {
+            this._latePublishes.delete(pkt.ctrl.id);
+            const topic = this.#cacheGet('topic', late.topic);
+            const draft = topic?.getClientMessage(late.cmid);
+            if (draft && this.isMe(draft.from) && draft.head?.['x-im-cmid'] === late.cmid) {
+              topic._acceptClientMessage(draft, pkt.ctrl);
+            }
+          }
           this.#execPromise(pkt.ctrl.id, pkt.ctrl.code, pkt.ctrl, pkt.ctrl.text);
         }
         setTimeout(_ => {
@@ -688,7 +710,7 @@ export class Tinode {
         const expires = new Date(new Date().getTime() - Const.EXPIRE_PROMISES_TIMEOUT);
         for (let id in this._pendingPromises) {
           let callbacks = this._pendingPromises[id];
-          if (callbacks && callbacks.ts < expires) {
+          if (callbacks && !callbacks.timer && callbacks.ts < expires) {
             this.logger("Promise expired", id);
             delete this._pendingPromises[id];
             if (callbacks.reject) {
@@ -717,13 +739,17 @@ export class Tinode {
     });
 
     // Reject all pending promises
+    const disconnected = new CommError(err?.message || 'Disconnected', code);
+    disconnected.transport = true;
     for (let key in this._pendingPromises) {
       const callbacks = this._pendingPromises[key];
       if (callbacks && callbacks.reject) {
-        callbacks.reject(err);
+        clearTimeout(callbacks.timer);
+        callbacks.reject(disconnected);
       }
     }
     this._pendingPromises = {};
+    this._latePublishes.clear();
 
     if (this.onDisconnect) {
       this.onDisconnect(err);
@@ -1721,9 +1747,15 @@ export class Tinode {
    *
    * @returns {Promise} Promise which will be resolved/rejected on receiving server reply.
    */
-  publishMessage(pub, attachments) {
+  publishMessage(pub, attachments, timeout) {
     // Make a shallow copy. Needed in order to clear locally-assigned temp values;
     pub = Object.assign({}, pub);
+    if (pub.head?.['x-im-cmid']) {
+      pub.id = this.getNextUniqueId();
+      // simplify() changes nested objects in place.
+      pub.head = JSON.parse(JSON.stringify(pub.head));
+      pub.content = JSON.parse(JSON.stringify(pub.content));
+    }
     pub.seq = undefined;
     pub.from = undefined;
     pub.ts = undefined;
@@ -1735,7 +1767,21 @@ export class Tinode {
         attachments: attachments.filter(ref => isUrlRelative(ref))
       };
     }
-    return this.#send(msg, pub.id);
+    const result = this.#send(msg, pub.id, timeout);
+    const cmid = pub.head?.['x-im-cmid'];
+    if (timeout && cmid) {
+      return result.catch(err => {
+        if (err.code === 504 && err.text === 'timeout') {
+          // Keep only identifiers, never the content of expired requests.
+          this._latePublishes.set(pub.id, {topic: pub.topic, cmid});
+          if (this._latePublishes.size > 1024) {
+            this._latePublishes.delete(this._latePublishes.keys().next().value);
+          }
+        }
+        throw err;
+      });
+    }
+    return result;
   }
 
   /**
