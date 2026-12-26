@@ -3,9 +3,11 @@
 package mysql
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -77,7 +79,7 @@ func TestVisibleUnreadAndFileAccess(t *testing.T) {
 	}
 	check(1)
 	counts, err := a.UnreadByTopic(uid, "grpRetry")
-	if err != nil || counts["grpRetry"] != 1 {
+	if err != nil || counts["grpRetry"] != (types.TopicCounts{SeqId: 4, Unread: 1}) {
 		t.Fatalf("badge %v: %v", counts, err)
 	}
 	for before, want := range map[int]int{1: 0, 2: 1, 5: 2} {
@@ -112,6 +114,49 @@ func TestVisibleUnreadAndFileAccess(t *testing.T) {
 	access(uid, false)
 	a.db.MustExec("INSERT INTO filemsglinks(createdat,fileid,userid) VALUES(NOW(),2,1)")
 	access(uid, true)
+}
+
+func TestTopicCounts(t *testing.T) {
+	a := messageDB(t)
+	uid := store.EncodeUid(3)
+	a.db.MustExec("INSERT INTO users(id,createdat,updatedat) VALUES(3,NOW(),NOW())")
+	a.db.MustExec("INSERT INTO topics(name,createdat,updatedat,seqid) VALUES('grpRead',NOW(),NOW(),8),('grpMuted',NOW(),NOW(),5)")
+	a.db.MustExec("INSERT INTO subscriptions(topic,userid,createdat,updatedat,modewant,modegiven,readseqid) VALUES('grpRetry',3,NOW(),NOW(),'JR','JR',1),('grpRead',3,NOW(),NOW(),'JR','JR',8),('grpMuted',3,NOW(),NOW(),'JW','JR',2)")
+	for range 3 {
+		if _, err := saveTestMessage(a, "", "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A read topic has a count of zero, an unreadable one has none.
+	want := map[string]types.TopicCounts{"grpRetry": {SeqId: 3, ReadSeqId: 1, Unread: 2}, "grpRead": {SeqId: 8, ReadSeqId: 8}}
+	if counts, err := a.UnreadByTopic(uid, ""); err != nil || !maps.Equal(counts, want) {
+		t.Fatal(counts, err)
+	}
+	if counts, err := a.UnreadByTopic(uid, "grpMuted"); err != nil || len(counts) != 0 {
+		t.Fatal(counts, err)
+	}
+
+	// Counting is given up long before the timeout of other queries.
+	a.sqlTimeout = 10 * time.Second
+	conn, err := a.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), "LOCK TABLES messages WRITE"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = a.UnreadByTopic(uid, "")
+	if took := time.Since(start); err == nil || took < 900*time.Millisecond || took > 2*time.Second {
+		t.Fatal("limit not applied", took, err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "UNLOCK TABLES"); err != nil {
+		t.Fatal(err)
+	}
+	if counts, err := a.UnreadByTopic(uid, ""); err != nil || !maps.Equal(counts, want) {
+		t.Fatal("does not recover", counts, err)
+	}
 }
 
 func TestMessageGetAllStopsAtLimit(t *testing.T) {
@@ -180,8 +225,8 @@ func TestUnreadBacklog(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(plan)
-	if one["grpRetry"] != 1000 {
-		t.Errorf("expected 1000, got %d", one["grpRetry"])
+	if one["grpRetry"].Unread != 1000 {
+		t.Errorf("expected 1000, got %d", one["grpRetry"].Unread)
 	}
 	for _, uid := range ids {
 		if counts[uid] != 1000 {

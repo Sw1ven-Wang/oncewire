@@ -506,8 +506,9 @@ type MsgTopicSub struct {
 	Online bool `json:"online,omitempty"`
 
 	// Access mode. Topic admins receive the full info, non-admins receive just the cumulative mode
-	// Acs.Mode = want & given. The field is not a pointer because at least one value is always assigned.
-	Acs MsgAccessMode `json:"acs,omitempty"`
+	// Acs.Mode = want & given. It's present even if empty, except in packets with counts only: clients
+	// recognize them by that.
+	Acs *MsgAccessMode `json:"acs,omitempty"`
 	// ID of the message reported by the given user as read
 	ReadSeqId int `json:"read,omitempty"`
 	// Visible unread messages. An explicit zero clears the badge across proxies.
@@ -546,8 +547,11 @@ type MsgTopicSub struct {
 }
 
 func (src *MsgTopicSub) describe() string {
-	s := src.Topic + ":" + src.User + " online=" + strconv.FormatBool(src.Online) + " acs=" + src.Acs.describe()
+	s := src.Topic + ":" + src.User + " online=" + strconv.FormatBool(src.Online)
 
+	if src.Acs != nil {
+		s += " acs=" + src.Acs.describe()
+	}
 	if src.SeqId != 0 {
 		s += " seq=" + strconv.Itoa(src.SeqId)
 	}

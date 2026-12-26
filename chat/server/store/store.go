@@ -1188,11 +1188,12 @@ func init() {
 }
 
 type unreadByTopic interface {
-	UnreadByTopic(types.Uid, string) (map[string]int, error)
+	UnreadByTopic(types.Uid, string) (map[string]types.TopicCounts, error)
 }
 
-// UnreadByTopic returns nil when the adapter has no visibility-aware count.
-func UnreadByTopic(uid types.Uid, topic string) map[string]int {
+// UnreadByTopic returns nil when the adapter has no visibility-aware count or
+// failed to complete it in time. Topics the user cannot read are missing.
+func UnreadByTopic(uid types.Uid, topic string) map[string]types.TopicCounts {
 	if a, ok := adp.(unreadByTopic); ok {
 		counts, err := a.UnreadByTopic(uid, topic)
 		if err != nil {

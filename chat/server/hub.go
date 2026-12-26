@@ -887,10 +887,10 @@ func replyOfflineTopicGetSub(sess *Session, msg *ClientComMessage) {
 		sess.queueOut(ErrPermissionDeniedReply(msg, now))
 		return
 	}
-	sub := MsgTopicSub{}
+	sub := MsgTopicSub{Acs: &MsgAccessMode{}}
 	if ssub.DeletedAt == nil {
 		sub.UpdatedAt = &ssub.UpdatedAt
-		sub.Acs = MsgAccessMode{
+		sub.Acs = &MsgAccessMode{
 			Want:  ssub.ModeWant.String(),
 			Given: ssub.ModeGiven.String(),
 			Mode:  (ssub.ModeGiven & ssub.ModeWant).String(),

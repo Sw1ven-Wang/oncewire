@@ -206,6 +206,14 @@ func ParseUserId(s string) Uid {
 	return uid
 }
 
+// TopicCounts is the state of a topic as seen by one of its subscribers.
+type TopicCounts struct {
+	SeqId     int
+	ReadSeqId int
+	// Visible messages of other users above ReadSeqId, up to a limit.
+	Unread int
+}
+
 // GrpToChn converts group topic name to corresponding channel name.
 // If it's a non-group channel topic, the name is returned unchanged.
 // If it's neither, an empty string is returned.

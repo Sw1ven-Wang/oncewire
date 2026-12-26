@@ -450,6 +450,14 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 				t.name, msg.OrigReqType)
 		}
 
+		if msg.SrvMsg.Meta.isCounts() && sess != nil {
+			// The master does not know when a session of this node leaves until
+			// it is told, nor which protocol the session uses.
+			if _, attached := t.sessions[sess]; !attached || sess.proto == GRPC {
+				return
+			}
+		}
+
 		if sess != nil && !sess.queueOut(msg.SrvMsg) {
 			logs.Err.Printf("proxy topic[%s]: timeout in sending response - sid %s", t.name, sess.sid)
 		}
