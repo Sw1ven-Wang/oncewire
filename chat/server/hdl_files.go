@@ -295,26 +295,13 @@ func largeFileReceiveHTTP(wrt http.ResponseWriter, req *http.Request) {
 	}
 
 	buff := make([]byte, 512)
-	if _, err = file.Read(buff); err != nil {
+	n, err := file.Read(buff)
+	if err != nil && !errors.Is(err, io.EOF) {
 		writeHttpResponse(ErrUnknown(msgID, "", now), err)
 		return
 	}
 
-	mimeType := http.DetectContentType(buff)
-	// If DetectContentType fails, see if client-provided content type can be used.
-	if mimeType == "application/octet-stream" {
-		if userContentType, params, err := mime.ParseMediaType(header.Header.Get("Content-Type")); err == nil {
-			// Make sure the content-type is legit.
-			for _, allowed := range allowedMimeTypes {
-				if strings.HasPrefix(userContentType, allowed) {
-					if userContentType = mime.FormatMediaType(userContentType, params); userContentType != "" {
-						mimeType = userContentType
-					}
-					break
-				}
-			}
-		}
-	}
+	mimeType := detectUploadMimeType(buff[:n], header.Header.Get("Content-Type"))
 
 	fdef := &types.FileDef{
 		ObjHeader: types.ObjHeader{
@@ -651,6 +638,25 @@ func largeFileRunGarbageCollection(period time.Duration, blockSize int) chan<- b
 	}()
 
 	return stop
+}
+
+// detectUploadMimeType determines the MIME type from sniffed head bytes, falling back
+// to an allowlisted client-provided MIME type when detection returns octet-stream.
+func detectUploadMimeType(head []byte, clientMime string) string {
+	mimeType := http.DetectContentType(head)
+	if mimeType == "application/octet-stream" && clientMime != "" {
+		if userContentType, params, err := mime.ParseMediaType(clientMime); err == nil {
+			for _, allowed := range allowedMimeTypes {
+				if strings.HasPrefix(userContentType, allowed) {
+					if userContentType = mime.FormatMediaType(userContentType, params); userContentType != "" {
+						mimeType = userContentType
+					}
+					break
+				}
+			}
+		}
+	}
+	return mimeType
 }
 
 // Authenticate non-websocket HTTP request

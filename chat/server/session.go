@@ -897,6 +897,9 @@ func (s *Session) hello(msg *ClientComMessage) {
 		if len(globals.iceServers) > 0 {
 			params["iceServers"] = globals.iceServers
 		}
+		if maxChunked := chunkedMaxFileSize(); maxChunked > 0 {
+			params["maxChunkedFileSize"] = maxChunked
+		}
 		if globals.callEstablishmentTimeout > 0 {
 			params["callTimeout"] = globals.callEstablishmentTimeout
 		}

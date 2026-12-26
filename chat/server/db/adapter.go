@@ -193,6 +193,34 @@ type Adapter interface {
 	// successful links are retained even if other files fail. Topics and users use only the first ID.
 	FileLinkAttachments(topic string, userId, msgId t.Uid, fids []string) ([]string, error)
 
+	// Chunked file upload sessions.
+
+	// CanWriteTopic reports whether uid currently has permission to send messages to canonical topic.
+	CanWriteTopic(uid t.Uid, topic string) (bool, error)
+	// ChunkedCreate creates a new chunked upload session or returns the existing one for (uid, clientkey).
+	ChunkedCreate(u *t.ChunkedUpload, quota t.ChunkedQuota) (*t.ChunkedUpload, bool, error)
+	// ChunkedGet fetches a chunked upload session owned by uid (or any owner if uid is zero).
+	ChunkedGet(id string, uid t.Uid) (*t.ChunkedUpload, error)
+	// ChunkedPutPart records a validated chunk for an active uploading session and extends expiresAt.
+	// Returns (updated session, duplicate, error).
+	ChunkedPutPart(id string, uid t.Uid, part *t.ChunkPart, newExpiresAt time.Time) (*t.ChunkedUpload, bool, error)
+	// ChunkedClaimMerge attempts to transition a complete session to merging state with a time-bounded lease.
+	ChunkedClaimMerge(id string, uid t.Uid, leaseDuration time.Duration) (*t.ChunkedClaimResult, error)
+	// ChunkedRenewMerge extends an active merge lease matching epoch.
+	ChunkedRenewMerge(id string, epoch int, leaseDuration time.Duration) error
+	// ChunkedFinishMerge atomically marks fileuploads completed and transitions the session to completed.
+	ChunkedFinishMerge(id string, epoch int, fd *t.FileDef, fileURL string) (*t.ChunkedUpload, error)
+	// ChunkedReleaseMerge reverts a failed merge back to uploading state if epoch still matches.
+	ChunkedReleaseMerge(id string, epoch int) error
+	// ChunkedFailMerge permanently invalidates a session (e.g. whole-file checksum mismatch) if epoch matches.
+	ChunkedFailMerge(id string, epoch int) error
+	// ChunkedCancel cancels an unfinished session (idempotent if already cancelled; conflict if completed).
+	ChunkedCancel(id string, uid t.Uid) (*t.ChunkedUpload, error)
+	// ChunkedGC expires stale sessions, reports terminal session IDs for disk cleanup, and prunes old rows.
+	ChunkedGC(now time.Time, rowRetention time.Duration, limit int) (*t.ChunkedGCResult, error)
+	// ChunkedInspectSession reads a session and its committed parts by ID for orphan disk cleanup.
+	ChunkedInspectSession(id string) (*t.ChunkedUpload, []t.ChunkPart, error)
+
 	// Persistent cache management.
 
 	// PCacheGet reads a persistent cache entry.

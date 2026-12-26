@@ -9,11 +9,41 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"slices"
 
 	"github.com/tinode/chat/server/store/types"
 )
+
+// Errors returned by ChunkedHandler implementations.
+var (
+	ErrChunkInvalid          = errors.New("chunk size or checksum mismatch")
+	ErrChunkChecksumMismatch = errors.New("merged file checksum mismatch")
+)
+
+// ChunkedHandler is an optional interface implemented by media handlers
+// that support resumable chunked uploads on shared storage.
+type ChunkedHandler interface {
+	// ChunkedCORSHeaders returns CORS headers and optional terminating status (e.g. 204 on OPTIONS).
+	ChunkedCORSHeaders(method string, reqHeader http.Header) (http.Header, int)
+	// WriteChunk streams a chunk to staging storage, verifies exact size and SHA-256,
+	// and places it at its content-addressed chunk path.
+	WriteChunk(uploadID string, chunkIdx int, expectedSize, maxChunkSize int64, expectedSHA256 string, r io.Reader) (string, error)
+	// RemoveChunkFile removes a specific content-addressed chunk file (best effort).
+	RemoveChunkFile(uploadID string, chunkIdx int, sha256Hex string) error
+	// MergeChunks streams committed chunks into a temporary merged file (<= 1 MiB RAM),
+	// verifies total size and SHA-256, and returns the temp file path and up to 512 sniffed head bytes.
+	MergeChunks(uploadID string, mergeEpoch int, parts []types.ChunkPart, expectedSize int64, expectedSHA256 string, onProgress func() error) (tmpPath string, head []byte, err error)
+	// FinalizeMerged computes Location/ETag/URL for fdef, invokes startUpload, and atomically moves tmpPath into place.
+	FinalizeMerged(tmpPath string, fdef *types.FileDef, startUpload func(*types.FileDef) error) (string, error)
+	// RemoveStagingDir deletes all staged files for uploadID.
+	RemoveStagingDir(uploadID string) error
+	// ListStagingDirs returns upload IDs currently present in the staging root directory.
+	ListStagingDirs() ([]string, error)
+	// CleanSessionOrphans deletes stale temp files and unreferenced chunk files in an active session directory.
+	CleanSessionOrphans(uploadID string, activeEpoch int, validParts map[int]string, minAge time.Duration) error
+}
 
 // ReadSeekCloser must be implemented by the media being downloaded.
 type ReadSeekCloser interface {
@@ -186,6 +216,17 @@ func matchCORSMethod(allowMethods []string, method string) bool {
 // CORSHandler is the default CORS processor for use by media handlers. It adds CORS headers to
 // preflight OPTIONS requests, Vary & Access-Control-Allow-Origin headers to all responses.
 func CORSHandler(method string, reqHeader http.Header, allowedOrigins []AllowedOrigin, serve bool) (http.Header, int) {
+	var allowMethods []string
+	if serve {
+		allowMethods = []string{http.MethodGet, http.MethodHead, http.MethodOptions}
+	} else {
+		allowMethods = []string{http.MethodPost, http.MethodPut, http.MethodHead, http.MethodOptions}
+	}
+	return CORSHandlerWithMethods(method, reqHeader, allowedOrigins, allowMethods)
+}
+
+// CORSHandlerWithMethods processes CORS headers for a custom list of allowed HTTP methods.
+func CORSHandlerWithMethods(method string, reqHeader http.Header, allowedOrigins []AllowedOrigin, allowMethods []string) (http.Header, int) {
 	respHeader := map[string][]string{
 		// Always add Vary because of possible intermediate caches.
 		"Vary": {"Origin", "Access-Control-Request-Method, Access-Control-Request-Headers"},
@@ -199,13 +240,6 @@ func CORSHandler(method string, reqHeader http.Header, allowedOrigins []AllowedO
 
 		if allowedOrigin == "" {
 			return respHeader, http.StatusNoContent
-		}
-
-		var allowMethods []string
-		if serve {
-			allowMethods = []string{http.MethodGet, http.MethodHead, http.MethodOptions}
-		} else {
-			allowMethods = []string{http.MethodPost, http.MethodPut, http.MethodHead, http.MethodOptions}
 		}
 
 		if !matchCORSMethod(allowMethods, acMethod) {
