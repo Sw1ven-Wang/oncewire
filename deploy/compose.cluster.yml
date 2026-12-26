@@ -1,0 +1,35 @@
+# 三节点集群：共享 MySQL 与文件卷，统一入口 HTTP_PORT，节点直连端口 +1/+2/+3（仅本机）。
+x-node: &node
+  image: ${IMAGE}
+  volumes: ["./tinode-cluster.conf:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
+  mem_limit: 384m
+  depends_on: { init: { condition: service_completed_successfully } }
+services:
+  db:
+    extends: { file: compose.yml, service: db }
+  init:
+    image: ${IMAGE}
+    entrypoint: ["./init-db", "--config=/etc/tinode/tinode.conf", "--data=sample/data.json"]
+    volumes: ["./tinode.conf:/etc/tinode/tinode.conf:ro"]
+    depends_on: { db: { condition: service_healthy } }
+  tinode-0:
+    <<: *node
+    hostname: tinode-0
+    command: ["--config=/etc/tinode/tinode.conf", "--static_data=/opt/tinode/static", "--cluster_self=tinode-0"]
+    ports: ["127.0.0.1:${PORT0}:6060"]
+  tinode-1:
+    <<: *node
+    hostname: tinode-1
+    command: ["--config=/etc/tinode/tinode.conf", "--static_data=/opt/tinode/static", "--cluster_self=tinode-1"]
+    ports: ["127.0.0.1:${PORT1}:6060"]
+  tinode-2:
+    <<: *node
+    hostname: tinode-2
+    command: ["--config=/etc/tinode/tinode.conf", "--static_data=/opt/tinode/static", "--cluster_self=tinode-2"]
+    ports: ["127.0.0.1:${PORT2}:6060"]
+  gateway:
+    image: nginx:1.28-alpine
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ports: ["127.0.0.1:${HTTP_PORT}:8080"]
+    depends_on: [tinode-0, tinode-1, tinode-2]
+volumes: { db: {}, uploads: {} }

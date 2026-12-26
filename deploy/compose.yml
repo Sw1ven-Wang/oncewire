@@ -1,0 +1,30 @@
+# 单机模式。IMAGE / HTTP_PORT / 项目名由 scripts/lab.sh 设置，原版与改造版互不共享数据卷。
+services:
+  db:
+    image: mysql:8.4
+    command: ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF", "--skip-log-bin"]
+    environment: { MYSQL_ROOT_PASSWORD: tinode-local }
+    volumes: ["db:/var/lib/mysql"]
+    mem_limit: 768m
+    healthcheck:
+      # 必须走 TCP：初始化阶段的临时实例只监听 socket。
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-ptinode-local", "-e", "SELECT 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+  init:
+    image: ${IMAGE}
+    entrypoint: ["./init-db", "--config=/etc/tinode/tinode.conf", "--data=sample/data.json"]
+    command: ["${INIT_FLAGS:---reset=false}"]
+    volumes: ["./tinode.conf:/etc/tinode/tinode.conf:ro"]
+    depends_on: { db: { condition: service_healthy } }
+  tinode:
+    image: ${IMAGE}
+    environment: &env
+      TINODE_TEST_FAULTS: ${TINODE_TEST_FAULTS:-}
+    volumes: ["./tinode.conf:/etc/tinode/tinode.conf:ro", "uploads:/data/uploads"]
+    ports: ["127.0.0.1:${HTTP_PORT}:6060"]
+    mem_limit: 512m
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+volumes: { db: {}, uploads: {} }
