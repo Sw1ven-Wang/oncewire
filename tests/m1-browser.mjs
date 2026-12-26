@@ -22,7 +22,7 @@ function assert(cond, msg) {
 }
 
 const results = [];
-async function runCase(id, name, fn, { pendingRework = false } = {}) {
+async function runCase(id, name, fn) {
   const t0 = performance.now();
   try {
     const detail = await fn();
@@ -31,12 +31,8 @@ async function runCase(id, name, fn, { pendingRework = false } = {}) {
     if (!JSON_OUT) console.log(`[PASS] ${id} ${name} (${ms}ms) ${detail || ''}`);
   } catch (err) {
     const ms = Math.round(performance.now() - t0);
-    const status = pendingRework ? 'PENDING_REWORK' : 'FAIL';
-    results.push({ id, name, status, ms, error: err.message });
-    if (!JSON_OUT) {
-      const label = pendingRework ? '待后端返工' : 'FAIL';
-      console.log(`[${label}] ${id} ${name} (${ms}ms): ${err.message}`);
-    }
+    results.push({ id, name, status: 'FAIL', ms, error: err.message });
+    if (!JSON_OUT) console.log(`[FAIL] ${id} ${name} (${ms}ms): ${err.message}`);
   }
 }
 
@@ -564,8 +560,7 @@ if (JSON_OUT) {
 } else {
   const pass = results.filter(r => r.status === 'PASS').length;
   const fail = results.filter(r => r.status === 'FAIL').length;
-  const pending = results.filter(r => r.status === 'PENDING_REWORK').length;
-  console.log(`--- Browser Summary: PASS=${pass} FAIL=${fail} 待后端返工=${pending} ---`);
+  console.log(`--- Browser Summary: PASS=${pass} FAIL=${fail} ---`);
 }
 
 process.exit(results.some(r => r.status !== 'PASS') ? 1 : 0);

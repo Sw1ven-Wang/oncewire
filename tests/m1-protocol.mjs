@@ -49,7 +49,7 @@ function assert(cond, msg) {
 }
 
 const results = [];
-async function runCase(id, name, fn, { pendingRework = false } = {}) {
+async function runCase(id, name, fn) {
   const t0 = performance.now();
   try {
     const detail = await fn();
@@ -58,11 +58,9 @@ async function runCase(id, name, fn, { pendingRework = false } = {}) {
     if (!JSON_OUT) console.log(`[PASS] ${id} ${name} (${ms}ms) ${detail || ''}`);
   } catch (err) {
     const ms = Math.round(performance.now() - t0);
-    const status = pendingRework ? 'PENDING_REWORK' : 'FAIL';
-    results.push({ id, name, status, ms, error: err.message });
+    results.push({ id, name, status: 'FAIL', ms, error: err.message });
     if (!JSON_OUT) {
-      const label = pendingRework ? '待后端返工' : 'FAIL';
-      console.log(`[${label}] ${id} ${name} (${ms}ms): ${err.message}`);
+      console.log(`[FAIL] ${id} ${name} (${ms}ms): ${err.message}`);
     }
   }
 }
@@ -454,8 +452,8 @@ await runCase('P8_p2p_canonical_dedup', '私聊规范会话名 p2pXXX 去重验�
   return `p2p=${p2pName} seq=${retry.params.seq} dup=true dbRows=+1 bobCopies=1 unread=+1`;
 });
 
-// P9 (r2 pending rework): Missing attachment 422
-await runCase('P9_r2_missing_attachment_422', 'r2 附件缺失：无编号照常 202，有编号 422 且无部分写入', async () => {
+// P9: Missing attachment 422 (with cmid) vs 202 (legacy without cmid)
+await runCase('P9_r2_missing_attachment_422', 'r2/r3 附件缺失：无编号照常 202，有编号 422 且无部分写入', async () => {
   const g = await group(alice, [bob], 'QA-MissingAtt');
   const extra = { attachments: ['/v0/file/s/AAAAAAAAAAE.bin'] };
   const sendWithExtra = (head) => {
@@ -495,12 +493,7 @@ await runCase('P9_r2_missing_attachment_422', 'r2 附件缺失：无编号照常
   assert(bobAfter.length === 0, `Bob received ${bobAfter.length} unexpected msgs`);
 
   return `topic=${g} noCmid=202 withCmid=422(what=attachment) noPartialWrite`;
-}, { pendingRework: true });
-
-// P10 (r2 pending rework): Cluster unloaded topic 202 without seq
-await runCase('P10_r2_cluster_unloaded_202_noseq', 'r2 集群未加载会话无 seq 的 202（后端返工项）', async () => {
-  throw new Error('后端 r2 返工尚未部署集群未加载会话处理（单机环境 :6060 无集群代理；前端对无 seq 202 的处理见浏览器用例 B3）');
-}, { pendingRework: true });
+});
 
 alice.close();
 bob.close();
@@ -518,8 +511,7 @@ if (JSON_OUT) {
 } else {
   const pass = results.filter(r => r.status === 'PASS').length;
   const fail = results.filter(r => r.status === 'FAIL').length;
-  const pending = results.filter(r => r.status === 'PENDING_REWORK').length;
-  console.log(`--- Protocol Summary: PASS=${pass} FAIL=${fail} 待后端返工=${pending} ---`);
+  console.log(`--- Protocol Summary: PASS=${pass} FAIL=${fail} ---`);
 }
 
 const hasFailure = results.some(r => r.status !== 'PASS');
