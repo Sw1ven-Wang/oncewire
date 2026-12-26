@@ -131,23 +131,6 @@ func (fh *fshandler) WriteChunk(uploadID string, chunkIdx int, expectedSize, max
 	return gotSHA, nil
 }
 
-// RemoveChunkFile removes a specific content-addressed chunk file (best effort).
-func (fh *fshandler) RemoveChunkFile(uploadID string, chunkIdx int, sha256Hex string) error {
-	dir, err := fh.sessionDir(uploadID)
-	if err != nil {
-		return err
-	}
-	fname, err := chunkFileName(chunkIdx, sha256Hex)
-	if err != nil {
-		return err
-	}
-	err = os.Remove(filepath.Join(dir, fname))
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
-}
-
 // headCaptureWriter records up to the first 512 bytes written through it.
 type headCaptureWriter struct {
 	buf []byte

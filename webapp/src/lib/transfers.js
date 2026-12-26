@@ -53,6 +53,9 @@ function request(base, auth) {
 
 const SAVED = ['key', 'cmid', 'topic', 'name', 'size', 'mime', 'reply', 'sha256', 'id', 'url', 'created'];
 
+// States of an upload on the server which can be continued.
+const OPEN_STATES = ['uploading', 'merging', 'completed'];
+
 // One instance per account. Records live as long as the tab: after a reload the
 // browser does not give the file back, the user has to select it again.
 export default class Transfers {
@@ -124,7 +127,7 @@ export default class Transfers {
   }
 
   fail(entry, err) {
-    const reasons = {0: 'network', 401: 'network', 403: 'denied', 404: 'expired', 409: 'conflict', 413: 'large',
+    const reasons = {0: 'network', 401: 'network', 403: 'denied', 404: 'expired', 410: 'expired', 409: 'conflict', 413: 'large',
       422: 'corrupt', 429: 'busy', 502: 'network', 503: 'network', 504: 'network'};
     const error = err instanceof TransferError ? reasons[err.code] || 'server' : err.sending ? 'send' : 'file';
     if (error === 'expired' || error === 'corrupt' || error === 'conflict') {
@@ -235,8 +238,12 @@ export default class Transfers {
     if (entry.id) {
       session = await this.retry(signal, () => this.http('GET', entry.id, {signal})).catch(err => {
         if (err.code !== 404) throw err;
-        entry.key = clientId();
       });
+      if (!OPEN_STATES.includes(session?.state)) {
+        // Expired or canceled: start over.
+        session = null;
+        entry.key = clientId();
+      }
     }
     session ||= await this.retry(signal, () => this.http('POST', '', {signal, headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({topic: entry.topic, name: entry.name, size: entry.size, mime: entry.mime,
@@ -247,6 +254,8 @@ export default class Transfers {
   }
 
   async upload(entry, session, signal) {
+    // The reply to the previous completion was lost.
+    if (session.url) return session.url;
     const {size, file, hashes} = entry, chunk = session.chunk_size;
     const length = n => Math.min(size, (n + 1) * chunk) - n * chunk;
     const total = Math.ceil(size / chunk);

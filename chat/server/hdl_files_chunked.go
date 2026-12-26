@@ -568,9 +568,9 @@ func (m *chunkedUploadManager) handlePutPart(wrt http.ResponseWriter, req *http.
 	}
 	updated, dup, err := store.Chunked.PutPart(id, uid, part, types.TimeNow().Add(m.sessionTTL))
 	if err != nil {
-		// Remove the unreferenced/conflicting chunk file written by this request;
-		// content-addressed naming guarantees any previously committed chunk is untouched.
-		_ = ch.RemoveChunkFile(id, chunkIdx, gotSHA)
+		// Don't remove the file: a parallel request may have committed the same
+		// content, or this commit may have succeeded with the reply lost. The
+		// periodic cleanup removes it unless the database refers to it.
 		switch {
 		case errors.Is(err, types.ErrChunkedConflict):
 			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusConflict, "conflict", now, nil))
@@ -786,9 +786,10 @@ func (m *chunkedUploadManager) executeMerge(wrt http.ResponseWriter, uid types.U
 
 	done, err := store.Chunked.FinishMerge(id, epoch, fdef, fileURL)
 	if err != nil {
-		_, _ = store.Files.FinishUpload(fdef, false, 0)
-		_ = mh.Delete([]string{fdef.Location})
 		if errors.Is(err, types.ErrChunkedMergeFenceLost) {
+			// Certainly not committed.
+			_, _ = store.Files.FinishUpload(fdef, false, 0)
+			_ = mh.Delete([]string{fdef.Location})
 			if done != nil && done.State == types.ChunkedStateCompleted {
 				writeChunkedJSON(wrt, NoErrParams("", "", now, map[string]any{
 					"url":  done.FileURL,
@@ -799,9 +800,15 @@ func (m *chunkedUploadManager) executeMerge(wrt http.ResponseWriter, uid types.U
 			m.replyAfterFenceLoss(wrt, uid, id, now)
 			return
 		}
+		// The commit may have succeeded with the reply lost, so the file must stay.
+		// Releasing has no effect then, and the next attempt gets the same URL.
+		// Otherwise the file is collected as any other unused one.
 		_ = store.Chunked.ReleaseMerge(id, epoch)
 		logs.Warn.Printf("chunked upload finish merge db failed: id=%s uid=%s err=%v", id, uid, err)
-		writeChunkedJSON(wrt, ErrUnknown("", "", now))
+		writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusServiceUnavailable, "service unavailable", now, map[string]any{
+			"what":        "busy",
+			"retry_after": 1000,
+		}))
 		return
 	}
 

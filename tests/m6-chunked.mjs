@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { API_KEY, user, group } from './lib/tn.mjs';
 
-const BASE = process.env.BASE || 'http://127.0.0.1:6380';
+const BASE = process.env.BASE || 'http://127.0.0.1:6060';
 const NODES = (process.env.NODES || BASE).split(',').map(s => s.trim()).filter(Boolean);
 const IS_CLUSTER = NODES.length > 1;
 const TOTAL_SIZE = 64 * 1024 * 1024; // 64 MiB

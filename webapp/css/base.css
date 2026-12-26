@@ -1856,6 +1856,7 @@ img.channel {
 }
 
 .transfers {
+  flex-shrink: 0;
   max-height: 30vh;
   overflow-y: auto;
   background: var(--clr-bright);

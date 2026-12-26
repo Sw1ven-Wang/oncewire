@@ -48,7 +48,7 @@ function lab({chunk = MB} = {}) {
       }
       const session = s.sessions.get(id);
       if (!session) throw new TransferError(404);
-      if (method === 'GET') return {id, chunk_size: chunk, received: [...session.parts.keys()]};
+      if (method === 'GET') return {id, state: session.state || 'uploading', url: session.url, chunk_size: chunk, received: [...session.parts.keys()]};
       if (method === 'DELETE') return s.sessions.delete(id) && {};
       if (method === 'PUT') {
         const bytes = Buffer.from(await body.arrayBuffer());
@@ -76,6 +76,38 @@ function lab({chunk = MB} = {}) {
 }
 const bytes = randomBytes(5 * MB + 100);
 const file = (data = bytes, name = '方案.zip') => new File([data], name, {type: 'application/zip'});
+
+test('an expired session is replaced, a completed one is not uploaded again', async () => {
+  const s = lab(), t = s.open();
+  s.intercept = method => method === 'POST' && s.puts.length === 6 ? new TransferError(410) : null;
+  const old = t.add('grpA', file());
+  await old.run;
+  expect(old).toMatchObject({state: 'failed', error: 'expired'});
+  s.intercept = null;
+  await t.resume(old);
+  expect(s.sent.length).toBe(1);
+
+  s.puts.length = 0;
+  s.intercept = method => method === 'PUT' && s.puts.length === 2 ? new TransferError(403) : null;
+  const entry = t.add('grpA', file());
+  await entry.run;
+  expect(entry.state).toBe('failed');
+  s.intercept = null;
+  Object.assign(s.sessions.get(entry.id), {state: 'expired'});
+  await t.resume(entry);
+  expect(s.sent.length).toBe(2);
+
+  s.puts.length = 0;
+  s.intercept = method => method === 'PUT' && s.puts.length === 2 ? new TransferError(403) : null;
+  const done = t.add('grpA', file());
+  await done.run;
+  s.intercept = null;
+  Object.assign(s.sessions.get(done.id), {state: 'completed', url: '/v0/file/s/done'});
+  s.puts.length = 0;
+  await t.resume(done);
+  expect(s.puts).toEqual([]);
+  expect(s.sent[2].url).toBe('/v0/file/s/done');
+});
 
 test('uploads with bounded parallelism, then sends one message', async () => {
   const s = lab(), t = s.open();
