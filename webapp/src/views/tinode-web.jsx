@@ -1759,6 +1759,7 @@ class TinodeWeb extends React.Component {
     this.composer = null;
     this.transfers?.close();
     this.transfers = null;
+    Transfers.clear();
     this.setState({transfers: []});
     this.outbox?.close();
     updateFavicon(0);

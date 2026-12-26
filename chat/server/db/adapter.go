@@ -214,6 +214,8 @@ type Adapter interface {
 	ChunkedReleaseMerge(id string, epoch int) error
 	// ChunkedFailMerge permanently invalidates a session (e.g. whole-file checksum mismatch) if epoch matches.
 	ChunkedFailMerge(id string, epoch int) error
+	// ChunkedDropPart forgets a chunk whose file is lost and lets the session receive it again.
+	ChunkedDropPart(id string, epoch, chunkIdx int) error
 	// ChunkedCancel cancels an unfinished session (idempotent if already cancelled; conflict if completed).
 	ChunkedCancel(id string, uid t.Uid) (*t.ChunkedUpload, error)
 	// ChunkedGC expires stale sessions, reports terminal session IDs for disk cleanup, and prunes old rows.

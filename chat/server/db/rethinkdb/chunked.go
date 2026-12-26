@@ -45,6 +45,10 @@ func (*adapter) ChunkedFailMerge(string, int) error {
 	return t.ErrUnsupported
 }
 
+func (*adapter) ChunkedDropPart(string, int, int) error {
+	return t.ErrUnsupported
+}
+
 func (*adapter) ChunkedCancel(string, t.Uid) (*t.ChunkedUpload, error) {
 	return nil, t.ErrUnsupported
 }

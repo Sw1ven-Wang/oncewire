@@ -25,6 +25,9 @@ export class TransferError extends Error {
 function request(base, auth) {
   return (method, path, {body, headers, signal, onProgress} = {}) => new Promise((resolve, reject) => {
     signal?.throwIfAborted();
+    const credentials = auth();
+    // Logged out by the server: continue after the next login.
+    if (!credentials) return reject(new TransferError(401));
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
     const finish = (settle, value) => {
@@ -32,7 +35,7 @@ function request(base, auth) {
       settle(value);
     };
     xhr.open(method, base + '/v0/file/chunked/' + path);
-    for (const [name, value] of Object.entries({...auth(), ...headers})) xhr.setRequestHeader(name, value);
+    for (const [name, value] of Object.entries({...credentials, ...headers})) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = e => onProgress?.(e.loaded);
     xhr.onload = () => {
       let ctrl;
@@ -44,6 +47,9 @@ function request(base, auth) {
       if (xhr.status >= 200 && xhr.status < 300 && ctrl) finish(resolve, ctrl.params || {});
       else finish(reject, new TransferError(xhr.status >= 200 && xhr.status < 300 ? 502 : xhr.status, ctrl?.params));
     };
+    // The server waits for slow chunks up to 94 seconds.
+    xhr.timeout = 150000;
+    xhr.ontimeout = () => finish(reject, new TransferError(0));
     xhr.onerror = () => finish(reject, new TransferError(0));
     xhr.onabort = () => finish(reject, signal?.reason || new TransferError(0));
     signal?.addEventListener('abort', abort);
@@ -65,12 +71,23 @@ export default class Transfers {
     this.storageKey = JSON.stringify(['tinode-transfers', server, uid]);
     this.changed = changed;
     this.send = send;
-    this.http = http || request(server, () => ({'X-Tinode-APIKey': client._apiKey,
-      'X-Tinode-Auth': 'Token ' + client.getAuthToken()?.token}));
+    this.http = http || request(server, () => {
+      const token = client.getAuthToken()?.token;
+      return token && {'X-Tinode-APIKey': client._apiKey, 'X-Tinode-Auth': 'Token ' + token};
+    });
     this.entries = [];
     try {
       this.entries = JSON.parse(sessionStorage.getItem(this.storageKey) || '[]')
         .map(saved => ({...saved, state: saved.url ? 'finishing' : 'select', progress: 0}));
+    } catch {
+      // Storage may be disabled.
+    }
+  }
+
+  // Nobody is logged in: the next user of this tab must not find anything.
+  static clear() {
+    try {
+      Object.keys(sessionStorage).filter(key => key.startsWith('["tinode-')).forEach(key => sessionStorage.removeItem(key));
     } catch {
       // Storage may be disabled.
     }
@@ -127,7 +144,7 @@ export default class Transfers {
   }
 
   fail(entry, err) {
-    const reasons = {0: 'network', 401: 'network', 403: 'denied', 404: 'expired', 410: 'expired', 409: 'conflict', 413: 'large',
+    const reasons = {0: 'network', 401: 'network', 403: 'denied', 404: 'expired', 410: 'expired', 408: 'network', 409: 'conflict', 413: 'large',
       422: 'corrupt', 429: 'busy', 502: 'network', 503: 'network', 504: 'network'};
     const error = err instanceof TransferError ? reasons[err.code] || 'server' : err.sending ? 'send' : 'file';
     if (error === 'expired' || error === 'corrupt' || error === 'conflict') {
@@ -190,7 +207,7 @@ export default class Transfers {
         return await operation();
       } catch (err) {
         signal.throwIfAborted();
-        const again = err instanceof TransferError && (err.code === 0 || err.code === 429 || err.code >= 500 && err.code !== 501);
+        const again = err instanceof TransferError && (err.code === 0 || err.code === 408 || err.code === 429 || err.code >= 500 && err.code !== 501);
         if (!again || n >= ATTEMPTS) throw err;
         const wait = Math.max(+err.params?.retry_after || 0, Math.min(15000, 500 * 2 ** n)) * (0.75 + Math.random() / 2);
         await new Promise((resolve, reject) => {
@@ -245,9 +262,15 @@ export default class Transfers {
         entry.key = clientId();
       }
     }
-    session ||= await this.retry(signal, () => this.http('POST', '', {signal, headers: {'Content-Type': 'application/json'},
+    const create = () => this.retry(signal, () => this.http('POST', '', {signal, headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({topic: entry.topic, name: entry.name, size: entry.size, mime: entry.mime,
         sha256: entry.sha256, key: entry.key})}));
+    session ||= await create();
+    if (!OPEN_STATES.includes(session.state)) {
+      // The key belongs to a session which is over.
+      entry.key = clientId();
+      session = await create();
+    }
     entry.id = session.id;
     this.save();
     return session;

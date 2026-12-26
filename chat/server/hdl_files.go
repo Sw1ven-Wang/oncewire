@@ -169,6 +169,8 @@ func largeFileServeHTTP(wrt http.ResponseWriter, req *http.Request) {
 		wrt.Header().Set("Content-Disposition", "attachment")
 	}
 
+	// The default limit would cut large files off on a slow connection.
+	http.NewResponseController(wrt).SetWriteDeadline(time.Now().Add(time.Minute + time.Duration(fd.Size/chunkMinRate)*time.Second))
 	http.ServeContent(wrt, req, "", fd.UpdatedAt, rsc)
 
 	logs.Info.Println("media serve: OK, uid=", uid)
@@ -295,13 +297,12 @@ func largeFileReceiveHTTP(wrt http.ResponseWriter, req *http.Request) {
 	}
 
 	buff := make([]byte, 512)
-	n, err := file.Read(buff)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if _, err = file.Read(buff); err != nil {
 		writeHttpResponse(ErrUnknown(msgID, "", now), err)
 		return
 	}
 
-	mimeType := detectUploadMimeType(buff[:n], header.Header.Get("Content-Type"))
+	mimeType := detectUploadMimeType(buff, header.Header.Get("Content-Type"))
 
 	fdef := &types.FileDef{
 		ObjHeader: types.ObjHeader{

@@ -85,7 +85,7 @@ class TransferList extends React.Component {
             }} />
             <FormattedMessage id="transfer_select_file" defaultMessage="Select the file" />
           </label> : null}
-        {state !== 'finishing' ?
+        {!entry.url ?
           <button type="button" data-testid="transfer-cancel" onClick={() => manager.cancel(entry)}>
             <FormattedMessage id="button_cancel" defaultMessage="Cancel" description="Button [Cancel]" />
           </button> : null}

@@ -22,6 +22,11 @@ var (
 	ErrChunkChecksumMismatch = errors.New("merged file checksum mismatch")
 )
 
+// ChunkLostError reports a committed chunk which is absent or incomplete.
+type ChunkLostError struct{ Index int }
+
+func (e *ChunkLostError) Error() string { return "chunk lost" }
+
 // ChunkedHandler is an optional interface implemented by media handlers
 // that support resumable chunked uploads on shared storage.
 type ChunkedHandler interface {
@@ -30,6 +35,8 @@ type ChunkedHandler interface {
 	// WriteChunk streams a chunk to staging storage, verifies exact size and SHA-256,
 	// and places it at its content-addressed chunk path.
 	WriteChunk(uploadID string, chunkIdx int, expectedSize, maxChunkSize int64, expectedSHA256 string, r io.Reader) (string, error)
+	// RemoveChunkFile removes a specific content-addressed chunk file.
+	RemoveChunkFile(uploadID string, chunkIdx int, sha256Hex string) error
 	// MergeChunks streams committed chunks into a temporary merged file (<= 1 MiB RAM),
 	// verifies total size and SHA-256, and returns the temp file path and up to 512 sniffed head bytes.
 	MergeChunks(uploadID string, mergeEpoch int, parts []types.ChunkPart, expectedSize int64, expectedSHA256 string, onProgress func() error) (tmpPath string, head []byte, err error)

@@ -10,7 +10,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tinode/chat/server/logs"
 	"github.com/tinode/chat/server/media"
@@ -19,12 +21,16 @@ import (
 )
 
 const (
-	defaultChunkedMaxSize             int64 = 64 << 20  // 64 MiB
-	defaultChunkedChunkSize           int64 = 4 << 20   // 4 MiB
-	defaultChunkedSessionTTLSec       int   = 86400     // 24 hours
+	defaultChunkedMaxSize             int64 = 64 << 20 // 64 MiB
+	defaultChunkedChunkSize           int64 = 4 << 20  // 4 MiB
+	defaultChunkedSessionTTLSec       int   = 86400    // 24 hours
 	defaultChunkedMaxSessionsPerUser  int   = 8
 	defaultChunkedMaxBytesPerUser     int64 = 256 << 20 // 256 MiB
-	defaultChunkedMaxConcurrentChunks int   = 8
+	defaultChunkedMaxConcurrentChunks int   = 32
+	// The web client sends three at a time.
+	maxChunksPerUser = 4
+	// Below this rate (64 KiB/s) a client may not keep a slot.
+	chunkMinRate                            = 64 << 10
 	defaultChunkedMaxConcurrentMerges int   = 2
 	defaultChunkedMergeLeaseSec       int   = 60
 	defaultChunkedGcPeriodSec         int   = 60
@@ -64,6 +70,10 @@ type chunkedUploadManager struct {
 	mergeLease   time.Duration
 	chunkSem     chan struct{}
 	mergeSem     chan struct{}
+	userLock     sync.Mutex
+	userChunks   map[types.Uid]int
+	// Time to receive a chunk in addition to its share by chunkMinRate.
+	chunkGrace time.Duration
 
 	// Optional test hook invoked after MergeChunks succeeds and before FinalizeMerged.
 	testBeforeFinalize func() error
@@ -114,6 +124,8 @@ func newChunkedUploadManager(cfg *chunkedMediaConfig) *chunkedUploadManager {
 		mergeLease: time.Duration(c.MergeLeaseSeconds) * time.Second,
 		chunkSem:   make(chan struct{}, c.MaxConcurrentChunks),
 		mergeSem:   make(chan struct{}, c.MaxConcurrentMerges),
+		userChunks: make(map[types.Uid]int),
+		chunkGrace: 30 * time.Second,
 	}
 }
 
@@ -394,7 +406,7 @@ func (m *chunkedUploadManager) handleCreate(wrt http.ResponseWriter, req *http.R
 		return
 	}
 
-	if body.Name == "" || len(body.Name) > 255 || strings.ContainsRune(body.Name, '\x00') {
+	if body.Name == "" || !utf8.ValidString(body.Name) || utf8.RuneCountInString(body.Name) > 255 || strings.ContainsRune(body.Name, '\x00') {
 		writeChunkedJSON(wrt, ErrMalformed("", "", now))
 		return
 	}
@@ -485,6 +497,43 @@ func (m *chunkedUploadManager) handleGet(wrt http.ResponseWriter, uid types.Uid,
 	writeChunkedJSON(wrt, NoErrParams("", "", now, chunkedSessionParams(u, now)))
 }
 
+// acquireChunk takes one of the node's slots and one of the user's.
+func (m *chunkedUploadManager) acquireChunk(uid types.Uid) bool {
+	m.userLock.Lock()
+	defer m.userLock.Unlock()
+	if m.userChunks[uid] >= maxChunksPerUser {
+		return false
+	}
+	select {
+	case m.chunkSem <- struct{}{}:
+		m.userChunks[uid]++
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *chunkedUploadManager) releaseChunk(uid types.Uid) {
+	<-m.chunkSem
+	m.userLock.Lock()
+	defer m.userLock.Unlock()
+	if m.userChunks[uid]--; m.userChunks[uid] == 0 {
+		delete(m.userChunks, uid)
+	}
+}
+
+// withoutPath drops file names, which contain digests, from the error.
+func withoutPath(err error) error {
+	var path *os.PathError
+	var link *os.LinkError
+	if errors.As(err, &path) {
+		return path.Err
+	} else if errors.As(err, &link) {
+		return link.Err
+	}
+	return err
+}
+
 func expectedChunkSize(u *types.ChunkedUpload, chunkIdx int) int64 {
 	if chunkIdx < u.Chunks-1 {
 		return u.ChunkSize
@@ -493,6 +542,13 @@ func expectedChunkSize(u *types.ChunkedUpload, chunkIdx int) int64 {
 }
 
 func (m *chunkedUploadManager) handlePutPart(wrt http.ResponseWriter, req *http.Request, uid types.Uid, id string, chunkIdx int, ch media.ChunkedHandler, now time.Time) {
+	// Also applies to rejected requests: the server reads the rest of the body
+	// before it replies.
+	limit := m.chunkGrace + time.Duration(m.chunkSize/chunkMinRate)*time.Second
+	conn := http.NewResponseController(wrt)
+	conn.SetReadDeadline(time.Now().Add(limit))
+	conn.SetWriteDeadline(time.Now().Add(limit + time.Minute))
+
 	hdrSHA := req.Header.Get("X-Chunk-SHA256")
 	if hdrSHA == "" {
 		writeChunkedJSON(wrt, ErrMalformed("", "", now))
@@ -531,17 +587,14 @@ func (m *chunkedUploadManager) handlePutPart(wrt http.ResponseWriter, req *http.
 		return
 	}
 
-	// Enforce per-node concurrent chunk upload limit.
-	select {
-	case m.chunkSem <- struct{}{}:
-		defer func() { <-m.chunkSem }()
-	default:
+	if !m.acquireChunk(uid) {
 		writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusServiceUnavailable, "service unavailable", now, map[string]any{
 			"what":        "busy",
 			"retry_after": 1000,
 		}))
 		return
 	}
+	defer m.releaseChunk(uid)
 
 	body := http.MaxBytesReader(wrt, req.Body, u.ChunkSize)
 	gotSHA, err := ch.WriteChunk(id, chunkIdx, wantLen, u.ChunkSize, hdrSHA, body)
@@ -550,10 +603,13 @@ func (m *chunkedUploadManager) handlePutPart(wrt http.ResponseWriter, req *http.
 		switch {
 		case errors.As(err, &maxErr):
 			writeChunkedJSON(wrt, ErrTooLarge("", "", now))
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			wrt.Header().Set("Connection", "close")
+			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusRequestTimeout, "request timeout", now, nil))
 		case errors.Is(err, media.ErrChunkInvalid):
 			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusUnprocessableEntity, "chunk validation failed", now, nil))
 		default:
-			logs.Warn.Printf("chunked upload part write failed: id=%s uid=%s chunk=%d err=%v", id, uid, chunkIdx, err)
+			logs.Warn.Printf("chunked upload part write failed: id=%s uid=%s chunk=%d err=%v", id, uid, chunkIdx, withoutPath(err))
 			writeChunkedJSON(wrt, ErrUnknown("", "", now))
 		}
 		return
@@ -571,6 +627,17 @@ func (m *chunkedUploadManager) handlePutPart(wrt http.ResponseWriter, req *http.
 		// Don't remove the file: a parallel request may have committed the same
 		// content, or this commit may have succeeded with the reply lost. The
 		// periodic cleanup removes it unless the database refers to it.
+		// Other content than the committed one is certainly useless. It must not
+		// pile up on the disk until then.
+		if errors.Is(err, types.ErrChunkedConflict) {
+			if _, parts, ierr := store.Chunked.InspectSession(id); ierr == nil {
+				for _, p := range parts {
+					if p.ChunkIdx == chunkIdx && p.SHA256 != gotSHA {
+						_ = ch.RemoveChunkFile(id, chunkIdx, gotSHA)
+					}
+				}
+			}
+		}
 		switch {
 		case errors.Is(err, types.ErrChunkedConflict):
 			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusConflict, "conflict", now, nil))
@@ -608,11 +675,9 @@ func (m *chunkedUploadManager) handleComplete(wrt http.ResponseWriter, req *http
 		return
 	}
 
-	waitBudget := 2 * m.mergeLease
-	if waitBudget < 90*time.Second {
-		waitBudget = 90 * time.Second
-	}
-	deadline := time.Now().Add(waitBudget)
+	// The client asks again if another request is still merging.
+	deadline := time.Now().Add(20 * time.Second)
+	http.NewResponseController(wrt).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	backoff := 50 * time.Millisecond
 
 	for {
@@ -739,6 +804,7 @@ func (m *chunkedUploadManager) executeMerge(wrt http.ResponseWriter, uid types.U
 		return nil
 	})
 	if err != nil {
+		var lost *media.ChunkLostError
 		switch {
 		case errors.Is(err, media.ErrChunkChecksumMismatch):
 			_ = store.Chunked.FailMerge(id, epoch)
@@ -747,9 +813,20 @@ func (m *chunkedUploadManager) executeMerge(wrt http.ResponseWriter, uid types.U
 			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusUnprocessableEntity, "file checksum mismatch", now, nil))
 		case errors.Is(err, types.ErrChunkedMergeFenceLost):
 			m.replyAfterFenceLoss(wrt, uid, id, now)
+		case errors.As(err, &lost):
+			// The file is gone or damaged, e.g. after a power failure. Ask for it again.
+			logs.Warn.Printf("chunked upload: chunk lost: id=%s uid=%s chunk=%d", id, uid, lost.Index)
+			if derr := store.Chunked.DropPart(id, epoch, lost.Index); derr != nil {
+				_ = store.Chunked.ReleaseMerge(id, epoch)
+				writeChunkedJSON(wrt, decodeStoreError(derr, "", now, nil))
+				return
+			}
+			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusConflict, "missing chunks", now, map[string]any{
+				"missing": []int{lost.Index},
+			}))
 		default:
 			_ = store.Chunked.ReleaseMerge(id, epoch)
-			logs.Warn.Printf("chunked upload merge failed: id=%s uid=%s epoch=%d err=%v", id, uid, epoch, err)
+			logs.Warn.Printf("chunked upload merge failed: id=%s uid=%s epoch=%d err=%v", id, uid, epoch, withoutPath(err))
 			writeChunkedJSON(wrt, ErrUnknown("", "", now))
 		}
 		return
@@ -779,7 +856,7 @@ func (m *chunkedUploadManager) executeMerge(wrt http.ResponseWriter, uid types.U
 	if err != nil {
 		_, _ = store.Files.FinishUpload(fdef, false, 0)
 		_ = store.Chunked.ReleaseMerge(id, epoch)
-		logs.Warn.Printf("chunked upload finalize file failed: id=%s uid=%s err=%v", id, uid, err)
+		logs.Warn.Printf("chunked upload finalize file failed: id=%s uid=%s err=%v", id, uid, withoutPath(err))
 		writeChunkedJSON(wrt, ErrUnknown("", "", now))
 		return
 	}

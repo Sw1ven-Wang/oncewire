@@ -44,7 +44,7 @@ function lab({chunk = MB} = {}) {
         const spec = JSON.parse(body);
         let session = [...s.sessions.values()].find(x => x.spec.key === spec.key);
         if (!session) s.sessions.set('s' + s.sessions.size, session = {id: 's' + s.sessions.size, spec, parts: new Map()});
-        return {id: session.id, chunk_size: chunk, received: [...session.parts.keys()].sort((a, b) => a - b)};
+        return {id: session.id, state: session.state || 'uploading', url: session.url, chunk_size: chunk, received: [...session.parts.keys()].sort((a, b) => a - b)};
       }
       const session = s.sessions.get(id);
       if (!session) throw new TransferError(404);

@@ -131,6 +131,19 @@ func (fh *fshandler) WriteChunk(uploadID string, chunkIdx int, expectedSize, max
 	return gotSHA, nil
 }
 
+// RemoveChunkFile removes a specific content-addressed chunk file.
+func (fh *fshandler) RemoveChunkFile(uploadID string, chunkIdx int, sha256Hex string) error {
+	dir, err := fh.sessionDir(uploadID)
+	if err != nil {
+		return err
+	}
+	fname, err := chunkFileName(chunkIdx, sha256Hex)
+	if err != nil {
+		return err
+	}
+	return os.Remove(filepath.Join(dir, fname))
+}
+
 // headCaptureWriter records up to the first 512 bytes written through it.
 type headCaptureWriter struct {
 	buf []byte
@@ -187,6 +200,9 @@ func (fh *fshandler) MergeChunks(uploadID string, mergeEpoch int, parts []types.
 			return "", nil, err
 		}
 		f, err := os.Open(filepath.Join(dir, fname))
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil, &media.ChunkLostError{Index: part.ChunkIdx}
+		}
 		if err != nil {
 			return "", nil, err
 		}
@@ -199,11 +215,15 @@ func (fh *fshandler) MergeChunks(uploadID string, mergeEpoch int, parts []types.
 			return "", nil, closeErr
 		}
 		if n != part.Size {
-			return "", nil, fmt.Errorf("chunk %d size mismatch on disk: got %d want %d", part.ChunkIdx, n, part.Size)
+			return "", nil, &media.ChunkLostError{Index: part.ChunkIdx}
 		}
 		total += n
 	}
 
+	// The chunks are deleted afterwards.
+	if err := outFile.Sync(); err != nil {
+		return "", nil, err
+	}
 	if err := outFile.Close(); err != nil {
 		return "", nil, err
 	}

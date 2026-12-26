@@ -17,6 +17,7 @@ type ChunkedPersistenceInterface interface {
 	FinishMerge(id string, epoch int, fd *types.FileDef, fileURL string) (*types.ChunkedUpload, error)
 	ReleaseMerge(id string, epoch int) error
 	FailMerge(id string, epoch int) error
+	DropPart(id string, epoch, chunkIdx int) error
 	Cancel(id string, uid types.Uid) (*types.ChunkedUpload, error)
 	GC(now time.Time, rowRetention time.Duration, limit int) (*types.ChunkedGCResult, error)
 	InspectSession(id string) (*types.ChunkedUpload, []types.ChunkPart, error)
@@ -88,6 +89,13 @@ func (chunkedMapper) FailMerge(id string, epoch int) error {
 		return types.ErrUnsupported
 	}
 	return adp.ChunkedFailMerge(id, epoch)
+}
+
+func (chunkedMapper) DropPart(id string, epoch, chunkIdx int) error {
+	if adp == nil {
+		return types.ErrUnsupported
+	}
+	return adp.ChunkedDropPart(id, epoch, chunkIdx)
 }
 
 func (chunkedMapper) Cancel(id string, uid types.Uid) (*types.ChunkedUpload, error) {

@@ -63,6 +63,9 @@ const topicWriteQuery = `SELECT EXISTS(
 const selectChunkUploadCols = `id, userid, clientkey, topic, name, mimetype, size, chunksize, chunks, sha256,
 	state, fileid, fileurl, mergeepoch, mergeuntil, createdat, updatedat, expiresat`
 
+// An unfinished upload may be replaced by a new one after this time without activity.
+const chunkedIdle = 10 * time.Minute
+
 type chunkRowScanner interface {
 	Scan(dest ...any) error
 }
@@ -191,6 +194,9 @@ func (a *adapter) ChunkedCreate(u *t.ChunkedUpload, quota t.ChunkedQuota) (*t.Ch
 			existing.SHA256 != u.SHA256 {
 			return nil, false, t.ErrChunkedConflict
 		}
+		if err := expireUnused(ctx, tx, existing); err != nil {
+			return nil, false, err
+		}
 		existing.Received, err = loadChunkReceived(ctx, tx, existing.Id)
 		if err != nil {
 			return nil, false, err
@@ -211,11 +217,28 @@ func (a *adapter) ChunkedCreate(u *t.ChunkedUpload, quota t.ChunkedQuota) (*t.Ch
 			userID, t.ChunkedStateUploading, t.ChunkedStateMerging, now).Scan(&count, &totalBytes); err != nil {
 			return nil, false, err
 		}
-		if quota.MaxSessionsPerUser > 0 && count >= quota.MaxSessionsPerUser {
-			return nil, false, t.ErrChunkedQuotaExceeded
+		full := func() bool {
+			return (quota.MaxSessionsPerUser > 0 && count >= quota.MaxSessionsPerUser) ||
+				(quota.MaxBytesPerUser > 0 && totalBytes+u.Size > quota.MaxBytesPerUser)
 		}
-		if quota.MaxBytesPerUser > 0 && totalBytes+u.Size > quota.MaxBytesPerUser {
-			return nil, false, t.ErrChunkedQuotaExceeded
+		// Closed tabs and logouts leave sessions which the user cannot see or
+		// cancel. The oldest idle ones give way to the new upload.
+		for full() {
+			var id string
+			var size int64
+			err := tx.QueryRowContext(ctx, `SELECT id, size FROM chunkuploads WHERE userid=? AND state=? AND expiresat > ? AND updatedat < ?
+				ORDER BY updatedat LIMIT 1 FOR UPDATE`, userID, t.ChunkedStateUploading, now, now.Add(-chunkedIdle)).Scan(&id, &size)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, false, t.ErrChunkedQuotaExceeded
+			} else if err != nil {
+				return nil, false, err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE chunkuploads SET state=?, mergeepoch=mergeepoch+1, updatedat=? WHERE id=?",
+				t.ChunkedStateExpired, now, id); err != nil {
+				return nil, false, err
+			}
+			count--
+			totalBytes -= size
 		}
 	}
 
@@ -262,6 +285,9 @@ func (a *adapter) ChunkedGet(id string, uid t.Uid) (*t.ChunkedUpload, error) {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, t.ErrNotFound
 		}
+		return nil, err
+	}
+	if err := expireUnused(ctx, a.db, u); err != nil {
 		return nil, err
 	}
 	u.Received, err = loadChunkReceived(ctx, a.db, u.Id)
@@ -363,6 +389,9 @@ func (a *adapter) ChunkedClaimMerge(id string, uid t.Uid, leaseDuration time.Dur
 	}
 	if u.UserId != uid {
 		return nil, t.ErrNotFound
+	}
+	if err := expireUnused(ctx, tx, u); err != nil {
+		return nil, err
 	}
 
 	now := t.TimeNow()
@@ -527,6 +556,48 @@ func (a *adapter) ChunkedFailMerge(id string, epoch int) error {
 		"UPDATE chunkuploads SET state=?, mergeuntil=NULL, updatedat=? WHERE id=? AND state=? AND mergeepoch=?",
 		t.ChunkedStateFailed, t.TimeNow(), id, t.ChunkedStateMerging, epoch)
 	return err
+}
+
+// ChunkedDropPart forgets a chunk whose file is lost and lets the session receive it again.
+func (a *adapter) ChunkedDropPart(id string, epoch, chunkIdx int) error {
+	ctx, cancel := a.getContextForTx()
+	if cancel != nil {
+		defer cancel()
+	}
+	tx, err := a.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		"UPDATE chunkuploads SET state=?, mergeuntil=NULL, updatedat=? WHERE id=? AND state=? AND mergeepoch=?",
+		t.ChunkedStateUploading, t.TimeNow(), id, t.ChunkedStateMerging, epoch)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return t.ErrChunkedMergeFenceLost
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM chunkparts WHERE uploadid=? AND chunkidx=?", id, chunkIdx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// expireUnused marks a completed session as expired if its file has been
+// collected in the meantime because no message refers to it.
+func expireUnused(ctx context.Context, q messageQueryer, u *t.ChunkedUpload) error {
+	if u.State != t.ChunkedStateCompleted {
+		return nil
+	}
+	var exists bool
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM fileuploads WHERE id=?)", store.DecodeUid(u.FileId)).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		u.State = t.ChunkedStateExpired
+	}
+	return nil
 }
 
 // ChunkedCancel cancels an unfinished session; completed sessions return ErrChunkedConflict.

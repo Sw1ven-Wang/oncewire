@@ -53,9 +53,9 @@ type staticTokenAuth struct {
 	tokens map[string]types.Uid
 }
 
-func (a *staticTokenAuth) Init(json.RawMessage, string) error                       { return nil }
-func (a *staticTokenAuth) IsInitialized() bool                                      { return true }
-func (a *staticTokenAuth) AddRecord(*auth.Rec, []byte, string) (*auth.Rec, error)   { return nil, nil }
+func (a *staticTokenAuth) Init(json.RawMessage, string) error                        { return nil }
+func (a *staticTokenAuth) IsInitialized() bool                                       { return true }
+func (a *staticTokenAuth) AddRecord(*auth.Rec, []byte, string) (*auth.Rec, error)    { return nil, nil }
 func (a *staticTokenAuth) UpdateRecord(*auth.Rec, []byte, string) (*auth.Rec, error) { return nil, nil }
 func (a *staticTokenAuth) Authenticate(secret []byte, _ string) (*auth.Rec, []byte, error) {
 	if uid, ok := a.tokens[string(secret)]; ok {
@@ -63,12 +63,14 @@ func (a *staticTokenAuth) Authenticate(secret []byte, _ string) (*auth.Rec, []by
 	}
 	return nil, nil, types.ErrFailed
 }
-func (a *staticTokenAuth) AsTag(string) string                          { return "" }
-func (a *staticTokenAuth) GenSecret(*auth.Rec) ([]byte, time.Time, error) { return nil, time.Time{}, nil }
-func (a *staticTokenAuth) IsUnique([]byte, string) (bool, error)        { return true, nil }
-func (a *staticTokenAuth) DelRecords(types.Uid) error                   { return nil }
-func (a *staticTokenAuth) RestrictedTags() ([]string, error)            { return nil, nil }
-func (a *staticTokenAuth) GetRealName() string                          { return "testtoken" }
+func (a *staticTokenAuth) AsTag(string) string { return "" }
+func (a *staticTokenAuth) GenSecret(*auth.Rec) ([]byte, time.Time, error) {
+	return nil, time.Time{}, nil
+}
+func (a *staticTokenAuth) IsUnique([]byte, string) (bool, error) { return true, nil }
+func (a *staticTokenAuth) DelRecords(types.Uid) error            { return nil }
+func (a *staticTokenAuth) RestrictedTags() ([]string, error)     { return nil, nil }
+func (a *staticTokenAuth) GetRealName() string                   { return "testtoken" }
 func (a *staticTokenAuth) GetResetParams(types.Uid) (map[string]any, error) {
 	return nil, nil
 }
