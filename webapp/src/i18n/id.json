@@ -2130,5 +2130,11 @@
     "defaultMessage": "Upload interrupted. Select the file again after reload.",
     "missing": true,
     "obsolete": false
+  },
+  "upload_budget": {
+    "translation": "",
+    "defaultMessage": "Pending and failed uploads are limited to 64 MiB in total. Retry or cancel a file before sending another.",
+    "missing": true,
+    "obsolete": false
   }
 }

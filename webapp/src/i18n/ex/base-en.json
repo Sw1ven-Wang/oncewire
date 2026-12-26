@@ -1175,6 +1175,9 @@
     "defaultMessage": "Update available.",
     "description": "Message shown when an app update is available."
   },
+  "upload_budget": {
+    "defaultMessage": "Pending and failed uploads are limited to 64 MiB in total. Retry or cancel a file before sending another."
+  },
   "upload_failed": {
     "defaultMessage": "Upload failed"
   },

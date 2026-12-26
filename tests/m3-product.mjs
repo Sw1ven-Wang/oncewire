@@ -168,6 +168,7 @@ async function setup(account) {
         p.evaluate(() => { window.imagePublished = true; });
       }
       const {set} = JSON.parse(raw);
+      if (pub) account.lastPub = pub;
       if (set?.sub?.user && account.rejectInvite) {
         return socket.send(JSON.stringify({ctrl: {id: set.id, code: 403, text: 'permission denied'}}));
       }
@@ -257,6 +258,11 @@ try {
   await c.getByLabel('新建会话').waitFor();
   await a.getByText(/暂无会话/).waitFor();
   log('登录、空列表、首次订阅断线与刷新恢复');
+  await c.evaluate(uid => {location.hash = '#/' + uid;}, bob.client.uid);
+  await c.locator('#send-message-input').waitFor();
+  await paint(c);
+  check(!carol.peerSubs?.some(s => s.topic === bob.client.uid), 'N3 直接网址只预览');
+  await c.evaluate(() => {location.hash = '';});
   for (const friend of [bob, carol]) {
     await press(a.getByLabel('新建会话'));
     await a.fill('input.search', friend.login);
@@ -333,6 +339,46 @@ try {
   await a.getByText('今天', {exact: true}).waitFor();
   await shot(a, 'group');
   log('建群、邀请、三人群聊和日期');
+  await open(a, bob.name);
+  const secret = '不要转发这份私密草稿';
+  await a.fill('#send-message-input', secret);
+  await open(a, title);
+  await press(row(a, '午休前').getByLabel('消息菜单'));
+  await press(a.getByText('重定向', {exact: true}));
+  await press(a.locator('.forward-dialog [data-testid=contact]').filter({hasText: bob.name}));
+  await a.locator('#reply-quote-preview').waitFor();
+  alice.lastPub = null;
+  await press(a.locator('#topic-view [aria-label=发送消息]'));
+  await a.locator('#send-message-input').waitFor();
+  await paint(a);
+  await open(b, alice.name);
+  await row(b, '午休前').waitFor();
+  assert.equal(await row(b, secret).count(), 0);
+  await open(b, title);
+  check(alice.lastPub?.head?.forwarded && !alice.lastPub.head.reply &&
+    alice.lastPub.content.txt.includes('午休前') && !JSON.stringify(alice.lastPub).includes(secret) &&
+    await a.inputValue('#send-message-input') === secret, 'N1 转发不夹带或清除目标草稿');
+  await press(row(a, '稍后一起核对').getByLabel('消息菜单'));
+  await press(a.getByText('编辑', {exact: true}));
+  await a.locator('#reply-quote-preview').waitFor();
+  await a.fill('#send-message-input', '修改中的文字');
+  await choose(a, '编辑预览.txt');
+  await press(a.locator('#preview-caption-panel [aria-label=关闭]'));
+  check(await a.inputValue('#send-message-input') === '修改中的文字', 'N5 预览保留编辑文本');
+  await press(a.locator('#reply-quote-preview .cancel a'));
+  check(await a.inputValue('#send-message-input') === secret, 'N4 取消编辑恢复独立草稿');
+  await a.fill('#send-message-input', '已完成可发送的内容');
+  await open(a, title);
+  await open(a, bob.name);
+  await a.locator('#send-message-input').press('Enter');
+  await row(a, '已完成可发送的内容').waitFor();
+  await press(row(a, '稍后一起核对').getByLabel('消息菜单'));
+  await press(a.getByText('编辑', {exact: true}));
+  await a.locator('#reply-quote-preview').waitFor();
+  await open(a, title);
+  await open(a, bob.name);
+  check(await a.inputValue('#send-message-input') === '', 'N4 已入箱草稿在切换编辑后不再出现');
+  await open(a, title);
   bob.offline = true;
   bob.cut();
   await b.locator('.info-box.warning').waitFor();

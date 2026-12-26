@@ -45,3 +45,33 @@ test('removal consumes a retry once and logout ignores late failures', () => {
   expect(current.drafts.size).toBe(0);
   expect(new ComposerSession('one', 'alice', jest.fn()).failures).toEqual([]);
 });
+
+test('N7 pending uploads reserve the same 64 MiB budget across chats and never evict a failure', () => {
+  const s = new ComposerSession('one', 'alice', jest.fn());
+  const upload = {};
+  s.track(upload, 'a', 'one', jest.fn(), 64 * 1024 * 1024);
+  expect(s.track({}, 'b', 'two', jest.fn(), 1)).toBe(false);
+  upload.finishUpload(true);
+  expect(s.track({}, 'b', 'two', jest.fn(), 1)).toBe(false);
+  expect(s.failures.map(f => f.name)).toEqual(['one']);
+  s.remove(s.failures[0]);
+  expect(s.track({}, 'b', 'two', jest.fn(), 1)).toBe(true);
+});
+
+test('N2 retry resolves the replacement topic and keeps failure until a new attempt takes over', () => {
+  const s = new ComposerSession('one', 'alice', jest.fn());
+  const upload = {}, retry = jest.fn();
+  s.track(upload, 'usrB', 'file', retry, 1);
+  upload.finishUpload(true);
+  const topic = {name: 'usrB'};
+  const view = {props: {tinode: {cacheGetTopic: () => topic}}};
+  const entry = s.failures[0];
+  s.retry(entry, view);
+  expect(retry).toHaveBeenCalledWith(view, topic, entry);
+  expect(s.failures).toEqual([entry]);
+  const replacement = {};
+  s.track(replacement, 'usrB', 'file', retry, 1, entry);
+  expect(s.failures).toEqual([]);
+  replacement.finishUpload(true);
+  expect(s.failures).toHaveLength(1);
+});

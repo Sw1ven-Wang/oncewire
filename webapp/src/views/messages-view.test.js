@@ -54,3 +54,28 @@ test('retrying a reply never borrows the current edit or destination', async () 
   await MessagesView.prototype.sendMessage.call(view, {txt: 'file'}, null, null, context);
   expect(sendMessage).toHaveBeenCalledWith(expect.anything(), null, null, {reply: '3'}, topic);
 });
+
+test.each(['AU', 'IM', 'EX'])('an attachment (%s) cannot include the active edit or ordinary draft', async tp => {
+  const topic = {name: 'grpA'};
+  const sendMessage = jest.fn().mockResolvedValue(true);
+  const view = {
+    state: {topic: topic.name, reply: {editing: true, seq: 5}, contentToEdit: 'editing'},
+    props: {tinode: {cacheGetTopic: () => topic}, sendMessage,
+      composer: {drafts: new Map([[topic.name, {text: 'secret'}]])}}
+  };
+  const content = {txt: ' ', ent: [{tp}]};
+  const context = MessagesView.prototype.attachmentContext.call(view);
+  await MessagesView.prototype.sendMessage.call(view, content, null, null, context);
+  expect(sendMessage).toHaveBeenCalledWith(content, null, null, undefined, topic);
+  expect(view.props.composer.drafts.get(topic.name).text).toBe('secret');
+});
+
+test.each(['_deleted', '_revoked'])('N2 early exit after %s restores the upload failure', async flag => {
+  const topic = {name: 'usrB', [flag]: true};
+  const uploader = {finishUpload: jest.fn()};
+  const view = {state: {}, props: {sendMessage: jest.fn()}};
+  const saved = await MessagesView.prototype.sendMessage.call(view, {}, Promise.resolve(), uploader, {topic});
+  expect(saved).toBe(false);
+  expect(view.props.sendMessage).not.toHaveBeenCalled();
+  expect(uploader.finishUpload).toHaveBeenCalledWith(true);
+});

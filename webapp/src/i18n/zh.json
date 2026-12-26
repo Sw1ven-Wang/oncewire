@@ -2130,5 +2130,11 @@
     "defaultMessage": "Could not update members {names}. Check permissions and connection, then retry.",
     "missing": false,
     "obsolete": false
+  },
+  "upload_budget": {
+    "translation": "上传中和失败的附件合计不能超过 64 MiB。请先重试或取消部分附件，再发送新文件。",
+    "defaultMessage": "Pending and failed uploads are limited to 64 MiB in total. Retry or cancel a file before sending another.",
+    "missing": false,
+    "obsolete": false
   }
 }

@@ -129,8 +129,9 @@ export default class Outbox {
 
   onTerm(name) {
     const needed = () => !this.revoked.has(name) && this.active() && this.client.isAuthenticated() &&
-      (name === 'me' || this.selectedTopic() === name || [...this.entries.values()].some(e =>
-        e.row.topic === name && !e.row.failed && !e.removed));
+      (name === 'me' || (this.selectedTopic() === name && !this.client.cacheGetTopic(name)?._previewPeer) ||
+        [...this.entries.values()].some(e =>
+          e.row.topic === name && !e.row.failed && !e.removed));
     if (!needed() || this.recoveries.has(name)) {
       return;
     }
@@ -172,7 +173,13 @@ export default class Outbox {
             retry(attempt + 1);
           } else {
             this.recoveries.delete(name);
-            this.sync?.unavailable(topic, err);
+            if (topic._previewPeer && (err.code === 403 || err.code === 404)) {
+              const pending = [...this.entries.values()].filter(e =>
+                e.row.topic === name && !e.removed && !e.row.failed && !e.flight);
+              await Promise.all(pending.map(e => this.recordFailure(e, err))).catch(this.report);
+            } else {
+              this.sync?.unavailable(topic, err);
+            }
           }
         }
         return;
@@ -392,20 +399,25 @@ export default class Outbox {
         }
         this.sync?.request(topic, true);
       }
-      draft._failed = true;
-      draft._fatal = definiteFailure(err);
-      draft._reupload = err.code === 422 && err.params?.what === 'attachment';
-      topic.onData?.();
-      await update(row, current => {
-        if (current.attempts !== row.attempts) {
-          return false;
-        }
-        current.failed = row.failed = draft._fatal;
-        current.reupload = row.reupload = draft._reupload;
-        current.until = row.until = 0;
-        return true;
-      });
-      this.schedule(entry);
+      return this.recordFailure(entry, err);
     }
+  }
+
+  async recordFailure(entry, err) {
+    const {draft, row, topic} = entry;
+    draft._failed = true;
+    draft._fatal = definiteFailure(err);
+    draft._reupload = err.code === 422 && err.params?.what === 'attachment';
+    topic.onData?.();
+    await update(row, current => {
+      if (current.attempts !== row.attempts) {
+        return false;
+      }
+      current.failed = row.failed = draft._fatal;
+      current.reupload = row.reupload = draft._reupload;
+      current.until = row.until = 0;
+      return true;
+    });
+    this.schedule(entry);
   }
 }

@@ -60,13 +60,20 @@ const messages = defineMessages({
   },
 });
 
+// Edits live only as long as the corresponding reply object. Captions in
+// preview dialogs have no composer and never inherit chat text.
+function inputText({composer, topicName, reply, initMessage, draft}) {
+  if (reply?.editing) return composer?.edits.get(reply) ?? initMessage ?? '';
+  return composer?.drafts.get(topicName)?.text || draft || '';
+}
+
 class SendMessage extends React.PureComponent {
   constructor(props) {
     super(props);
 
     this.state = {
       quote: null,
-      message: props.draft || '',
+      message: inputText(props),
       audioRec: false,
       audioAvailable: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
     };
@@ -88,7 +95,12 @@ class SendMessage extends React.PureComponent {
     this.formatReply = this.formatReply.bind(this);
   }
 
+  committed = topic => {
+    if (topic === this.props.topicName && !this.props.reply?.editing) this.setState({message: ''});
+  };
+
   componentDidMount() {
+    if (this.props.composer) this.props.composer.onCommit = this.committed;
     if (this.messageEditArea) {
       this.messageEditArea.addEventListener('paste', this.handlePasteEvent, false);
       if (window.getComputedStyle(this.messageEditArea).getPropertyValue('transition-property') == 'all') {
@@ -101,7 +113,7 @@ class SendMessage extends React.PureComponent {
   }
 
   componentWillUnmount() {
-    if (!this.props.reply?.editing) this.props.onSaveDraft?.(this.props.topicName, this.state.message);
+    if (this.props.composer?.onCommit === this.committed) this.props.composer.onCommit = null;
     if (this.messageEditArea) {
       this.messageEditArea.removeEventListener('paste', this.handlePasteEvent, false);
     }
@@ -120,11 +132,11 @@ class SendMessage extends React.PureComponent {
     }
 
     if (prevProps.topicName != this.props.topicName) {
-      if (!prevProps.reply?.editing) prevProps.onSaveDraft?.(prevProps.topicName, this.state.message);
-      this.setState({message: this.props.initMessage || this.props.draft || '', audioRec: false, quote: null});
-    } else if (prevProps.initMessage != this.props.initMessage) {
-      const msg = this.props.initMessage || '';
+      this.setState({message: inputText(this.props), audioRec: false, quote: null});
+    } else if (prevProps.reply !== this.props.reply && (prevProps.reply?.editing || this.props.reply?.editing)) {
+      const msg = inputText(this.props);
       this.setState({message: msg}, _ => {
+        if (!this.messageEditArea) return;
         // If there is text, scroll to bottom and set caret to the end.
         this.messageEditArea.scrollTop = this.messageEditArea.scrollHeight;
         this.messageEditArea.setSelectionRange(msg.length, msg.length);
@@ -187,16 +199,22 @@ class SendMessage extends React.PureComponent {
 
   async handleSend(e) {
     e.preventDefault();
-    const message = this.state.message.trim();
+    const message = this.props.noInput ? '' : this.state.message.trim();
     if (!this.submitting && (message || this.props.acceptBlank || this.props.noInput)) {
+      const {topicName: topic, composer, noInput, reply} = this.props;
+      const draft = composer?.drafts.get(topic);
       const input = this.state.message;
-      const topic = this.props.topicName;
       // React state may be batched. Lock synchronously across the durable write,
       // including a forward with an empty input.
       this.submitting = true;
       try {
         const saved = await this.props.onSendMessage(message);
-        if (saved !== false && topic === this.props.topicName && input === this.state.message) {
+        // Compare by identity: the same words may have been typed again
+        // while IndexedDB was committing, even in a remounted editor.
+        if (saved === true && !noInput && !reply?.editing && draft && composer.drafts.get(topic) === draft) {
+          composer.drafts.delete(topic);
+          composer.onCommit?.(topic);
+        } else if (!composer && !noInput && saved !== false && input === this.state.message) {
           this.setState({message: ''});
         }
       } finally {
@@ -237,7 +255,14 @@ class SendMessage extends React.PureComponent {
   }
 
   handleMessageTyping(e) {
-    this.setState({message: e.target.value});
+    const {composer, topicName, reply} = this.props;
+    const text = e.target.value;
+    if (composer && !composer.closed) {
+      if (reply?.editing) composer.edits.set(reply, text);
+      else if (text) composer.drafts.set(topicName, {text});
+      else composer.drafts.delete(topicName);
+    }
+    this.setState({message: text});
     if (this.props.onKeyPress) {
       const now = new Date().getTime();
       if (now - this.keypressTimestamp > KEYPRESS_DELAY) {

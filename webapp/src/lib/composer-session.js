@@ -1,6 +1,9 @@
 // One instance per account. Only peer previews and upload reminders survive
 // a tab reload. File bytes, retry callbacks and typed text stay in memory.
+const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
+
 export default class ComposerSession {
+  edits = new WeakMap();
   drafts = new Map();
   uploads = new Set();
   previews = new Map();
@@ -36,11 +39,27 @@ export default class ComposerSession {
     }
   }
 
-  track(uploader, topic, name, retry) {
-    if (this.closed) return;
-    const entry = {topic, name, retry};
+  retry(entry, view) {
+    if (!this.uploads.has(entry) || !entry.failed || !entry.retry) return;
+    const topic = view.props.tinode.cacheGetTopic(entry.topic);
+    if (!topic || topic._deleted || topic._revoked) return;
+    entry.retry(view, topic, entry);
+  }
+
+  // Reserve bytes before upload so simultaneous failures cannot overflow
+  // the account budget. A retry transfers its reservation atomically.
+  track(uploader, topic, name, retry, size = 0, previous) {
+    if (this.closed || (previous && !this.uploads.has(previous))) return false;
+    let total = size;
+    for (const item of this.uploads) {
+      if (item !== previous) total += item.size || 0;
+    }
+    if (total > MAX_UPLOAD_BYTES) return false;
+    if (previous) this.uploads.delete(previous);
+    const entry = {topic, name, retry, size};
     this.uploads.add(entry);
     this.save();
+    if (previous) this.changed(this.failures);
     uploader.finishUpload = failed => {
       if (!this.uploads.has(entry)) return;
       if (failed) {
@@ -50,6 +69,7 @@ export default class ComposerSession {
         this.remove(entry);
       }
     };
+    return true;
   }
 
   remove(entry) {
@@ -62,6 +82,8 @@ export default class ComposerSession {
   close() {
     this.closed = true;
     this.drafts.clear();
+    this.edits = new WeakMap();
+    this.onCommit = null;
     this.uploads.clear();
     this.previews.clear();
     this.save();

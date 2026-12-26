@@ -304,3 +304,31 @@ test('revocation stops pending retries and persists a copyable failure', async (
   expect(first(next.box).draft._retry).toBeUndefined();
   expect(first(next.box).draft._fatal).toBe(true);
 });
+
+test.each([403, 404])('N6 rejected first subscription on recovery remains retryable (%i)', async code => {
+  const {box, topic, client} = setup();
+  await box.enqueue(topic, msg, id);
+  const entry = first(box);
+  await entry.flight;
+  topic._previewPeer = true;
+  topic._resetSub();
+  box.sync = {interrupted: jest.fn(), unavailable: jest.fn(), close: jest.fn()};
+  client.subscribe = jest.fn().mockRejectedValue({code});
+  box.onTerm(topic.name);
+  const task = box.recoveries.get(topic.name);
+  await jest.advanceTimersToNextTimerAsync();
+  await task.flight;
+  expect(box.sync.unavailable).not.toHaveBeenCalled();
+  expect(entry.row.failed).toBe(true);
+  expect(entry.draft._fatal).toBe(true);
+  expect(entry.draft._revoked).toBeFalsy();
+});
+
+test('N3 term cannot subscribe a contact preview with no pending message', () => {
+  const {box, topic} = setup();
+  box.selectedTopic = () => topic.name;
+  topic._previewPeer = true;
+  topic._resetSub();
+  box.onTerm(topic.name);
+  expect(box.recoveries.size).toBe(0);
+});
