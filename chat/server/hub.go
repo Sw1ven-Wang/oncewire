@@ -714,14 +714,18 @@ func replyOfflineTopicGetDesc(sess *Session, msg *ClientComMessage) {
 		}
 	}
 
-	sub, err := store.Subs.Get(topic, asUid, false)
+	sub, err := store.Subs.Get(topic, asUid, strings.HasPrefix(topic, "grp"))
 	if err != nil {
 		logs.Warn.Println("replyOfflineTopicGetDesc:", err)
 		sess.queueOut(decodeStoreErrorExplicitTs(err, msg.Id, msg.Original, now, msg.Timestamp, nil))
 		return
 	}
 
-	if sub != nil {
+	if sub != nil && strings.HasPrefix(topic, "grp") && (!sub.ModeGiven.IsJoiner() || !sub.ModeGiven.IsReader()) {
+		sess.queueOut(ErrPermissionDeniedReply(msg, now))
+		return
+	}
+	if sub != nil && sub.DeletedAt == nil {
 		desc.Private = sub.Private
 		// FIXME: suspended topics should get no AW access.
 		desc.Acs = &MsgAccessMode{
@@ -766,6 +770,10 @@ func replyOfflineTopicGetSub(sess *Session, msg *ClientComMessage) {
 		return
 	}
 
+	if strings.HasPrefix(topicName, "grp") && (!ssub.ModeGiven.IsJoiner() || !ssub.ModeGiven.IsReader()) {
+		sess.queueOut(ErrPermissionDeniedReply(msg, now))
+		return
+	}
 	sub := MsgTopicSub{}
 	if ssub.DeletedAt == nil {
 		sub.UpdatedAt = &ssub.UpdatedAt

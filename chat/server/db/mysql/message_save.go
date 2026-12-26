@@ -147,6 +147,19 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 				continue
 			}
 			seen[fid] = true
+			// A guessed URL must not become readable by attaching it to
+			// another topic. Check after dedup, before creating the new grant.
+			f := store.DecodeUid(t.ParseUid(fid))
+			var allowed bool
+			if err := tx.GetContext(ctx, &allowed, fileAccessQuery, f, userID, f, userID, f, int(t.StateDeleted)); err != nil {
+				return result, err
+			}
+			if !allowed {
+				if key.ID != "" {
+					return result, t.ErrAttachmentMissing
+				}
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, "INSERT INTO filemsglinks(createdat,fileid,msgid) VALUES(?,?,?)",
 				msg.CreatedAt, store.DecodeUid(t.ParseUid(fid)), int64(msg.Uid())); err != nil {
 				var myErr *ms.MySQLError

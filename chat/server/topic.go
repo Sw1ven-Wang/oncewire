@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -178,6 +179,11 @@ type perUserData struct {
 
 	// The user is a channel subscriber.
 	isChan bool
+}
+
+func (p perUserData) canRead() bool {
+	mode := p.modeGiven & p.modeWant
+	return !p.deleted && mode.IsJoiner() && mode.IsReader()
 }
 
 // perSubsData holds user's (on 'me' topic) cache of subscription data
@@ -389,6 +395,10 @@ func (t *Topic) registerSession(msg *ClientComMessage) {
 
 // handleMetaGet handles metadata read requests for a topic.
 func (t *Topic) handleMetaGet(msg *ClientComMessage, asUid types.Uid, asChan bool, authLevel auth.Level) {
+	if t.cat == types.TopicCatGrp && !t.perUser[asUid].canRead() {
+		msg.sess.queueOut(ErrPermissionDeniedReply(msg, types.TimeNow()))
+		return
+	}
 	if msg.MetaWhat&constMsgMetaDesc != 0 {
 		if err := t.replyGetDesc(msg.sess, asUid, asChan, msg.Get.Desc, msg); err != nil {
 			logs.Warn.Printf("topic[%s] meta.Get.Desc failed: %s", t.name, err)
@@ -1132,7 +1142,8 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 	// Anyone is allowed to post to 'sys' topic.
 	if t.cat != types.TopicCatSys {
 		// If it's not 'sys' check write permission.
-		if !(pud.modeWant & pud.modeGiven).IsWriter() {
+		mode := pud.modeWant & pud.modeGiven
+		if pud.deleted || !mode.IsWriter() || (t.cat == types.TopicCatGrp && (!mode.IsJoiner() || !mode.IsReader())) {
 			msg.sess.queueOut(ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp))
 			return false, types.ErrPermissionDenied
 		}
@@ -1159,7 +1170,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		Head:      head,
 		Content:   content,
 	}
-	readBySender := (pud.modeGiven & pud.modeWant).IsReader()
+	readBySender := !store.VisibleUnread() && (pud.modeGiven & pud.modeWant).IsReader()
 	var err error
 	var result types.MessageSaveResult
 	if value, numbered := head[clientMessageIDHeader]; numbered {
@@ -1229,7 +1240,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 	t.lastID = max(t.lastID, outgoing.SeqId)
 	t.touched = msg.Timestamp
 
-	if userFound {
+	if userFound && result.MarkedRead {
 		pud.readID = max(pud.readID, outgoing.SeqId)
 		pud.recvID = max(pud.recvID, outgoing.SeqId)
 		t.perUser[asUid] = pud
@@ -1301,7 +1312,7 @@ func (t *Topic) recoverBroadcasts(through int) bool {
 			}
 			uid := types.ParseUid(m.From)
 			pud, found := t.perUser[uid]
-			read := found && (pud.modeGiven & pud.modeWant).IsReader()
+			read := !store.VisibleUnread() && found && (pud.modeGiven & pud.modeWant).IsReader()
 			if read {
 				pud.readID = max(pud.readID, m.SeqId)
 				pud.recvID = max(pud.recvID, m.SeqId)
@@ -1398,7 +1409,7 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 		return
 	}
 
-	if msg.Note.SeqId > t.lastID {
+	if msg.Note.SeqId > t.lastID || ((msg.Note.What == "read" || msg.Note.What == "recv") && msg.Note.SeqId <= 0) {
 		// Drop bogus read notification
 		return
 	}
@@ -1412,8 +1423,8 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 	asUid := types.ParseUserId(msg.AsUser)
 	pud := t.perUser[asUid]
 	mode := pud.modeGiven & pud.modeWant
-	if pud.deleted {
-		mode = types.ModeInvalid
+	if pud.deleted || (t.cat == types.TopicCatGrp && (!mode.IsJoiner() || !mode.IsReader())) {
+		return
 	}
 
 	switch msg.Note.What {
@@ -1476,12 +1487,33 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 		}
 		if read > 0 {
 			upd["ReadSeqId"] = read
+			if store.VisibleUnread() {
+				upd["RecvSeqId"] = pud.recvID
+			}
 		}
 		if err := store.Subs.Update(topicName, asUid, upd); err != nil {
 			logs.Warn.Printf("topic[%s]: failed to update SeqRead/Recv counter: %v", t.name, err)
 			return
 		}
 
+		// A previous master may have committed a higher value after this
+		// topic was loaded. Never relay the stale receipt in that case.
+		if store.VisibleUnread() {
+			sub, err := store.Subs.Get(topicName, asUid, false)
+			if err != nil || sub == nil {
+				return
+			}
+			pud.readID = max(pud.readID, sub.ReadSeqId)
+			pud.recvID = max(pud.recvID, max(sub.RecvSeqId, pud.readID))
+			if read > 0 {
+				read = pud.readID
+				seq = read
+			} else {
+				recv = pud.recvID
+				seq = recv
+			}
+			t.perUser[asUid] = pud
+		}
 		// Read/recv updated: notify user's other sessions of the change
 		t.presPubMessageCount(asUid, mode, read, recv, msg.sess.sid)
 
@@ -1491,7 +1523,7 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 		}
 
 		// Update cached count of unread messages (not tracking unread messages fror channels).
-		if !asChan {
+		if !asChan && !store.VisibleUnread() {
 			usersUpdateUnread(asUid, unread, true)
 		}
 	}
@@ -1513,7 +1545,7 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 			Topic: msg.Original,
 			From:  msg.AsUser,
 			What:  msg.Note.What,
-			SeqId: msg.Note.SeqId,
+			SeqId: seq,
 		},
 		RcptTo:    msg.RcptTo,
 		AsUser:    msg.AsUser,
@@ -1783,6 +1815,10 @@ func (t *Topic) thisUserSub(sess *Session, pkt *ClientComMessage, asUid types.Ui
 	// (channel readers are not permanently cached).
 	// It could be an actual subscription (IsJoiner() == true) or a ban (IsJoiner() == false).
 	userData, existingSub := t.perUser[asUid]
+	if t.cat == types.TopicCatGrp && existingSub && !userData.deleted && !userData.modeGiven.IsReader() {
+		sess.queueOut(ErrPermissionDeniedReply(pkt, now))
+		return nil, types.ErrPermissionDenied
+	}
 	if !existingSub || userData.deleted {
 		// New subscription or a not yet cached channel reader, either new or existing.
 
@@ -1882,15 +1918,21 @@ func (t *Topic) thisUserSub(sess *Session, pkt *ClientComMessage, asUid types.Ui
 		}
 
 		// Reject new subscription: 'given' permissions have no 'J'.
-		if !userData.modeGiven.IsJoiner() {
+		if !userData.modeGiven.IsJoiner() || (t.cat == types.TopicCatGrp && !userData.modeGiven.IsReader()) {
 			sess.queueOut(ErrPermissionDeniedReply(pkt, now))
 			return nil, errors.New("subscription rejected due to permissions")
 		}
 
+		if sub != nil && store.VisibleUnread() {
+			userData.readID, userData.recvID = sub.ReadSeqId, sub.RecvSeqId
+		}
 		// Undelete.
 		if userData.deleted {
 			userData.deleted = false
-			userData.delID, userData.readID, userData.recvID = 0, 0, 0
+			userData.delID = 0
+			if !store.VisibleUnread() {
+				userData.readID, userData.recvID = 0, 0
+			}
 		}
 
 		if isNullValue(private) {
@@ -2119,7 +2161,7 @@ func (t *Topic) thisUserSub(sess *Session, pkt *ClientComMessage, asUid types.Ui
 		return modeChanged, nil
 	}
 
-	if !userData.modeGiven.IsJoiner() {
+	if !userData.modeGiven.IsJoiner() || (t.cat == types.TopicCatGrp && !userData.modeGiven.IsReader()) {
 		// User was banned
 		sess.queueOut(ErrPermissionDeniedReply(pkt, now))
 		return nil, errors.New("topic access denied; user is banned")
@@ -2222,6 +2264,9 @@ func (t *Topic) anotherUserSub(sess *Session, asUid, target types.Uid, asChan bo
 		if sub != nil {
 			// Existing deleted subscription.
 			modeWant = sub.ModeWant
+			if store.VisibleUnread() {
+				userData.readID, userData.recvID = sub.ReadSeqId, sub.RecvSeqId
+			}
 		} else {
 			// Get user's default access mode to be used as modeWant
 			if user, err := store.Users.Get(target); err != nil {
@@ -2260,6 +2305,8 @@ func (t *Topic) anotherUserSub(sess *Session, asUid, target types.Uid, asChan bo
 
 		userData = perUserData{
 			modeGiven: sub.ModeGiven,
+			readID:    userData.readID,
+			recvID:    userData.recvID,
 			modeWant:  sub.ModeWant,
 			private:   nil,
 		}
@@ -2326,7 +2373,7 @@ func (t *Topic) anotherUserSub(sess *Session, asUid, target types.Uid, asChan bo
 		}
 	}
 
-	if !userData.modeGiven.IsJoiner() {
+	if !userData.modeGiven.IsJoiner() || (t.cat == types.TopicCatGrp && !userData.modeGiven.IsReader()) {
 		// The user is banned from the topic.
 		t.evictUser(target, false, "")
 	}
@@ -2436,6 +2483,13 @@ func (t *Topic) replyGetDesc(sess *Session, asUid types.Uid, _ bool, opts *MsgGe
 			// t.delID <= pud.delID; t.readID <= t.recvID <= t.lastID
 			desc.DelId = max(pud.delID, t.delID)
 			desc.ReadSeqId = pud.readID
+			name := t.name
+			if pud.isChan {
+				name = msg.Original
+			}
+			if counts := store.UnreadByTopic(asUid, name); counts != nil {
+				desc.Unread = counts[name]
+			}
 			desc.RecvSeqId = max(pud.recvID, pud.readID)
 		} else {
 			// Send some sane value of touched.
@@ -2594,7 +2648,7 @@ func (t *Topic) replySetDesc(sess *Session, asUid types.Uid, asChan bool,
 	}
 
 	if len(core) > 0 && msg.Extra != nil && len(msg.Extra.Attachments) > 0 {
-		if err := store.Files.LinkAttachments(t.name, types.ZeroUid, msg.Extra.Attachments); err != nil {
+		if err := store.LinkProfileAttachments(t.name, asUid, msg.Extra.Attachments); err != nil {
 			logs.Warn.Printf("topic[%s] failed to link avatar attachment: %v", t.name, err)
 			// This is not a critical error, continue execution.
 		}
@@ -2810,6 +2864,10 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 	presencer := (userData.modeGiven & userData.modeWant).IsPresencer()
 	sharer := (userData.modeGiven & userData.modeWant).IsSharer()
 
+	var unread map[string]int
+	if t.cat == types.TopicCatMe {
+		unread = store.UnreadByTopic(asUid, "")
+	}
 	for i := range subs {
 		sub := &subs[i]
 		// Indicator if the requester has provided a cut off date for ts of pub & priv updates.
@@ -2864,6 +2922,9 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 						mts.TouchedAt = &touchedAt
 					}
 					mts.SeqId = sub.GetSeqId()
+					if unread != nil && !sub.IsDummy() {
+						mts.Unread = unread[sub.Topic]
+					}
 					mts.DelId = sub.DelId
 				} else if !sub.UpdatedAt.IsZero() {
 					mts.TouchedAt = &sub.UpdatedAt
@@ -3031,8 +3092,11 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 	}
 
 	// Check if the user has permission to read the topic data
+	// A live delivery in the same range cannot substitute for a different
+	// history item. Include the exact sequence list for this request ID.
+	var seqs []any
 	count := 0
-	if userData := t.perUser[asUid]; (userData.modeGiven & userData.modeWant).IsReader() {
+	if t.perUser[asUid].canRead() {
 		// Read messages from DB
 		messages, err := store.Messages.GetAll(t.name, asUid, msgOpts2storeOpts(req))
 		if err != nil {
@@ -3044,9 +3108,11 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 		if messages != nil {
 			count = len(messages)
 			if count > 0 {
+				seqs = make([]any, count)
 				outgoingMessages := make([]*ServerComMessage, count)
 				for i := range messages {
 					mm := &messages[i]
+					seqs[i] = mm.SeqId
 					from := ""
 					if !asChan {
 						// Don't show sender for channel readers
@@ -3063,7 +3129,10 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 						},
 					}
 				}
-				sess.queueOutBatch(outgoingMessages)
+				if !sess.queueOutBatch(outgoingMessages) {
+					sess.queueOut(ErrUnknownReply(msg, now))
+					return errors.New("history queue full")
+				}
 			}
 		}
 	} else {
@@ -3073,10 +3142,10 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 
 	// Inform the requester that all the data has been served.
 	if count == 0 {
-		sess.queueOut(NoContentParamsReply(msg, now, map[string]any{"what": "data"}))
+		sess.queueOut(NoContentParamsReply(msg, now, map[string]any{"what": "data", "count": 0}))
 	} else {
 		sess.queueOut(NoErrDeliveredParams(msg.Id, msg.Original, now,
-			map[string]any{"what": "data", "count": count}))
+			map[string]any{"what": "data", "count": count, "seqs": seqs}))
 	}
 
 	return nil
@@ -3397,7 +3466,7 @@ func (t *Topic) replyGetDel(sess *Session, asUid types.Uid, req *MsgGetOpts, msg
 	}
 
 	// Check if the user has permission to read the topic data and the request is valid.
-	if userData := t.perUser[asUid]; (userData.modeGiven & userData.modeWant).IsReader() {
+	if t.perUser[asUid].canRead() {
 		ranges, delID, err := store.Messages.GetDeleted(t.name, asUid, msgOpts2storeOpts(req))
 		if err != nil {
 			sess.queueOut(ErrUnknownReply(msg, now))
@@ -3649,7 +3718,7 @@ func (t *Topic) replyDelSub(sess *Session, asUid types.Uid, msg *ClientComMessag
 	}
 
 	// Delete user's subscription from the database
-	if err := store.Subs.Delete(t.name, uid); err != nil {
+	if err := store.RemoveMember(t.name, uid); err != nil {
 		if err == types.ErrNotFound {
 			sess.queueOut(InfoNoActionReply(msg, now))
 		} else {
@@ -3810,11 +3879,18 @@ func (t *Topic) evictUser(uid types.Uid, unsub bool, skip string) {
 	msg.SkipSid = skip
 	msg.uid = uid
 	msg.AsUser = uid.UserId()
-	for s := range t.sessions {
-		if pssd, removed := t.remSession(s, uid); pssd != nil {
-			if removed {
-				s.detachSession(t.name)
-			}
+	for s, psd := range t.sessions {
+		if s.isMultiplex() {
+			// The proxy owns the transport. A detach here races the final
+			// notification. Background sessions are absent from muids, so
+			// let each proxy filter its own sessions, even with no online UID.
+			psd.muids = slices.DeleteFunc(psd.muids, func(u types.Uid) bool { return u == uid })
+			t.sessions[s] = psd
+			s.queueOut(msg.copy())
+			continue
+		}
+		if _, removed := t.remSession(s, uid); removed {
+			s.delSub(t.name)
 			if s.sid != skip {
 				s.queueOut(msg)
 			}
