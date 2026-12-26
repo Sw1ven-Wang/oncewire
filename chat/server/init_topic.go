@@ -612,7 +612,7 @@ func initTopicNewGrp(t *Topic, sreg *ClientComMessage, isChan bool) error {
 
 	// Link uploaded avatar to topic.
 	if sreg.Extra != nil && len(sreg.Extra.Attachments) > 0 {
-		if err := store.Files.LinkAttachments(t.name, types.ZeroUid, sreg.Extra.Attachments); err != nil {
+		if err := store.LinkProfileAttachments(t.name, t.owner, sreg.Extra.Attachments); err != nil {
 			logs.Warn.Printf("topic[%s] failed to link avatar attachment: %v", t.name, err)
 			// This is not a critical error, continue execution.
 		}

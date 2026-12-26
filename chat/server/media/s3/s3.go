@@ -30,7 +30,7 @@ import (
 
 const (
 	defaultServeURL     = "/v0/file/s/"
-	defaultCacheControl = "no-cache, must-revalidate"
+	defaultCacheControl = "private, no-cache"
 
 	handlerName = "s3"
 	// Presign GET URLs for this number of seconds.
@@ -94,9 +94,8 @@ func (ah *awshandler) Init(jsconf string) error {
 	if ah.conf.PresignTTL <= 0 {
 		ah.conf.PresignTTL = defaultPresignDuration
 	}
-	if ah.conf.CacheControl == "" {
-		ah.conf.CacheControl = defaultCacheControl
-	}
+	// Private downloads must always be revalidated, including redirected requests.
+	ah.conf.CacheControl = defaultCacheControl
 	if ah.conf.ServeURL == "" {
 		ah.conf.ServeURL = defaultServeURL
 	}
@@ -187,9 +186,9 @@ func (ah *awshandler) Init(jsconf string) error {
 // Headers adds CORS headers and redirects GET and HEAD requests to the AWS server.
 func (ah *awshandler) Headers(method string, url *url.URL, headers http.Header, serve bool) (http.Header, int, error) {
 	// Add CORS headers, if necessary.
-	headers, status := media.CORSHandler(method, headers, ah.corsOrigins, serve)
+	corsHeaders, status := media.CORSHandler(method, headers, ah.corsOrigins, serve)
 	if status != 0 || method == http.MethodPost || method == http.MethodPut {
-		return headers, status, nil
+		return corsHeaders, status, nil
 	}
 
 	fid := ah.GetIdFromUrl(url.String())
@@ -248,16 +247,14 @@ func (ah *awshandler) Headers(method string, url *url.URL, headers http.Header, 
 	}
 
 	if redirURL != "" {
-		// Return presigned URL with 308 Permanent redirect. Let the client cache the response.
-		// The original URL will stop working after a short period of time to prevent use of Tinode
-		// as a free file server.
+		// Reauthorize on the next request to the original URL.
 		return http.Header{
 				"Location":      {redirURL},
 				"ETag":          {`"` + fdef.ETag + `"`},
 				"Content-Type":  {"application/json; charset=utf-8"},
 				"Cache-Control": {ah.conf.CacheControl},
 			},
-			http.StatusPermanentRedirect, nil
+			http.StatusTemporaryRedirect, nil
 	}
 	return nil, 0, nil
 }

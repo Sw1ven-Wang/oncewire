@@ -1156,3 +1156,68 @@ func init() {
 	Files = fileMapper{}
 	PCache = pcacheMapper{}
 }
+
+type unreadByTopic interface {
+	UnreadByTopic(types.Uid, string) (map[string]int, error)
+}
+
+// UnreadByTopic returns nil when the adapter has no visibility-aware count.
+func UnreadByTopic(uid types.Uid, topic string) map[string]int {
+	if a, ok := adp.(unreadByTopic); ok {
+		counts, err := a.UnreadByTopic(uid, topic)
+		if err != nil {
+			logs.Warn.Println("unread by topic:", err)
+			return nil
+		}
+		return counts
+	}
+	return nil
+}
+
+// VisibleUnread indicates that the adapter computes badge counts from visible
+// rows. With this model, publishing does not acknowledge earlier messages.
+func VisibleUnread() bool {
+	_, ok := adp.(unreadByTopic)
+	return ok
+}
+
+// RemoveMember distinguishes an administrative revocation from voluntary leave.
+func RemoveMember(topic string, uid types.Uid) error {
+	if a, ok := adp.(interface{ RemoveMember(string, types.Uid) error }); ok {
+		return a.RemoveMember(topic, uid)
+	}
+	if err := Subs.Update(topic, uid, map[string]any{"ModeGiven": types.ModeNone}); err != nil {
+		return err
+	}
+	return Subs.Delete(topic, uid)
+}
+
+// FileAccessible fails closed. Adapters without reference ACLs can only
+// establish ownership, so they never grant access based on a shared URL.
+func FileAccessible(fid, uid types.Uid) bool {
+	if fid.IsZero() || uid.IsZero() {
+		return false
+	}
+	if a, ok := adp.(interface {
+		FileAccessible(types.Uid, types.Uid) (bool, error)
+	}); ok {
+		allowed, err := a.FileAccessible(fid, uid)
+		if err != nil {
+			logs.Warn.Println("file permission check:", err)
+		}
+		return err == nil && allowed
+	}
+	fd, err := Files.Get(fid.String())
+	return err == nil && fd != nil && fd.User == uid.String()
+}
+
+// LinkProfileAttachments prevents granting public access by copying an
+// inaccessible file URL into a profile or a new topic's avatar.
+func LinkProfileAttachments(topic string, actor types.Uid, urls []string) error {
+	for _, url := range urls {
+		if fid := mediaHandler.GetIdFromUrl(url); !fid.IsZero() && !FileAccessible(fid, actor) {
+			return types.ErrNotFound
+		}
+	}
+	return Files.LinkAttachments(topic, types.ZeroUid, urls)
+}

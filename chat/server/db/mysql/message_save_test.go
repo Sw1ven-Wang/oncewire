@@ -56,7 +56,7 @@ func messageDB(t *testing.T) *adapter {
 	a.db.MustExec("INSERT INTO users(id,createdat,updatedat) VALUES(1,NOW(),NOW())")
 	a.db.MustExec("INSERT INTO topics(name,createdat,updatedat) VALUES('grpRetry',NOW(),NOW())")
 	a.db.MustExec("INSERT INTO subscriptions(topic,userid,createdat,updatedat) VALUES('grpRetry',1,NOW(),NOW())")
-	a.db.MustExec("INSERT INTO fileuploads(id,createdat,updatedat,status,mimetype,size,location) VALUES(2,NOW(),NOW(),1,'text/plain',1,'test')")
+	a.db.MustExec("INSERT INTO fileuploads(id,userid,createdat,updatedat,status,mimetype,size,location) VALUES(2,1,NOW(),NOW(),1,'text/plain',1,'test')")
 	return a
 }
 

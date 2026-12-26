@@ -76,7 +76,7 @@ func (fh *fshandler) Init(jsconf string) error {
 
 // Headers is used for cache management and serving CORS headers.
 func (fh *fshandler) Headers(method string, url *url.URL, headers http.Header, serve bool) (http.Header, int, error) {
-	if method == http.MethodGet {
+	if method == http.MethodGet || method == http.MethodHead {
 
 		fid := fh.GetIdFromUrl(url.String())
 		if fid.IsZero() {
