@@ -277,6 +277,7 @@ export default class Topic {
       if (ctrl.code === 304) {
         // The server retained the attachment but did not execute sub.get.
         this._attached = true;
+        this._resendRead();
         if (getParams) {
           return this.getMeta(getParams).then(() => ctrl).catch(err => {
             if (this._subscribePromise === flight) {
@@ -329,6 +330,7 @@ export default class Topic {
       if (ctrl.params?.acs && this.isCommType()) {
         this._tinode.onTopicAccess?.(this, this.acs);
       }
+      this._resendRead();
       return ctrl;
     }).finally(() => {
       if (this._subscribePromise === flight) {
@@ -1297,15 +1299,8 @@ export default class Topic {
             return;
           }
           // In case the massage was edited, replace timestamp of the version with the original's timestamp.
-          const latest = this.latestMsgVersion(msg.seq) || msg;
-          if (!latest._origTs) {
-            latest._origTs = latest.ts;
-            latest._origSeq = latest.seq;
-            latest.ts = msg.ts;
-            latest.seq = msg.seq;
-          }
           msgs.push({
-            data: latest,
+            data: this.displayMessage(msg.seq, msg),
             idx: i
           });
         }, startIdx, beforeIdx, {});
@@ -1333,6 +1328,31 @@ export default class Topic {
       return this._messages.getAt(idx);
     }
     return undefined;
+  }
+
+  // UI actions target the original row. Never mutate either sorted cache.
+  displayMessage(seq, original = this.findMessage(seq)) {
+    const latest = this.latestMsgVersion(seq);
+    if (!latest) {
+      return original;
+    }
+    return {...latest, _origTs: latest.ts, _origSeq: latest.seq, seq, ts: original?.ts || latest.ts};
+  }
+
+  // Start a disconnected history window without losing unsent local drafts.
+  trimHistoryBefore(low) {
+    this._messages.filter(msg => msg.seq >= low || (msg._deleted && msg.hi > low));
+    this._messageVersions = {};
+    this._minSeq = this._maxSeq = 0;
+    this._messages.forEach(msg => {
+      if (msg.seq < Const.LOCAL_SEQID && !msg._deleted) {
+        this._minSeq ||= msg.seq;
+        this._maxSeq = msg.seq;
+        this._maybeUpdateMessageVersionsCache(msg);
+      }
+    });
+    this._noEarlierMsgs = false;
+    this.onData?.();
   }
 
   _ownClientId(msg) {
@@ -1911,10 +1931,28 @@ export default class Topic {
     this._tinode.onTopicData?.(this);
   }
 
+  // The second, asynchronous response is a count only, never a membership update.
+  _applyCounts(snapshot) {
+    if (this._revoked || this._deleted || this._readDisabled ||
+        (snapshot.read || 0) < (this.read || 0) || (snapshot.seq || 0) < (this.seq || 0)) {
+      return false;
+    }
+    this.seq = snapshot.seq || 0;
+    this.read = snapshot.read || 0;
+    this.unread = snapshot.unread;
+    return true;
+  }
+
   // Process metadata message
   _routeMeta(meta) {
     if (meta.desc) {
-      this._processMetaDesc(meta.desc);
+      if (!meta.id && !meta.desc.acs && Number.isInteger(meta.desc.unread)) {
+        if (this._applyCounts(meta.desc)) {
+          this._tinode.getMeTopic().onSubsUpdated?.([this.name], 1);
+        }
+      } else {
+        this._processMetaDesc(meta.desc);
+      }
     }
     if (meta.sub && meta.sub.length > 0) {
       // subcnt is authoritatively managed by the server via desc; never let
@@ -2049,6 +2087,12 @@ export default class Topic {
       this.onInfo(info);
     }
   }
+  _resendRead(confirmed = this.read || 0) {
+    if (this._attached && !this._revoked && !this._readDisabled && this._reportedRead > confirmed) {
+      this._tinode.note(this.name, 'read', this._reportedRead);
+    }
+  }
+
   // A delayed snapshot must not undo a newer receipt or conversation update.
   _mergeCounters(desc) {
     if ((desc.read || 0) < (this.read || 0) || (desc.seq || 0) < (this.seq || 0)) {
@@ -2059,9 +2103,11 @@ export default class Topic {
         desc[key] = Math.max(this[key] || 0, desc[key]);
       }
     }
-    if (!desc._noForwarding && desc.seq !== undefined && this._attached && !this._revoked &&
-        !this._readDisabled && this._reportedRead > Math.max(desc.read || 0, this.read || 0)) {
-      this._tinode.note(this.name, 'read', this._reportedRead);
+    if (!desc._noForwarding && desc.seq !== undefined) {
+      if (desc.unread === undefined && desc.seq > (this.seq || 0) && desc.seq > (desc.read || 0)) {
+        this.unread = undefined;
+      }
+      this._resendRead(Math.max(desc.read || 0, this.read || 0));
     }
   }
 

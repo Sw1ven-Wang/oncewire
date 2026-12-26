@@ -1152,6 +1152,13 @@ class TinodeWeb extends React.Component {
       .catch(err => this.handleError(err.message, 'err'));
   }
 
+  handleUserOpen(name) {
+    if (name) {
+      this.outbox?.sync.reopen(this.tinode.cacheGetTopic(name));
+    }
+    this.handleTopicSelected(name);
+  }
+
   // User clicked on a topic in the side panel or deleted a topic.
   handleTopicSelected(topicName) {
     // Clear newTopicParams after use.
@@ -1537,7 +1544,7 @@ class TinodeWeb extends React.Component {
   handleStartTopicRequest(topicName, newTopicParams, isChannel) {
     // Check if topic is indeed new. If not, launch it.
     if (topicName && this.tinode.isTopicCached(topicName)) {
-      this.handleTopicSelected(topicName);
+      this.handleUserOpen(topicName);
       return;
     }
 
@@ -2307,7 +2314,7 @@ class TinodeWeb extends React.Component {
             onCredAdd={this.handleCredAdd}
             onCredDelete={this.handleCredDelete}
             onCredConfirm={this.handleCredConfirm}
-            onTopicSelected={this.handleTopicSelected}
+            onTopicSelected={name => this.handleUserOpen(name)}
             onCreateTopic={this.handleStartTopicRequest}
             onLogout={this.handleLogout}
             onDeleteAccount={this.handleDeleteAccount}

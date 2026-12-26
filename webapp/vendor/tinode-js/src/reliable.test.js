@@ -270,3 +270,67 @@ test('lost read is retried until confirmed and peer reads never refresh contacts
   expect(client.note).toHaveBeenCalledTimes(2);
   expect(topic.read).toBe(7);
 });
+
+test('counter-only meta cannot create contacts or change their access or presence', () => {
+  const me = client.getMeTopic();
+  topic.online = true;
+  topic._revoked = true;
+  topic.unread = 0;
+  client.onTopicAccess = jest.fn();
+  me._routeMeta({sub: [{topic: 'grpLeft', seq: 4, read: 0, unread: 4},
+    {topic: topic.name, seq: 5, read: 2, unread: 3}]});
+  expect(client.isTopicCached('grpLeft')).toBe(false);
+  expect(topic.online).toBe(true);
+  expect(topic.unread).toBe(0);
+  expect(client.onTopicAccess).not.toHaveBeenCalled();
+  topic._revoked = false;
+  topic._processMetaDesc({seq: 9, read: 4, unread: 5});
+  topic._routeMeta({desc: {seq: 8, read: 5, unread: 2}});
+  expect(topic.unread).toBe(5);
+  me._routeMeta({sub: [{topic: topic.name, seq: 10, read: 3, unread: 7}]});
+  expect(topic.unread).toBe(5);
+  topic._routeMeta({desc: {seq: 10, read: 5, unread: 4}});
+  expect(topic.unread).toBe(4);
+  expect(topic.online).toBe(true);
+});
+
+test('detached reconciliation defers a lost receipt until next attachment', async () => {
+  client.note = jest.fn();
+  topic.noteRead(6);
+  topic._resetSub();
+  topic._processMetaDesc({seq: 6, read: 1});
+  expect(client.note).toHaveBeenCalledTimes(1);
+  client.subscribe = jest.fn().mockResolvedValue({code: 200, topic: topic.name});
+  await topic.subscribe();
+  expect(client.note).toHaveBeenCalledTimes(2);
+  expect(client.note).toHaveBeenLastCalledWith(topic.name, 'read', 6);
+});
+
+test('render and window trimming retain original action targets and draft retry identity', () => {
+  client.note = jest.fn();
+  topic._routeData({...data, seq: 1, head: {}, content: 'original'});
+  topic._routeData({...data, seq: 2, head: {replace: ':1'}, content: 'edited'});
+  const draft = queue('local');
+  draft._retry = jest.fn();
+  expect(topic.displayMessage(1)).toMatchObject({seq: 1, _origSeq: 2, content: 'edited'});
+  expect(topic.latestMsgVersion(1).seq).toBe(2);
+  expect(messages().map(m => m.seq)).toEqual([1, draft.seq]);
+  topic.trimHistoryBefore(3);
+  expect(topic.findMessage(1)).toBeUndefined();
+  expect(topic.latestMsgVersion(1)).toBeFalsy();
+  expect(topic.getClientMessage('local')).toBe(draft);
+  expect(messages()[0]._retry).toBe(draft._retry);
+});
+
+test('two-step counts update known chats without undoing a read opt-out', () => {
+  const me = client.getMeTopic();
+  topic._readDisabled = true;
+  topic.unread = 1;
+  topic._routeMeta({desc: {seq: 5, read: 0, unread: 5}});
+  expect(topic._readDisabled).toBe(true);
+  expect(topic.unread).toBe(1);
+  topic._readDisabled = false;
+  me._routeMeta({sub: [{topic: topic.name, seq: 5, read: 5, unread: 0}]});
+  expect(topic.unread).toBe(0);
+  expect(topic.read).toBe(5);
+});

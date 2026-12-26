@@ -374,6 +374,82 @@ test('reopening after a long absence bounds the initial fetch even with an older
   topic.unread = 1000;
   await sync.open(topic);
   expect(sync.window(topic).start).toBe(4901);
+  expect(topic.findMessage(1)).toBeUndefined();
   expect(topic.getMeta.mock.calls.filter(([q]) => q.data)).toHaveLength(1);
+  sync.close();
+});
+
+function replace(seq, original, webrtc) {
+  topic._routeData({seq, ts: new Date(seq * 1000), from: 'usrPeer', content: 'v' + seq,
+    head: {replace: ':' + original, webrtc}, topic: topic.name});
+}
+
+test('rendering edited 120 at 150 preserves binary search and cannot hide unread 121–149', async () => {
+  topic.read = 100;
+  win.start = 101;
+  win.syncedTo = 100;
+  for (let i = 101; i <= 200; i++) i === 150 ? replace(i, 120) : push(i);
+  await fill();
+  const cached = topic.findMessage(150);
+  const original = topic.findMessage(120);
+  const rows = [];
+  topic.messages(m => rows.push(m));
+  expect(rows.find(m => m.seq === 120)).toMatchObject({content: 'v150', ts: original.ts, _origSeq: 150});
+  expect(cached).toMatchObject({seq: 150, ts: new Date(150000)});
+  expect(topic.findMessage(121)).toBeDefined();
+  expect(win.displayed(rows.map(m => m.seq).filter(n => n <= 120 || n >= 151))).toBe(120);
+});
+
+test.each([true, false])('successive call or edit replacements never block the tail, call=%s', async call => {
+  push(1);
+  replace(2, 1, call ? 'accepted' : undefined);
+  replace(3, 1, call ? 'finished' : undefined);
+  await fill();
+  expect(win.displayed([])).toBeUndefined();
+  expect(win.displayed([1])).toBe(3);
+  push(4);
+  await fill();
+  expect(win.displayed([4])).toBe(4);
+});
+
+test('editing an unloaded original has no divider and can be read without a visible row', async () => {
+  topic.read = 500;
+  win.start = 501;
+  win.syncedTo = 500;
+  replace(501, 100);
+  await fill();
+  expect(win.firstUnread()).toBeUndefined();
+  expect(win.displayed([])).toBe(501);
+  push(502);
+  await fill();
+  expect(win.firstUnread()).toBe(502);
+});
+
+test('only explicit reopening can attempt one subscription after eviction', async () => {
+  const sync = manager();
+  sync.current = topic;
+  sync.revoke(topic);
+  topic.subscribe = jest.fn().mockRejectedValueOnce({code: 403}).mockImplementation(async () => {
+    topic._attached = true;
+  });
+  topic.getMeta = jest.fn().mockResolvedValue({});
+  await sync.open(topic);
+  expect(topic.subscribe).not.toHaveBeenCalled();
+  await sync.reopen(topic);
+  expect(topic.subscribe).toHaveBeenCalledTimes(1);
+  expect(topic._revoked).toBe(true);
+  await sync.reopen(topic);
+  expect(topic._revoked).toBe(false);
+  expect(sync.revoked.has(topic.name)).toBe(false);
+  expect(sync.outbox.revoked.has(topic.name)).toBe(false);
+  sync.close();
+});
+
+test('late failure from an exited topic cannot revoke its replacement', () => {
+  const sync = manager();
+  sync.left(topic);
+  const next = client.getTopic(topic.name);
+  sync.revoke(topic);
+  expect(sync.revoked.has(next.name)).toBe(false);
   sync.close();
 });
