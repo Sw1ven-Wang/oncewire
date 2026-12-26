@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	ms "github.com/go-sql-driver/mysql"
+	"github.com/tinode/chat/server/logs"
 	"github.com/tinode/chat/server/store"
 	t "github.com/tinode/chat/server/store/types"
 )
@@ -105,7 +106,13 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 	var seq int
 	var state t.ObjState
 	if err := tx.QueryRowContext(ctx, "SELECT seqid,state FROM topics WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq, &state); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return result, t.ErrNotFound
+		}
 		return result, err
+	}
+	if state == t.StateDeleted {
+		return result, t.ErrNotFound
 	}
 	if key.ID != "" {
 		record, err := lookupMessageDedup(ctx, tx, msg.Topic, userID, key.ID)
@@ -115,9 +122,6 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 		if !errors.Is(err, sql.ErrNoRows) {
 			return result, err
 		}
-	}
-	if state == t.StateDeleted {
-		return result, t.ErrNotFound
 	}
 	if key.RejectNew != nil {
 		return result, key.RejectNew
@@ -145,6 +149,14 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 			seen[fid] = true
 			if _, err := tx.ExecContext(ctx, "INSERT INTO filemsglinks(createdat,fileid,msgid) VALUES(?,?,?)",
 				msg.CreatedAt, store.DecodeUid(t.ParseUid(fid)), int64(msg.Uid())); err != nil {
+				var myErr *ms.MySQLError
+				if errors.As(err, &myErr) && myErr.Number == 1452 {
+					if key.ID != "" {
+						return result, t.ErrAttachmentMissing
+					}
+					logs.Warn.Printf("topic[%s]: skipping missing attachment %q", msg.Topic, fid)
+					continue
+				}
 				return result, fmt.Errorf("linking file %q: %w", fid, err)
 			}
 		}
@@ -182,8 +194,20 @@ func (a *adapter) verifyMessageCommit(msg *t.Message, userID int64, key t.Messag
 	}
 	defer db.Close()
 
+	// Wait for the original transaction to commit or roll back before looking
+	// up its message. A consistent read alone can miss a pending commit.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
+	}
+	defer tx.Rollback()
+	var seq int
+	if err := tx.QueryRowContext(ctx, "SELECT seqid FROM topics WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq); err != nil {
+		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
+	}
+
 	if key.ID != "" {
-		record, err := lookupMessageDedup(ctx, db, msg.Topic, userID, key.ID)
+		record, err := lookupMessageDedup(ctx, tx, msg.Topic, userID, key.ID)
 		if err == nil {
 			// The auto-increment ID remains on message tombstones. An identical
 			// competing publish may have the same sequence but a different row ID.
@@ -197,7 +221,7 @@ func (a *adapter) verifyMessageCommit(msg *t.Message, userID int64, key t.Messag
 		}
 	} else {
 		var rowID int64
-		err := db.QueryRowContext(ctx, "SELECT id FROM messages WHERE topic=? AND seqid=?", msg.Topic, msg.SeqId).Scan(&rowID)
+		err := tx.QueryRowContext(ctx, "SELECT id FROM messages WHERE topic=? AND seqid=?", msg.Topic, msg.SeqId).Scan(&rowID)
 		if err == nil && rowID == int64(msg.Uid()) {
 			return result, nil
 		}

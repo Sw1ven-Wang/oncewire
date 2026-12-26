@@ -111,3 +111,21 @@ func TestDeletionRoutingWaitsForGroupInitialization(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyPublishUnknownTopic(t *testing.T) {
+	h := &Hub{topics: &sync.Map{}, routeCli: make(chan *ClientComMessage), shutdown: make(chan chan<- bool)}
+	go h.run()
+	defer func() { done := make(chan bool); h.shutdown <- done; <-done }()
+	multi := &Session{proto: MULTIPLEX, send: make(chan any, 1)}
+	proxy := &Session{proto: PROXY, multi: multi, sid: "remote"}
+	h.routeCli <- &ClientComMessage{Id: "retry", Original: "grpMissing", RcptTo: "grpMissing", Pub: &MsgClientPub{}, sess: proxy}
+	select {
+	case raw := <-multi.send:
+		reply := raw.(*ServerComMessage)
+		if reply.sess != proxy || reply.Ctrl.Id != "retry" || reply.Ctrl.Code != 503 {
+			t.Fatalf("unexpected proxy reply %+v", reply.Ctrl)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing proxy reply")
+	}
+}

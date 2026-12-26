@@ -1218,7 +1218,7 @@ func (a *adapter) UserDelete(uid t.Uid, hard bool) error {
 
 			// Delete subscriptions for all users where the user is the owner of the topic.
 			sql, args, _ := sqlx.In("DELETE FROM subscriptions AS s WHERE topic IN (?)", ownTopics)
-			if _, err = tx.Exec(tx.Rebind(sql), args); err != nil {
+			if _, err = tx.Exec(tx.Rebind(sql), args...); err != nil {
 				return err
 			}
 
@@ -1331,6 +1331,16 @@ func (a *adapter) topicStateForUser(tx *sqlx.Tx, decoded_uid int64, now time.Tim
 
 // UserUpdate updates user object.
 func (a *adapter) UserUpdate(uid t.Uid, update map[string]any) error {
+	for attempt := 1; ; attempt++ {
+		err := a.userUpdateAttempt(uid, update)
+		var myErr *ms.MySQLError
+		if attempt >= 3 || !errors.As(err, &myErr) || myErr.Number != 1213 {
+			return err
+		}
+	}
+}
+
+func (a *adapter) userUpdateAttempt(uid t.Uid, update map[string]any) error {
 	ctx, cancel := a.getContextForTx()
 	if cancel != nil {
 		defer cancel()
@@ -2119,6 +2129,16 @@ func (a *adapter) TopicDelete(topic string, isChan, hard bool) error {
 			tx.Rollback()
 		}
 	}()
+
+	// Match the publish lock order (topic before subscriptions).
+	var id int
+	err = tx.QueryRowContext(ctx, "SELECT id FROM topics WHERE name=? FOR UPDATE", topic).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tx.Rollback()
+	}
+	if err != nil {
+		return err
+	}
 
 	// If the topic is a channel, must try to delete subscriptions under both grpXXX and chnXXX names.
 	args := []any{topic}
@@ -3479,36 +3499,46 @@ func (a *adapter) FileDeleteUnused(olderThan time.Time, limit int) ([]string, er
 	}
 	defer rows.Close()
 
-	var locations []string
-	var ids []any
+	type candidate struct {
+		id       int64
+		location string
+	}
+	var candidates []candidate
 	for rows.Next() {
-		var id int
-		var loc string
-		if err = rows.Scan(&id, &loc); err != nil {
-			break
+		var c candidate
+		if err = rows.Scan(&c.id, &c.location); err != nil {
+			return nil, err
 		}
-		if loc != "" {
-			locations = append(locations, loc)
-		}
-		ids = append(ids, id)
+		candidates = append(candidates, c)
 	}
-	if err == nil {
-		err = rows.Err()
-	}
-
-	if err != nil {
+	if err = rows.Err(); err != nil {
 		return nil, err
 	}
 
-	if len(ids) > 0 {
-		query, ids, _ = sqlx.In("DELETE FROM fileuploads WHERE id IN (?)", ids)
-		_, err = tx.Exec(query, ids...)
+	// The initial snapshot may predate a newly committed link. Use a
+	// locking delete and only remove physical files whose rows were deleted.
+	var locations []string
+	for _, c := range candidates {
+		var res sql.Result
+		res, err = tx.ExecContext(ctx, `DELETE fu FROM fileuploads AS fu
+			LEFT JOIN filemsglinks AS fml ON fml.fileid=fu.id
+			WHERE fu.id=? AND fml.id IS NULL`, c.id)
 		if err != nil {
 			return nil, err
 		}
+		var n int64
+		n, err = res.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 && c.location != "" {
+			locations = append(locations, c.location)
+		}
 	}
-
-	return locations, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return locations, nil
 }
 
 // FileLinkAttachments connects given topic or message to the file record IDs from the list.

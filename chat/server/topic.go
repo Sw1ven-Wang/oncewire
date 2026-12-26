@@ -49,6 +49,8 @@ type Topic struct {
 
 	// Server-side ID of the last data message
 	lastID int
+	// Highest consecutive sequence delivered or intentionally skipped by this master.
+	announcedID int
 	// ID of the deletion operation. Not an ID of the message.
 	delID int
 
@@ -670,6 +672,7 @@ func (t *Topic) handleTopicTermination(sd *shutDown) {
 }
 
 func (t *Topic) runLocal(hub *Hub) {
+	t.announcedID = t.lastID
 	defer close(t.done)
 
 	// Kills topic after a period of inactivity.
@@ -1185,6 +1188,16 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 	case errors.Is(err, errNewCallRejected):
 		msg.sess.queueOut(callRejection)
 		return false, nil
+	case errors.Is(err, types.ErrNotFound):
+		msg.sess.queueOut(ErrTopicNotFound(msg.Id, t.original(asUid), types.TimeNow(), msg.Timestamp))
+		return false, err
+	case errors.Is(err, types.ErrAttachmentMissing):
+		reply := ErrMalformed(msg.Id, t.original(asUid), msg.Timestamp)
+		reply.Ctrl.Code = http.StatusUnprocessableEntity
+		reply.Ctrl.Text = types.ErrAttachmentMissing.Error()
+		reply.Ctrl.Params = map[string]any{"what": "attachment"}
+		msg.sess.queueOut(reply)
+		return false, err
 	case errors.Is(err, types.ErrMessageIDConflict):
 		reply := ErrMalformed(msg.Id, t.original(asUid), msg.Timestamp)
 		reply.Ctrl.Code = http.StatusConflict
@@ -1197,6 +1210,10 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		msg.sess.queueOut(ErrUnknown(msg.Id, t.original(asUid), msg.Timestamp))
 		return false, err
 	case result.Duplicate:
+		if result.Seq > t.lastID {
+			t.lastID = result.Seq
+			t.touched = result.CreatedAt
+		}
 		reply := NoErrAcceptedExplicitTs(msg.Id, t.original(asUid), result.CreatedAt, msg.Timestamp)
 		params := map[string]any{"seq": result.Seq, "dup": true}
 		if result.Deleted {
@@ -1204,30 +1221,37 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		}
 		reply.Ctrl.Params = params
 		msg.sess.queueOut(reply)
+		// A previous recovery may have stalled even beyond this duplicate.
+		t.recoverBroadcasts(t.lastID)
 		return false, nil
 	}
 
-	t.lastID = outgoing.SeqId
+	t.lastID = max(t.lastID, outgoing.SeqId)
 	t.touched = msg.Timestamp
 
 	if userFound {
-		pud.readID = t.lastID
-		pud.recvID = t.lastID
+		pud.readID = max(pud.readID, outgoing.SeqId)
+		pud.recvID = max(pud.recvID, outgoing.SeqId)
 		t.perUser[asUid] = pud
 	}
 
 	if msg.Id != "" && msg.sess != nil {
 		reply := NoErrAccepted(msg.Id, t.original(asUid), msg.Timestamp)
-		reply.Ctrl.Params = map[string]any{"seq": t.lastID}
+		reply.Ctrl.Params = map[string]any{"seq": outgoing.SeqId}
 		msg.sess.queueOut(reply)
 	}
 
+	// Never deliver a later sequence across a failed read. The saved
+	// message itself will be included in the next recovery attempt.
+	if !t.recoverBroadcasts(outgoing.SeqId - 1) {
+		return false, nil
+	}
 	data := &ServerComMessage{
 		Data: &MsgServerData{
 			Topic:     msg.Original,
 			From:      msg.AsUser,
 			Timestamp: msg.Timestamp,
-			SeqId:     t.lastID,
+			SeqId:     outgoing.SeqId,
 			Head:      head,
 			Content:   content,
 		},
@@ -1242,8 +1266,61 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		data.SkipSid = msg.sess.sid
 	}
 
+	t.announceMessage(asUid, data, result.MarkedRead)
+	t.announcedID = outgoing.SeqId
+	return true, nil
+}
+
+// recoverBroadcasts reads bounded sequence windows. GetAll returns newest
+// first and may cap pages below the requested limit. Only an empty page or
+// reaching the lower bound proves the rest of a window contains no live rows.
+func (t *Topic) recoverBroadcasts(through int) bool {
+	const window = 100
+	for t.announcedID < through {
+		since := t.announcedID + 1
+		end := min(through, t.announcedID+window)
+		var pending []types.Message
+		for before := end + 1; before > since; {
+			page, err := store.Messages.GetAll(t.name, types.ZeroUid, &types.QueryOpt{Since: since, Before: before, Limit: window})
+			if err != nil {
+				logs.Warn.Printf("topic[%s]: recovering messages %d..%d: %v", t.name, since, end, err)
+				return false
+			}
+			if len(page) == 0 {
+				break
+			}
+			pending = append(pending, page...)
+			before = page[len(page)-1].SeqId
+		}
+		for i := len(pending) - 1; i >= 0; i-- {
+			m := &pending[i]
+			// Hard-deleted rows are filtered by GetAll. Never revive an
+			// invitation whose call state was not established on this node.
+			if m.Head["webrtc"] != nil && m.Head["replace"] == nil {
+				continue
+			}
+			uid := types.ParseUid(m.From)
+			pud, found := t.perUser[uid]
+			read := found && (pud.modeGiven & pud.modeWant).IsReader()
+			if read {
+				pud.readID = max(pud.readID, m.SeqId)
+				pud.recvID = max(pud.recvID, m.SeqId)
+				t.perUser[uid] = pud
+			}
+			from := uid.UserId()
+			data := &ServerComMessage{Data: &MsgServerData{
+				Topic: t.xoriginal, From: from, Timestamp: m.CreatedAt, SeqId: m.SeqId, Head: m.Head, Content: m.Content,
+			}, RcptTo: t.name, AsUser: from, Timestamp: m.CreatedAt}
+			t.announceMessage(uid, data, read)
+		}
+		t.announcedID = end
+	}
+	return true
+}
+
+func (t *Topic) announceMessage(asUid types.Uid, data *ServerComMessage, markedRead bool) {
 	// Message sent: notify offline 'R' subscrbers on 'me'.
-	t.presSubsOffline("msg", &presParams{seqID: t.lastID, actor: msg.AsUser},
+	t.presSubsOffline("msg", &presParams{seqID: data.Data.SeqId, actor: data.AsUser},
 		&presFilters{filterIn: types.ModeRead}, nilPresFilters, "", true)
 
 	// Tell the plugins that a message was accepted for delivery
@@ -1252,10 +1329,9 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 	t.broadcastToSessions(data)
 
 	// sendPush will update unread message count and send push notification.
-	if pushRcpt := t.pushForData(asUid, data.Data, result.MarkedRead); pushRcpt != nil {
+	if pushRcpt := t.pushForData(asUid, data.Data, markedRead); pushRcpt != nil {
 		sendPush(pushRcpt)
 	}
-	return true, nil
 }
 
 func publishHash(head map[string]any, content any, attachments []string) ([32]byte, error) {

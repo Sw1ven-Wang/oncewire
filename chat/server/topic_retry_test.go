@@ -18,7 +18,7 @@ func TestPublishRetry(t *testing.T) {
 		code int
 	}{
 		{"duplicate", id, 202}, {"deleted", id, 202}, {"multiplex", id, 202}, {"proxy", id, 202},
-		{"conflict", id, 409}, {"denied", id, 403}, {"failure", id, 500},
+		{"conflict", id, 409}, {"denied", id, 403}, {"failure", id, 500}, {"missing attachment", id, 422}, {"deleted topic", id, 404},
 		{"short", "abc", 400}, {"long", strings.Repeat("x", 65), 400}, {"unicode", id + "中", 400}, {"numeric", 123, 400}, {"null", nil, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -30,6 +30,7 @@ func TestPublishRetry(t *testing.T) {
 			defer func() { globals.usersUpdate = previous }()
 			uid := h.uids[0]
 			h.topic.lastID = 9
+			h.topic.announcedID = 9
 			if tc.name == "multiplex" || tc.name == "proxy" {
 				h.sessions[0].proto = MULTIPLEX
 				h.sessions[0].uid = 0
@@ -42,6 +43,12 @@ func TestPublishRetry(t *testing.T) {
 				var err error
 				if tc.code == 409 {
 					err = types.ErrMessageIDConflict
+				}
+				if tc.code == 422 {
+					err = types.ErrAttachmentMissing
+				}
+				if tc.code == 404 {
+					err = types.ErrNotFound
 				}
 				if tc.code == 500 {
 					err = types.ErrInternal
@@ -80,6 +87,9 @@ func TestPublishRetry(t *testing.T) {
 			if (tc.code == 409 || tc.code == 400) && params["what"] != "cmid" {
 				t.Fatal(ctrl)
 			}
+			if tc.code == 422 && params["what"] != "attachment" {
+				t.Fatal(ctrl)
+			}
 			if tc.code == 409 && ctrl.Text != "message id conflict" {
 				t.Fatal(ctrl)
 			}
@@ -91,6 +101,7 @@ func TestPublishDatabaseSequence(t *testing.T) {
 	var h TopicTestHelper
 	h.setUp(t, 2, types.TopicCatP2P, "p2p-test", true)
 	defer h.tearDown()
+	h.mm.EXPECT().GetAll(h.topic.name, types.ZeroUid, gomock.Any()).Return(nil, nil)
 	h.mm.EXPECT().SaveNumbered(gomock.Any(), gomock.Any(), true, gomock.Any()).DoAndReturn(func(m *types.Message, _ []string, _ bool, _ types.MessageDedupKey) (types.MessageSaveResult, error) {
 		m.SeqId = 17
 		return types.MessageSaveResult{MarkedRead: true}, nil
@@ -123,5 +134,102 @@ func TestPublishHash(t *testing.T) {
 	c, err := publishHash(head, map[string]any{"a": 2, "z": 1}, nil)
 	if err != nil || a == c {
 		t.Fatal("attachments must affect hash")
+	}
+}
+
+func TestPublishRecoverGap(t *testing.T) {
+	for _, mode := range []string{"later", "duplicate", "read failure", "pages"} {
+		t.Run(mode, func(t *testing.T) {
+			var h TopicTestHelper
+			h.setUp(t, 3, types.TopicCatGrp, "grpRetry", true)
+			defer h.tearDown()
+			old := globals.usersUpdate
+			globals.usersUpdate = make(chan *UserCacheReq, 10)
+			defer func() { globals.usersUpdate = old }()
+			stamp := types.TimeNow().Add(-time.Hour)
+			makeStored := func(seq int, uid types.Uid) types.Message {
+				return types.Message{ObjHeader: types.ObjHeader{CreatedAt: stamp}, From: uid.String(), SeqId: seq, Content: "old"}
+			}
+			publish := func(i int) {
+				h.topic.handleClientMsg(&ClientComMessage{Id: "retry", Timestamp: types.TimeNow(), Original: h.topic.name, RcptTo: h.topic.name, AsUser: h.uids[i].UserId(), sess: h.sessions[i], Pub: &MsgClientPub{Content: "new", Head: map[string]any{clientMessageIDHeader: "retry-123456789" + h.uids[i].String()}}})
+			}
+			save := func() *gomock.Call { return h.mm.EXPECT().SaveNumbered(gomock.Any(), gomock.Any(), true, gomock.Any()) }
+			read := func() *gomock.Call { return h.mm.EXPECT().GetAll(h.topic.name, types.ZeroUid, gomock.Any()) }
+			dup := types.MessageSaveResult{Duplicate: true, Seq: 1, CreatedAt: stamp}
+			first := makeStored(1, h.uids[0])
+			second := makeStored(2, h.uids[1])
+			save().Return(types.MessageSaveResult{}, types.ErrInternal)
+			publish(0)
+			want := []int{1, 2}
+			switch mode {
+			case "later", "read failure":
+				save().DoAndReturn(func(m *types.Message, _ []string, _ bool, _ types.MessageDedupKey) (types.MessageSaveResult, error) {
+					m.SeqId = 2
+					return types.MessageSaveResult{MarkedRead: true}, nil
+				})
+				if mode == "read failure" {
+					read().Return(nil, types.ErrInternal)
+				} else {
+					read().Return([]types.Message{first}, nil)
+				}
+				publish(1)
+				if mode == "read failure" {
+					if len(globals.usersUpdate) != 0 {
+						t.Error("published across failed read")
+					}
+					read().Return([]types.Message{second, first}, nil)
+				}
+			case "duplicate":
+				want = []int{1}
+				read().Return([]types.Message{first}, nil)
+			case "pages":
+				// The database caps pages below the requested limit and filters tombstones.
+				// Sequence 2 was deleted and 3 is a stale invitation.
+				call := makeStored(3, h.uids[0])
+				call.Head = map[string]any{"webrtc": "started"}
+				want = []int{1, 4}
+				save().Return(types.MessageSaveResult{Duplicate: true, Seq: 4, CreatedAt: stamp}, nil)
+				read().Return([]types.Message{makeStored(4, h.uids[1]), call}, nil)
+				read().DoAndReturn(func(_ string, _ types.Uid, q *types.QueryOpt) ([]types.Message, error) {
+					if q.Before != 3 || q.Since != 1 {
+						t.Errorf("wrong page %+v", q)
+					}
+					return []types.Message{first}, nil
+				})
+				publish(1)
+			}
+			save().Return(dup, nil)
+			publish(0)
+			h.finish()
+			if len(h.results[2].messages) != len(want) || len(globals.usersUpdate) != len(want) {
+				t.Fatalf("got %d broadcasts %d pushes, want %v", len(h.results[2].messages), len(globals.usersUpdate), want)
+			}
+			for i, seq := range want {
+				data := h.results[2].messages[i].(*ServerComMessage).Data
+				if data.SeqId != seq || (i == 0 && !data.Timestamp.Equal(stamp)) {
+					t.Fatalf("unexpected delivery %+v", data)
+				}
+				push := (<-globals.usersUpdate).PushRcpt
+				if push.Payload.SeqId != seq || push.To[types.ParseUserId(data.From)].ShouldIncrementUnreadCountInCache {
+					t.Fatalf("bad push %+v", push)
+				}
+			}
+			if h.topic.lastID != want[len(want)-1] {
+				t.Fatal(h.topic.lastID)
+			}
+		})
+	}
+}
+
+func TestRecoverAcrossDeletedWindow(t *testing.T) {
+	var h TopicTestHelper
+	h.setUp(t, 2, types.TopicCatGrp, "grpRetry", true)
+	defer h.tearDown()
+	h.mm.EXPECT().GetAll(h.topic.name, types.ZeroUid, &types.QueryOpt{Since: 1, Before: 101, Limit: 100}).Return(nil, nil)
+	h.mm.EXPECT().GetAll(h.topic.name, types.ZeroUid, &types.QueryOpt{Since: 101, Before: 102, Limit: 100}).Return([]types.Message{{SeqId: 101, From: h.uids[0].String(), Content: "still live"}}, nil)
+	ok := h.topic.recoverBroadcasts(101)
+	h.finish()
+	if !ok || h.topic.announcedID != 101 || len(h.results[1].messages) != 1 || h.results[1].messages[0].(*ServerComMessage).Data.SeqId != 101 {
+		t.Fatal("failed to advance past deleted window")
 	}
 }
