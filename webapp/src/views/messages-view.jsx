@@ -580,6 +580,11 @@ class MessagesView extends React.Component {
         discard.forEach(seq => topic.flushMessage(seq));
       })
       .catch(err => {
+        if (!newTopic && err.code >= 500 && this.props.onTopicUnavailable) {
+          this.setState({fetchingMessages: false});
+          this.props.onTopicUnavailable(topic.name);
+          return;
+        }
         console.error("Failed subscription to", this.state.topic, err);
         this.props.onError(err.message, 'err');
         const blankState = MessagesView.getDerivedStateFromProps({}, {});

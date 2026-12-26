@@ -246,19 +246,26 @@ func (ss *SessionStore) EvictUser(uid types.Uid, skipSid string) {
 //   - fingerprint is the new fingerprint of the node.
 func (ss *SessionStore) NodeRestarted(nodeName string, fingerprint int64) {
 	ss.lock.Lock()
-	defer ss.lock.Unlock()
+	var staleSessions []*Session
 
 	for _, s := range ss.sessCache {
 		if !s.isMultiplex() || s.clnode.name != nodeName {
 			continue
 		}
-		if s.clnode.fingerprint != fingerprint {
-			s.stopSession(nil)
+		s.clnode.lock.Lock()
+		stale := s.clnode.fingerprint != fingerprint
+		s.clnode.lock.Unlock()
+		if stale {
+			staleSessions = append(staleSessions, s)
 			delete(ss.sessCache, s.sid)
 		}
 	}
 
 	statsSet("LiveSessions", int64(len(ss.sessCache)))
+	ss.lock.Unlock()
+	for _, s := range staleSessions {
+		s.stopSession(nil)
+	}
 }
 
 // NewSessionStore initializes a session store.

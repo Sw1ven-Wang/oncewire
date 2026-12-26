@@ -270,7 +270,23 @@ export default class Topic {
     // Send subscribe message, handle async response.
     // If topic name is explicitly provided, use it. If no name, then it's a new group topic,
     // use "new".
-    this._subscribePromise = this._tinode.subscribe(this.name || Const.TOPIC_NEW, getParams, setParams).then(ctrl => {
+    const flight = this._tinode.subscribe(this.name || Const.TOPIC_NEW, getParams, setParams).then(ctrl => {
+      if (this._subscribePromise !== flight) {
+        throw new CommError('Subscription invalidated', 503);
+      }
+      if (ctrl.code === 304) {
+        // The server retained the attachment but did not execute sub.get.
+        this._attached = true;
+        if (getParams) {
+          return this.getMeta(getParams).then(() => ctrl).catch(err => {
+            if (this._subscribePromise === flight) {
+              this._attached = false;
+            }
+            throw err;
+          });
+        }
+        return ctrl;
+      }
       if (ctrl.code >= 300) {
         // Do nothing if subscription status has not changed.
         return ctrl;
@@ -312,9 +328,12 @@ export default class Topic {
       }
       return ctrl;
     }).finally(() => {
-      this._subscribePromise = null;
+      if (this._subscribePromise === flight) {
+        this._subscribePromise = null;
+      }
     });
-    return this._subscribePromise;
+    this._subscribePromise = flight;
+    return flight;
   }
 
   /**
@@ -1507,38 +1526,20 @@ export default class Topic {
     if (min >= max) {
       return gaps;
     }
-    let maxSeq = 0;
-    let gap;
-    this._messages.forEach((msg, prev) => {
-      const p = prev || {
-        seq: 0
-      };
-      const expected = p._deleted ? p.hi : p.seq + 1;
-      if (msg.seq > expected) {
-        gap = {
-          low: expected,
-          hi: msg.seq
-        };
-      } else {
-        gap = null;
+    let next = 1;
+    const addGap = hi => {
+      if (next < hi && (newer ? hi >= min : next < max)) {
+        gaps.push({low: next, hi});
       }
-      // If newer: collect all gaps from min to infinity.
-      // If older: collect all gaps from max to zero.
-      if (gap && (newer ? gap.hi >= min : gap.low < max)) {
-        gaps.push(gap);
+    };
+    this._messages.forEach(msg => {
+      if (msg.seq >= Const.LOCAL_SEQID) {
+        return;
       }
-      maxSeq = expected;
+      addGap(msg.seq);
+      next = Math.max(next, (msg._deleted && msg.hi) || msg.seq + 1);
     });
-
-    if (maxSeq < this.seq) {
-      gap = {
-        low: maxSeq + 1,
-        hi: this.seq + 1
-      };
-      if (newer ? gap.hi >= min : gap.low < max) {
-        gaps.push(gap);
-      }
-    }
+    addGap(this.seq + 1);
     return gaps;
   }
   /**
@@ -2180,6 +2181,7 @@ export default class Topic {
   }
   // Reset subscribed state
   _resetSub() {
+    this._subscribePromise = null;
     this._attached = false;
   }
   // This topic is either deleted or unsubscribed from.

@@ -199,7 +199,7 @@ func (h *Hub) run() {
 				if globals.cluster != nil {
 					if t.isProxy {
 						t.proxy = make(chan *ClusterResp, 128)
-						t.masterNode = globals.cluster.ring.Get(t.name)
+						t.masterNode = globals.cluster.ring.Load().Get(t.name)
 					} else {
 						// It's a master topic. Make a channel for handling
 						// direct messages from the proxy.
@@ -245,9 +245,15 @@ func (h *Hub) run() {
 					select {
 					case dst.clientMsg <- msg:
 					default:
+						if msg.Pub != nil {
+							msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+						}
 						logs.Err.Println("hub: topic's broadcast queue is full", dst.name)
 					}
 				} else {
+					if msg.Pub != nil {
+						msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+					}
 					logs.Warn.Println("hub: invalid topic category for broadcast", dst.name)
 				}
 			} else if msg.Pub != nil {

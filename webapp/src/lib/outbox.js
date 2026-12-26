@@ -49,7 +49,7 @@ function update(row, change) {
 }
 
 export default class Outbox {
-  constructor(client, server, report, {timeout = 8000, retries = 3} = {}) {
+  constructor(client, server, report, {timeout = 8000, retries = 3, selectedTopic = () => null} = {}) {
     this.client = client;
     this.server = server;
     this.uid = client.getCurrentUserID();
@@ -57,6 +57,8 @@ export default class Outbox {
     this.timeout = timeout;
     this.retries = retries;
     this.entries = new Map();
+    this.selectedTopic = selectedTopic;
+    this.recoveries = new Map();
   }
 
   active() {
@@ -65,6 +67,7 @@ export default class Outbox {
 
   close() {
     this.closed = true;
+    this.cancelRecovery();
     this.entries.forEach(entry => clearTimeout(entry.timer));
     this.entries.clear();
   }
@@ -80,9 +83,108 @@ export default class Outbox {
     this.track(row, true);
   }
 
-  async restore() {
+  async restore(reconnected = false) {
     const rows = await transaction('readonly', store => store.index('account').getAll([this.server, this.uid]));
     rows.sort((a, b) => a.created - b.created).forEach(row => this.track(row));
+    if (reconnected && this.active()) {
+      const names = new Set(rows.filter(row => !row.failed).map(row => row.topic));
+      await Promise.all([...names].map(name => this.client.getTopic(name).isSubscribed() ?
+        this.resume(name) : this.onTerm(name)));
+    }
+  }
+
+  cancelRecovery() {
+    this.recoveries.forEach(task => clearTimeout(task.timer));
+    this.recoveries.clear();
+  }
+
+  // Only a real reconnect or successful rejoin renews an exhausted budget.
+  // Ordinary restore (including a page reload) must not defeat the retry cap.
+  async resume(name) {
+    await Promise.all([...this.entries.values()].filter(e => e.row.topic === name).map(async entry => {
+      await entry.flight;
+      if (!this.active() || entry.removed || entry.row.failed || !this.client.isAuthenticated()) {
+        return;
+      }
+      if (entry.row.attempts > this.retries) {
+        const row = await update(entry.row, current => {
+          if (current.failed || current.until > Date.now() || current.attempts <= this.retries) {
+            return false;
+          }
+          current.attempts = 0;
+          return true;
+        });
+        if (!row) {
+          return this.remove(entry.row);
+        }
+        entry.row = row;
+      }
+      if (!entry.timer && !entry.flight) {
+        this.schedule(entry);
+      }
+    }));
+  }
+
+  onTerm(name) {
+    const needed = () => this.active() && this.client.isAuthenticated() &&
+      (name === 'me' || this.selectedTopic() === name || [...this.entries.values()].some(e =>
+        e.row.topic === name && !e.row.failed && !e.removed));
+    if (!needed() || this.recoveries.has(name)) {
+      return;
+    }
+    // Freeze the history cursor now. A late echo during backoff must
+    // not move the lower bound past messages missed during failover.
+    const topic = this.client.getTopic(name);
+    const since = topic.maxMsgSeq() + 1;
+    const task = {};
+    this.recoveries.set(name, task);
+    this.entries.forEach(entry => {
+      if (entry.row.topic === name) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+      }
+    });
+    const retry = attempt => {
+      const wait = Math.min(4000, 250 * 2 ** attempt) * (0.75 + Math.random() / 2);
+      task.timer = setTimeout(() => {
+        task.flight = rejoin(attempt);
+      }, wait);
+    };
+    const rejoin = async attempt => {
+      if (this.recoveries.get(name) !== task) {
+        return;
+      }
+      if (!needed()) {
+        this.recoveries.delete(name);
+        return;
+      }
+      try {
+        const query = topic.startMetaQuery().withLaterSub();
+        if (name === 'me') {
+          query.withDesc().withTags().withCred();
+        } else {
+          query.withLaterDesc().withAux().withData(since, undefined, 100).withLaterDel();
+        }
+        await topic.subscribe(query.build());
+        if (!topic.isSubscribed()) {
+          throw new Error('Subscription not established');
+        }
+      } catch (err) {
+        if (this.recoveries.get(name) === task) {
+          if (attempt < 6 && needed() && !definiteFailure(err)) {
+            retry(attempt + 1);
+          } else {
+            this.recoveries.delete(name);
+          }
+        }
+        return;
+      }
+      if (this.recoveries.get(name) === task) {
+        this.recoveries.delete(name);
+        await this.resume(name).catch(this.report);
+      }
+    };
+    retry(0);
   }
 
   track(row, initial = false) {
@@ -149,7 +251,7 @@ export default class Outbox {
 
   schedule(entry) {
     const {row} = entry;
-    if (!this.active() || entry.removed || row.failed || row.attempts > this.retries ||
+    if (!this.active() || entry.removed || row.failed || this.recoveries.has(row.topic) || row.attempts > this.retries ||
         !this.client.isAuthenticated()) {
       return;
     }
