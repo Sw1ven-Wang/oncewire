@@ -30,7 +30,9 @@ import (
 )
 
 // Maximum number of queued messages before session is considered stale and dropped.
-const sendQueueLimit = 128
+// A client which rejoins or publishes to hundreds of topics at once gets several
+// packets from each of them in a burst.
+const sendQueueLimit = 512
 
 // Time given to a background session to terminate to avoid tiggering presence notifications.
 // If session terminates (or unsubscribes from topic) in this time frame notifications are not sent at all.
@@ -78,7 +80,15 @@ type Session struct {
 	// Reference to the cluster node where the session has originated. Set only for cluster RPC sessions.
 	clnode         *ClusterNode
 	clusterWriting atomic.Bool
-	peerGeneration uint64
+	// Generations of our link to the peer and of the peer's link to us.
+	peerGeneration, reqGeneration uint64
+	// The multiplexing session accepts nothing new. It ends once the proxy
+	// has been told to reset the sessions attached through it.
+	closing atomic.Bool
+	// Packets taken from send but not accepted by the proxy yet, and whether
+	// the reset is among them. Owned by the holder of clusterWriting.
+	unsent    []*ClusterResp
+	resetSent bool
 
 	// Reference to multiplexing session. Set only for proxy sessions.
 	multi        *Session
@@ -131,6 +141,11 @@ type Session struct {
 	// 1 = true
 	terminating int32
 
+	// Topics which the client has yet to be told to join again, see presTermDirect.
+	termsLock    sync.Mutex
+	terms        []string
+	termsDelayed bool
+
 	// Background session: subscription presence notifications and online status are delayed.
 	background bool
 
@@ -178,21 +193,29 @@ type Subscription struct {
 	supd chan<- *sessionUpdate
 }
 
-func (s *Session) addSub(topic string, sub *Subscription) {
+// addSub links the session to a topic. It fails if the session is an interface to
+// a proxy topic which has been dropped while the topic was processing a join:
+// nobody would ever detach it. See finishMux.
+func (s *Session) addSub(topic string, sub *Subscription) bool {
 	if s.multi != nil {
-		s.multi.addSub(topic, sub)
-		return
+		return s.multi.addSub(topic, sub)
 	}
 	s.subsLock.Lock()
+	defer s.subsLock.Unlock()
 
-	// Sessions that serve as an interface between proxy topics and their masters (proxy sessions)
-	// may have only one subscription, that is, to its master topic.
-	// Normal sessions may be subscribed to multiple topics.
-
-	if !s.isMultiplex() || s.countSub() == 0 {
-		s.subs[topic] = sub
+	if s.isMultiplex() {
+		if s.closing.Load() || atomic.LoadInt32(&s.terminating) > 0 {
+			return false
+		}
+		// Sessions that serve as an interface between proxy topics and their masters (proxy sessions)
+		// may have only one subscription, that is, to its master topic.
+		// Normal sessions may be subscribed to multiple topics.
+		if len(s.subs) > 0 {
+			return true
+		}
 	}
-	s.subsLock.Unlock()
+	s.subs[topic] = sub
+	return true
 }
 
 func (s *Session) getSub(topic string) *Subscription {
@@ -253,32 +276,75 @@ func (s *Session) isCluster() bool {
 
 func (s *Session) scheduleClusterWriteLoop() {
 	n := s.clnode
-	if n == nil || n.replies == nil || !s.clusterWriting.CompareAndSwap(false, true) {
+	if n == nil || n.replies == nil || atomic.LoadInt32(&s.terminating) > 0 || !s.clusterWriting.CompareAndSwap(false, true) {
 		return
 	}
 	select {
 	case n.replies <- s:
+	case <-n.done:
 	default:
-		s.clusterWriting.Store(false)
-		n.failLink()
+		// Every session is queued at most once. Its own queue bounds the
+		// backlog in the meantime.
+		time.AfterFunc(clusterScheduleRetry, func() {
+			s.clusterWriting.Store(false)
+			s.scheduleClusterWriteLoop()
+		})
 	}
 }
 
-func (s *Session) stopMux() {
-	select {
-	case s.stop <- nil:
-	default:
+// invalidateMux drops a multiplexing session without touching the link: what is
+// already queued gets delivered, then the proxy tells its clients to rejoin.
+func (s *Session) invalidateMux() {
+	if s != nil && s.closing.CompareAndSwap(false, true) {
+		s.scheduleClusterWriteLoop()
 	}
-	s.scheduleClusterWriteLoop()
 }
 
+// finishMux detaches a multiplexing session from its topic. It never blocks.
 func (s *Session) finishMux() {
+	// Exclude addSub: a subscription is either refused or found here.
+	s.subsLock.Lock()
 	if !atomic.CompareAndSwapInt32(&s.terminating, 0, 1) {
+		s.subsLock.Unlock()
 		return
 	}
+	subs := s.subs
+	s.subs = make(map[string]*Subscription)
+	s.subsLock.Unlock()
+
 	s.closeRPC()
+	if n := s.clnode; n != nil {
+		// A successor may have the same ID as soon as the store forgets it.
+		n.lock.Lock()
+		delete(n.msess, s.sid)
+		n.lock.Unlock()
+	}
 	globals.sessionStore.Delete(s)
-	s.unsubAll()
+	for _, sub := range subs {
+		leave := &ClientComMessage{sess: s, init: false}
+		select {
+		case sub.done <- leave:
+		default:
+			go func() { sub.done <- leave }()
+		}
+	}
+}
+
+// queueMux adds an item to the queue of a multiplexing session: a message, or
+// a history reply of any length. An overflow costs only this session.
+func (s *Session) queueMux(item any) bool {
+	if s.closing.Load() {
+		return false
+	}
+	select {
+	case s.send <- item:
+	default:
+		logs.Err.Println("cluster: session's send queue full", s.sid)
+		s.invalidateMux()
+		return false
+	}
+	s.scheduleClusterWriteLoop()
+	return true
 }
 
 func (s *Session) supportsMessageBatching() bool {
@@ -299,7 +365,7 @@ func (s *Session) queueOutBatch(msgs []*ServerComMessage) bool {
 		return true
 	}
 	if atomic.LoadInt32(&s.terminating) > 0 {
-		return true
+		return !s.isMultiplex()
 	}
 
 	if s.multi != nil {
@@ -307,11 +373,10 @@ func (s *Session) queueOutBatch(msgs []*ServerComMessage) bool {
 		for i := range msgs {
 			msgs[i].sess = s
 		}
-		if s.multi.queueOutBatch(msgs) {
-			s.multi.scheduleClusterWriteLoop()
-			return true
-		}
-		return false
+		return s.multi.queueOutBatch(msgs)
+	}
+	if s.isMultiplex() {
+		return s.queueMux(msgs)
 	}
 
 	if s.supportsMessageBatching() {
@@ -321,9 +386,6 @@ func (s *Session) queueOutBatch(msgs []*ServerComMessage) bool {
 			// Never block here since it may also block the topic's run() goroutine.
 			logs.Err.Println("s.queueOut: session's send queue2 full", s.sid)
 			return false
-		}
-		if s.isMultiplex() {
-			s.scheduleClusterWriteLoop()
 		}
 	} else {
 		for _, msg := range msgs {
@@ -336,6 +398,17 @@ func (s *Session) queueOutBatch(msgs []*ServerComMessage) bool {
 	return true
 }
 
+// awaitSendQueue is called by read loops before taking the next request. While a node
+// is refusing requests, replies are produced faster than they can be written: a client
+// rejoining hundreds of topics would exceed its queue limit and get disconnected.
+func (s *Session) awaitSendQueue() {
+	// If the connection is stuck, let the write loop or the queue limit deal with it.
+	const maxWait = time.Second
+	for start := time.Now(); len(s.send) > sendQueueLimit/2 && time.Since(start) < maxWait; {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // queueOut attempts to send a ServerComMessage to a session write loop;
 // it fails, if the send buffer is full.
 func (s *Session) queueOut(msg *ServerComMessage) bool {
@@ -343,17 +416,14 @@ func (s *Session) queueOut(msg *ServerComMessage) bool {
 		return true
 	}
 	if atomic.LoadInt32(&s.terminating) > 0 {
-		return true
+		// Let the topic drop an interface to a proxy which is gone.
+		return !s.isMultiplex()
 	}
 
 	if s.multi != nil {
 		// In case of a cluster we need to pass a copy of the actual session.
 		msg.sess = s
-		if s.multi.queueOut(msg) {
-			s.multi.scheduleClusterWriteLoop()
-			return true
-		}
-		return false
+		return s.multi.queueOut(msg)
 	}
 
 	// Record latency only on {ctrl} messages and end-user sessions.
@@ -369,18 +439,16 @@ func (s *Session) queueOut(msg *ServerComMessage) bool {
 		}
 	}
 
+	if s.isMultiplex() {
+		return s.queueMux(msg)
+	}
+
 	select {
 	case s.send <- msg:
 	default:
 		// Never block here since it may also block the topic's run() goroutine.
-		if s.isMultiplex() {
-			s.clnode.failLink()
-		}
 		logs.Err.Println("s.queueOut: session's send queue full", s.sid)
 		return false
-	}
-	if s.isMultiplex() {
-		s.scheduleClusterWriteLoop()
 	}
 	return true
 }

@@ -51,6 +51,7 @@ func (*grpcNodeServer) MessageLoop(stream pbx.Node_MessageLoopServer) error {
 	go sess.writeGrpcLoop()
 
 	for {
+		sess.awaitSendQueue()
 		in, err := stream.Recv()
 		if err == io.EOF {
 			return nil

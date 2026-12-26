@@ -32,14 +32,16 @@ func TestStalledPeerTimeout(t *testing.T) {
 func TestPeerQueueOverflow(t *testing.T) {
 	a, b := net.Pipe()
 	defer b.Close()
-	n := &ClusterNode{connected: true, endpoint: rpc.NewClient(a), reconnecting: true, p2mSender: make(chan *ClusterReq)}
+	n := &ClusterNode{connected: true, endpoint: rpc.NewClient(a), reconnecting: true, p2mSender: newForwardQueue(0)}
 	if n.proxyToMasterAsync(&ClusterReq{}) == nil {
 		t.Fatal("queue accepted")
 	}
-	n.lock.Lock()
-	defer n.lock.Unlock()
-	if n.connected {
-		t.Fatal("overflow left peer healthy")
+	// Only this request fails: a full queue says nothing about the peer.
+	if !linked(n) {
+		t.Fatal("overflow cut the link")
+	}
+	if n.proxyToMasterAsync(&ClusterReq{ReqType: ProxyReqLeave}) != nil {
+		t.Fatal("leave lost")
 	}
 }
 
@@ -64,15 +66,15 @@ func TestSameProcessReconnect(t *testing.T) {
 	old := globals.hub
 	defer func() { globals.hub = old }()
 	globals.hub = &Hub{topics: &sync.Map{}}
-	topic := &Topic{name: "grpRetry", masterNode: "b", isProxy: true, proxy: make(chan *ClusterResp, 3)}
+	topic := &Topic{name: "grpRetry", masterNode: "b", isProxy: true, masterReset: make(chan struct{}, 3)}
 	globals.hub.topicPut(topic.name, topic)
 	c := &Cluster{nodes: map[string]*ClusterNode{"b": {fingerprint: 3}}}
 	ping := &ClusterPing{Node: "b", Fingerprint: 3, Generation: 2}
 	for range 2 {
 		c.Ping(ping, new(bool))
 	}
-	if len(topic.proxy) != 1 {
-		t.Fatalf("invalidation events: %d", len(topic.proxy))
+	if len(topic.masterReset) != 1 {
+		t.Fatalf("invalidation events: %d", len(topic.masterReset))
 	}
 }
 
@@ -101,7 +103,8 @@ func TestIsolatedCandidateDoesNotAdvanceTerm(t *testing.T) {
 }
 
 func TestPeerScheduleIsolation(t *testing.T) {
-	slow := &ClusterNode{replies: make(chan *Session, 16)}
+	slow := &ClusterNode{replies: make(chan *Session, 16), done: make(chan bool)}
+	defer close(slow.done)
 	healthy := &ClusterNode{replies: make(chan *Session, 1)}
 	done := make(chan struct{})
 	go func() {

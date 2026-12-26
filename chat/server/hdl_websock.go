@@ -51,6 +51,7 @@ func (sess *Session) readLoop() {
 	})
 
 	for {
+		sess.awaitSendQueue()
 		// Read a ClientComMessage
 		_, raw, err := sess.ws.ReadMessage()
 		if err != nil {

@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/tinode/chat/server/logs"
 	"github.com/tinode/chat/server/store"
@@ -427,9 +429,48 @@ func (t *Topic) presSubsOnlineDirect(what string, params *presParams, filter *pr
 
 // Communicates "topic unaccessible (cluster rehashing or node connection lost)" event
 // to a list of topics promting the client to resubscribe to the topics.
+//
+// All topics of a node go down at once, and only this event tells the client about it.
+// It must neither get lost nor overflow the queue, which would disconnect the client.
 func (s *Session) presTermDirect(subs []string) {
-	for _, topic := range subs {
-		s.queueOut(&ServerComMessage{Pres: &MsgServerPres{Topic: "me", What: "term", Src: topic}})
+	s.termsLock.Lock()
+	defer s.termsLock.Unlock()
+	s.terms = append(s.terms, subs...)
+	if !s.termsDelayed {
+		s.sendTerms()
+	}
+}
+
+const (
+	// Leave the rest of the queue to other messages.
+	termQueueLimit = sendQueueLimit / 4
+	termRetryDelay = 20 * time.Millisecond
+)
+
+// sendTerms is called with termsLock held.
+func (s *Session) sendTerms() {
+	for len(s.terms) > 0 && len(s.send) < min(termQueueLimit, cap(s.send)) {
+		count := 1
+		if s.supportsMessageBatching() {
+			count = len(s.terms)
+		}
+		batch := make([]*ServerComMessage, count)
+		for i, topic := range s.terms[:count] {
+			batch[i] = &ServerComMessage{Pres: &MsgServerPres{Topic: "me", What: "term", Src: topic}}
+		}
+		if !s.queueOutBatch(batch) {
+			break
+		}
+		s.terms = s.terms[count:]
+	}
+	if len(s.terms) > 0 && atomic.LoadInt32(&s.terminating) == 0 {
+		s.termsDelayed = true
+		time.AfterFunc(termRetryDelay, func() {
+			s.termsLock.Lock()
+			defer s.termsLock.Unlock()
+			s.termsDelayed = false
+			s.sendTerms()
+		})
 	}
 }
 
