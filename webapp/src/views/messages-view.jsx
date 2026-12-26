@@ -113,6 +113,12 @@ const messages = defineMessages({
   }
 });
 
+// Normalize synchronous XHR setup failures into the same retry path as
+// failed HTTP responses.
+async function uploadBlob(uploader, blob) {
+  return uploader.upload(blob);
+}
+
 // Checks if the access permissions are granted but not yet accepted.
 function isUnconfirmed(acs) {
   if (acs) {
@@ -550,7 +556,14 @@ class MessagesView extends React.Component {
   }
 
   subscribe(topic) {
-    if (topic._previewPeer || !this.props.ready || !this.props.sync) {
+    if (!this.props.ready || !this.props.sync) return;
+    // All routes (including cards and direct hashes) converge here. An
+    // explicit access mode, even "N", belongs to an existing relationship.
+    if (!topic._previewPeer && topic.isP2PType() && !topic.isSubscribed() &&
+        !topic._revoked && !topic._deleted && topic.acs.mode == null) {
+      this.props.onPeerPreview(topic);
+    }
+    if (topic._previewPeer) {
       return;
     }
     const newTopic = this.props.newTopicParams?._topicName === this.props.topic;
@@ -911,24 +924,39 @@ class MessagesView extends React.Component {
     return {
       session: this.props.composer,
       topic: this.props.tinode.cacheGetTopic(this.state.topic),
-      reply: this.state.reply
+      reply: this.state.reply?.editing ? null : this.state.reply
     };
+  }
+
+  trackUpload(context, uploader, name, size, retry) {
+    const {session, reply} = context;
+    const tracked = session.track(uploader, context.topic.name, name,
+      (view, topic, previous) => retry(view, {session, topic, reply, previous}), size, context.previous);
+    if (!tracked && !session.closed) {
+      this.props.onError(this.props.intl.formatMessage({
+        id: 'upload_budget', defaultMessage: 'Pending and failed uploads are limited to 64 MiB in total. Retry or cancel a file before sending another.'
+      }), 'err');
+    }
+    return tracked;
   }
 
   // sendMessage sends the message with an optional subscription to topic first.
   async sendMessage(msg, uploadCompletionPromise, uploader, context) {
     const topic = context ? context.topic : this.props.tinode.cacheGetTopic(this.state.topic);
+    // A stale target can reject before the parent awaits the upload.
+    uploadCompletionPromise?.catch(() => {});
     if (!topic || topic._deleted || topic._revoked || context?.session?.closed) {
+      uploader?.finishUpload?.(true);
       return false;
     }
     const reply = context ? context.reply : this.state.reply;
-    const forward = this.props.forwardMessage;
+    const forward = context ? null : this.props.forwardMessage;
     let head;
-    if (!msg && this.props.forwardMessage) {
+    if (!context && !msg && forward?.msg) {
       // We are forwarding a message.
-      msg = this.props.forwardMessage.msg;
-      head = this.props.forwardMessage.head;
-    } else if (reply) {
+      msg = forward.msg;
+      head = forward.head;
+    } else if (reply && reply.seq != null) {
       if (reply.editing) {
         if (msg == this.state.contentToEdit) {
           // Message unchanged.
@@ -947,7 +975,12 @@ class MessagesView extends React.Component {
         msg = Drafty.append(Drafty.sanitizeEntities(reply.content), msg);
       }
     }
-    const saved = await this.props.sendMessage(msg, uploadCompletionPromise, uploader, head, topic);
+    let saved;
+    try {
+      saved = await this.props.sendMessage(msg, uploadCompletionPromise, uploader, head, topic);
+    } finally {
+      uploader?.finishUpload?.(!saved);
+    }
     if (saved && topic.name === this.state.topic && (reply || forward) && this.state.reply === reply && this.props.forwardMessage === forward) {
       this.handleCancelReply();
     }
@@ -984,9 +1017,9 @@ class MessagesView extends React.Component {
         this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
         return;
       }
-      context.session.track(uploader, context.topic.name, file.name,
-        view => view.sendFileAttachment(file, context));
-      const uploadCompletionPromise = uploader.upload(file);
+      if (!this.trackUpload(context, uploader, file.name, file.size,
+        (view, next) => view.sendFileAttachment(file, next))) return;
+      const uploadCompletionPromise = uploadBlob(uploader, file);
       const msg = Drafty.attachFile(null, {
         mime: jsonMimeConverter(file.type),
         filename: file.name,
@@ -1079,9 +1112,9 @@ class MessagesView extends React.Component {
         this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
         return;
       }
-      context.session.track(uploader, context.topic.name, fname,
-        view => view.sendImageAttachment(caption, blob, image, context));
-      const uploadCompletionPromise = uploader.upload(blob);
+      if (!this.trackUpload(context, uploader, fname, blob.size,
+        (view, next) => view.sendImageAttachment(caption, blob, image, next))) return;
+      const uploadCompletionPromise = uploadBlob(uploader, blob);
       uploadCompletionPromise.catch(() => {}); // Preview processing may finish after the request.
 
       // Make small preview to show while uploading.
@@ -1106,7 +1139,10 @@ class MessagesView extends React.Component {
           // Pass data and the uploader to the TinodeWeb.
           this.sendMessage(msg, uploadCompletionPromise, uploader, context);
         })
-        .catch(err => this.props.onError(err, 'err'));
+        .catch(err => {
+          uploader.finishUpload(true);
+          this.props.onError(err, 'err');
+        });
       return;
     }
 
@@ -1150,10 +1186,10 @@ class MessagesView extends React.Component {
         return;
       }
 
-      context.session.track(uploader, context.topic.name, params.name,
-        view => view.sendVideoAttachment(caption, videoBlob, previewBlob, params, context));
-      uploads[0] = videoBlob.size > maxInbandAttachmentSize * 0.675 ? uploader.upload(videoBlob) : null;
-      uploads[1] = previewBlob.size > maxInbandAttachmentSize * 0.275 ? uploader.upload(previewBlob) : null;
+      if (!this.trackUpload(context, uploader, params.name, videoBlob.size + previewBlob.size,
+        (view, next) => view.sendVideoAttachment(caption, videoBlob, previewBlob, params, next))) return;
+      uploads[0] = videoBlob.size > maxInbandAttachmentSize * 0.675 ? uploadBlob(uploader, videoBlob) : null;
+      uploads[1] = previewBlob.size > maxInbandAttachmentSize * 0.275 ? uploadBlob(uploader, previewBlob) : null;
     }
 
     if (uploads.length == 0) {
@@ -1218,7 +1254,10 @@ class MessagesView extends React.Component {
         // Pass data and the uploader to the TinodeWeb.
         this.sendMessage(msg, uploadCompletionPromise, uploader, context);
       })
-      .catch(err => this.props.onError(err.message, 'err'));
+      .catch(err => {
+        uploader.finishUpload(true);
+        this.props.onError(err.message, 'err');
+      });
   }
 
   // handleAttachImageOrVideo method is called when [Attach image or video] button is clicked: launch image or video preview.
@@ -1271,8 +1310,7 @@ class MessagesView extends React.Component {
   // sendAudioAttachment sends audio bits inband as Drafty message (no preview).
   sendAudioAttachment(url, preview, duration, context = this.attachmentContext()) {
     if (context.session.closed) return;
-    fetch(url)
-      .then(result => result.blob())
+    (url instanceof Blob ? Promise.resolve(url) : fetch(url).then(result => result.blob()))
       .then(blob => {
         // Server-provided limit reduced for base64 encoding and overhead.
         const maxInbandAttachmentSize = this.props.tinode.getServerParam('maxMessageSize', MAX_INBAND_ATTACHMENT_SIZE) * 0.75 - 1024;
@@ -1283,9 +1321,9 @@ class MessagesView extends React.Component {
             this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
             return;
           }
-          context.session.track(uploader, context.topic.name, '',
-        view => view.sendAudioAttachment(url, preview, duration, context));
-          const uploadCompletionPromise = uploader.upload(blob);
+          if (!this.trackUpload(context, uploader, '', blob.size,
+            (view, next) => view.sendAudioAttachment(blob, preview, duration, next))) return;
+          const uploadCompletionPromise = uploadBlob(uploader, blob);
           const msg = Drafty.appendAudio(null, {
             mime: blob.type,
             size: blob.size,
@@ -1830,7 +1868,7 @@ class MessagesView extends React.Component {
                 {failure.retry && <button type="button" data-testid="upload-retry"
                   disabled={!this.state.isWriter || !this.props.connected}
                   onClick={() => {
-                    if (this.props.composer.remove(failure)) failure.retry(this);
+                    this.props.composer.retry(failure, this);
                   }}>
                   <FormattedMessage id="outbox_retry" defaultMessage="Retry" />
                 </button>}
@@ -1844,14 +1882,7 @@ class MessagesView extends React.Component {
               <SendMessage
                 tinode={this.props.tinode}
                 topicName={this.state.topic}
-                draft={this.props.composer?.drafts.get(this.state.topic)}
-                onSaveDraft={(name, text) => {
-                  const session = this.props.composer;
-                  if (session && !session.closed) {
-                    if (text) session.drafts.set(name, text);
-                    else session.drafts.delete(name);
-                  }
-                }}
+                composer={this.props.composer}
                 noInput={!!this.props.forwardMessage}
                 disabled={topic._revoked || !this.state.isWriter || this.state.deleted}
                 reply={this.state.reply}

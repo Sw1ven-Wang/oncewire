@@ -1288,15 +1288,16 @@ class TinodeWeb extends React.Component {
         topic.queueDraft(pub);
         try {
           await uploadCompletionPromise;
-          uploader.finishUpload?.(false);
         } catch (err) {
-          uploader.finishUpload?.(!pub._cancelled);
+          if (pub._cancelled) uploader.finishUpload?.(false);
           return false;
         } finally {
           topic.flushMessage(pub.seq);
           topic.onData?.();
         }
-        if (pub._cancelled || !outbox.active()) {
+        if (pub._cancelled) uploader.finishUpload?.(false);
+        if (pub._cancelled || !outbox.active() || topic._deleted || topic._revoked ||
+            this.tinode.cacheGetTopic(topic.name) !== topic) {
           return false;
         }
       }
@@ -1596,15 +1597,6 @@ class TinodeWeb extends React.Component {
 
     const params = {};
     if (Tinode.isP2PTopicName(topicName)) {
-      // Opening a search result is local. The outbox subscribes only after
-      // committing the first message; a plain subscription preserves ACLs.
-      const peer = this.tinode.getTopic(topicName);
-      peer._previewPeer = true;
-      peer.public = this.state.searchResults.find(user => (user.topic || user.user) === topicName)?.public ||
-        peer.userDesc(topicName)?.public;
-      this.composer.previews.set(topicName, peer.public?.fn);
-      this.composer.save();
-      this.resetContactList();
       this.handleTopicSelected(topicName);
       return;
     } else {
@@ -2450,6 +2442,14 @@ class TinodeWeb extends React.Component {
               showContextMenu={this.handleShowContextMenu}
               onChangePermissions={this.handleChangePermissions}
               onNewChat={this.handleNewChatInvitation}
+              onPeerPreview={peer => {
+                peer._previewPeer = true;
+                peer.public ||= this.state.searchResults.find(user => (user.topic || user.user) === peer.name)?.public ||
+                  peer.userDesc(peer.name)?.public;
+                this.composer.previews.set(peer.name, peer.public?.fn);
+                this.composer.save();
+                this.resetContactList();
+              }}
               composer={this.composer}
               uploadFailures={this.state.uploadFailures}
               sendMessage={this.handleSendMessage}
