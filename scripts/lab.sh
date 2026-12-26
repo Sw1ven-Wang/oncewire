@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 用法：scripts/lab.sh <mod|base|cluster> <up|down|status|logs|build|compose ...>
+#        scripts/lab.sh <mod|cluster> <backup|upgrade>   upgrade=先备份到 .run/ 再升级旧库
 #   mod=改造版单机 :6060   base=原版对照 :6070   cluster=改造版三节点 :6080（节点 6081-6083）
 # down 只停容器，数据卷始终保留。
 set -euo pipefail
@@ -10,7 +11,7 @@ case $MODE in
   mod) export HTTP_PORT=${HTTP_PORT:-6060} ;;
   base) export HTTP_PORT=${HTTP_PORT:-6070}; TAG=base; CTX=$ROOT/.cache/baseline ;;
   cluster) export HTTP_PORT=${HTTP_PORT:-6080} PORT0=${PORT0:-6081} PORT1=${PORT1:-6082} PORT2=${PORT2:-6083}; FILE=deploy/compose.cluster.yml ;;
-  *) sed -n 2,4p "$0"; exit 2 ;;
+  *) sed -n 2,5p "$0"; exit 2 ;;
 esac
 export IMAGE=${IMAGE:-tinode-lab:$TAG}
 dc() { docker compose -p "${PROJECT:-tinode-lab-$MODE}" -f "$FILE" "$@"; }
@@ -30,15 +31,22 @@ case $ACTION in
   build) build ;;
   up)
     [ -n "${SKIP_BUILD:-}" ] || build
-    dc up -d --remove-orphans
+    dc up -d --remove-orphans || { dc logs --tail 5 init; echo "若提示 Wrong DB version，请运行：$0 $MODE upgrade"; exit 1; }
     for _ in $(seq 60); do got=$(curl -fsS "http://127.0.0.1:$HTTP_PORT/build-id.txt" 2>/dev/null) && break; sleep 1; done
     want=$(cat ".run/$TAG.build" 2>/dev/null || true)
     [ -n "${got:-}" ] || { echo "启动失败，日志如下："; dc logs --tail 40; exit 1; }
     [ "$got" = "$want" ] || { echo "版本不符：期望 $want，实际 $got"; exit 1; }
     echo "已就绪 http://localhost:$HTTP_PORT  版本 $got  演示账号 alice/alice123 bob/bob123 carol/carol123" ;;
+  backup)
+    mkdir -p .run; F=.run/backup-$MODE-$(date +%Y%m%d-%H%M%S).sql
+    dc up -d --wait db
+    dc exec -T db mysqldump -uroot -ptinode-local --single-transaction --databases tinode >"$F" 2>/dev/null
+    tail -1 "$F" | grep -q 'Dump completed' || { echo "备份不完整：$F"; exit 1; }
+    echo "已备份 $F" ;;
+  upgrade) "$0" "$MODE" backup; INIT_FLAGS=--upgrade "$0" "$MODE" up ;;
   down) dc down ;;
   status) dc ps ;;
   logs) dc logs --tail "${1:-100}" ;;
   compose) dc "$@" ;;
-  *) sed -n 2,4p "$0"; exit 2 ;;
+  *) sed -n 2,5p "$0"; exit 2 ;;
 esac
