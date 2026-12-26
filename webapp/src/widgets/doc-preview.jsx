@@ -1,3 +1,4 @@
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 import { FormattedMessage } from 'react-intl';
 import SendMessage from '../widgets/send-message.jsx';
@@ -21,6 +22,7 @@ export default class DocPreview extends React.PureComponent {
   }
 
   componentDidMount() {
+    document.querySelector('#image-preview #send-message-panel a')?.focus();
     document.addEventListener('keydown', this.handleKeyDown);
   }
 
@@ -29,8 +31,8 @@ export default class DocPreview extends React.PureComponent {
   }
 
   handleKeyDown(e) {
-    e.preventDefault();
     if (e.key === 'Escape') {
+      e.preventDefault();
       this.props.onClose();
     }
   }
@@ -48,7 +50,7 @@ export default class DocPreview extends React.PureComponent {
       <div id="image-preview">
         <div id="preview-caption-panel">
           <span>{this.props.content.name}</span>
-          <a href="#" onClick={(e) => {e.preventDefault(); this.props.onClose();}}><i className="material-icons gray">close</i></a>
+          <a aria-label={iconLabel('close')} href="#" onClick={(e) => {e.preventDefault(); this.props.onClose();}}><i className="material-icons gray">close</i></a>
         </div>
         <div id="image-preview-container">
           <div className="doc-card">

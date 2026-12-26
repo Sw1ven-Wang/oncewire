@@ -1,3 +1,5 @@
+import { iconLabel } from '../lib/icon-label.js';
+import { activateButton } from '../lib/keyboard.js';
 // Password with a visiblity toggle.
 import React from 'react';
 
@@ -78,7 +80,7 @@ export default class VisiblePassword extends React.PureComponent {
           onChange={this.handeTextChange}
           onKeyDown={this.handleKeyDown}
           ref={this.inputRef} />
-        <span onClick={this.handleVisibility}>
+        <span aria-label={iconLabel('visibility')} role="button" tabIndex={0} onKeyDown={activateButton} aria-pressed={this.state.visible} onClick={this.handleVisibility}>
           <i className="material-icons clickable light-gray">
             {this.state.visible ? 'visibility' : 'visibility_off'}
           </i>

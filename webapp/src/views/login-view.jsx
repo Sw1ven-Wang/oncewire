@@ -74,9 +74,9 @@ export default class LoginView extends React.Component {
         }
         </FormattedMessage>
         <div className="panel-form-row">
-          <CheckBox id="save-token" name="save-token" checked={this.state.saveToken}
+          <CheckBox aria-labelledby="save-token-label" id="save-token" name="save-token" checked={this.state.saveToken}
             onChange={this.handleToggleSaveToken} />
-          <label htmlFor="save-token">&nbsp;
+          <label id="save-token-label" htmlFor="save-token" onClick={this.handleToggleSaveToken}>&nbsp;
             <FormattedMessage id="stay_logged_in" defaultMessage="Stay logged in"
               description="Label for a checkbox" />
           </label>

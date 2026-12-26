@@ -1,3 +1,4 @@
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 
 import { Tinode } from 'tinode-sdk';
@@ -62,7 +63,7 @@ export default class SearchContacts extends React.PureComponent {
               value={this.state.search} onChange={this.handleSearchChange}
               onKeyDown={this.handleKeyDown} required autoFocus />
           {this.state.search ?
-            <a href="#" onClick={this.handleClear}><i className="material-icons">highlight_off</i></a>
+            <a aria-label={iconLabel('clear')} href="#" onClick={this.handleClear}><i className="material-icons">highlight_off</i></a>
             :
             <span><i className="material-icons">&nbsp;</i></span>}
         </div>

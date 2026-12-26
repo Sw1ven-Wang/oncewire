@@ -1,3 +1,4 @@
+import { iconLabel } from '../lib/icon-label.js';
 // Send message form.
 import React, { Suspense } from 'react';
 import { FormattedMessage, defineMessages, injectIntl } from 'react-intl';
@@ -65,7 +66,7 @@ class SendMessage extends React.PureComponent {
 
     this.state = {
       quote: null,
-      message: '',
+      message: props.draft || '',
       audioRec: false,
       audioAvailable: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
     };
@@ -92,7 +93,7 @@ class SendMessage extends React.PureComponent {
       this.messageEditArea.addEventListener('paste', this.handlePasteEvent, false);
       if (window.getComputedStyle(this.messageEditArea).getPropertyValue('transition-property') == 'all') {
         // Set focus on desktop, but not on mobile: focus causes soft keyboard to pop up.
-        this.messageEditArea.focus();
+        if (!document.querySelector('ul.menu')) this.messageEditArea.focus();
       }
     }
 
@@ -100,6 +101,7 @@ class SendMessage extends React.PureComponent {
   }
 
   componentWillUnmount() {
+    this.props.onSaveDraft?.(this.props.topicName, this.state.message);
     if (this.messageEditArea) {
       this.messageEditArea.removeEventListener('paste', this.handlePasteEvent, false);
     }
@@ -107,9 +109,9 @@ class SendMessage extends React.PureComponent {
 
   componentDidUpdate(prevProps) {
     if (this.messageEditArea) {
-      if (window.getComputedStyle(this.messageEditArea).getPropertyValue('transition-property') == 'all') {
-        // Set focus on desktop, but not on mobile: focus causes soft keyboard to pop up.
-        this.messageEditArea.focus();
+      if ((prevProps.topicName !== this.props.topicName || prevProps.reply !== this.props.reply ||
+          prevProps.disabled && !this.props.disabled) && !window.matchMedia('(max-width: 640px)').matches) {
+        if (!document.querySelector('ul.menu')) this.messageEditArea.focus();
       }
 
       // Adjust height of the message area for the amount of text.
@@ -204,6 +206,7 @@ class SendMessage extends React.PureComponent {
 
   /* Send on Enter key */
   handleKeyPress(e) {
+    if (e.nativeEvent?.isComposing) return;
     if (this.state.audioRec) {
       // Ignore key presses while audio is being recorded.
       e.preventDefault();
@@ -266,7 +269,7 @@ class SendMessage extends React.PureComponent {
     const quote = this.state.quote ?
       (<div id="reply-quote-preview">
         <div className="cancel">
-          <a href="#" onClick={e => {e.preventDefault(); this.props.onCancelReply();}}><i className="material-icons gray">close</i></a>
+          <a aria-label={iconLabel('close')} href="#" onClick={e => {e.preventDefault(); this.props.onCancelReply();}}><i className="material-icons gray">close</i></a>
         </div>
         {this.state.quote}
       </div>) : null;
@@ -279,10 +282,10 @@ class SendMessage extends React.PureComponent {
             <>
               {this.props.onAttachFile && !this.state.audioRec ?
                 <>
-                  <a href="#" onClick={e => {e.preventDefault(); this.attachImage.click();}} title={formatMessage(messages.icon_title_add_image)}>
+                  <a href="#" onClick={e => {e.preventDefault(); this.attachImage.click();}} aria-label={formatMessage(messages.icon_title_add_image)} title={formatMessage(messages.icon_title_add_image)}>
                     <i className="material-icons secondary">photo</i>
                   </a>
-                  <a href="#" onClick={e => {e.preventDefault(); this.attachFile.click();}} title={formatMessage(messages.icon_title_attach_file)}>
+                  <a href="#" onClick={e => {e.preventDefault(); this.attachFile.click();}} aria-label={formatMessage(messages.icon_title_attach_file)} title={formatMessage(messages.icon_title_attach_file)}>
                     <i className="material-icons secondary">attach_file</i>
                   </a>
                 </>
@@ -303,11 +306,11 @@ class SendMessage extends React.PureComponent {
                     onKeyDown={this.handleKeyPress}
                     ref={ref => {this.messageEditArea = ref;}} />)}
               {this.state.message || !audioEnabled ?
-                <a href="#" onClick={this.handleSend} title={formatMessage(messages.icon_title_send)}>
+                <a href="#" onClick={this.handleSend} aria-label={formatMessage(messages.icon_title_send)} title={formatMessage(messages.icon_title_send)}>
                   <i className="material-icons">{sendIcon}</i>
                 </a> :
                 !this.state.audioRec ?
-                  <a href="#" onClick={e => {e.preventDefault(); this.setState({audioRec: true})}} title={formatMessage(messages.icon_title_record_voice)}>
+                  <a href="#" onClick={e => {e.preventDefault(); this.setState({audioRec: true})}} aria-label={formatMessage(messages.icon_title_record_voice)} title={formatMessage(messages.icon_title_record_voice)}>
                     <i className="material-icons">mic</i>
                   </a> :
                   null

@@ -1,3 +1,4 @@
+import { activateButton } from '../lib/keyboard.js';
 // Edit account parameters.
 import React from 'react';
 import { FormattedMessage, defineMessages, injectIntl } from 'react-intl';
@@ -192,7 +193,7 @@ class TopicSecurity extends React.PureComponent {
                 <label>
                   <FormattedMessage id="label_your_permissions" defaultMessage="Your permissions:"
                     description="Label for current user permissions" />
-                </label> <tt className="clickable"
+                </label> <tt role="button" tabIndex={0} onKeyDown={activateButton} className="clickable"
                   onClick={(e) => {e.preventDefault(); this.props.onLaunchPermissionsEditor('want')}}>
                   {this.props.access}
                 </tt>
@@ -206,7 +207,8 @@ class TopicSecurity extends React.PureComponent {
                     </label>
                   </div>
                   <div className="quoted">
-                    <div>Auth: <tt className={this.props.owner ? 'clickable' : null}
+                    <div><FormattedMessage id="permissions_authenticated" defaultMessage="Authenticated"
+                      description="Title for editing default authenticated permissions" /> <tt className={this.props.owner ? 'clickable' : null}
                       onClick={(e) => {
                         e.preventDefault();
                         if (this.props.owner) {
@@ -214,7 +216,8 @@ class TopicSecurity extends React.PureComponent {
                         }
                       }}>{this.props.auth}</tt>
                     </div>
-                    <div>Anon: <tt className={this.props.owner ? 'clickable' : null}
+                    <div><FormattedMessage id="permissions_anonymous" defaultMessage="Anonymous"
+                      description="Title for editing default anonymous permissions" /> <tt className={this.props.owner ? 'clickable' : null}
                       onClick={(e) => {
                         e.preventDefault();
                         if (this.props.owner) {
@@ -239,13 +242,13 @@ class TopicSecurity extends React.PureComponent {
               <div className="quoted">
                 <div>
                   <FormattedMessage id="label_you" defaultMessage="You:"
-                    description="Label for the current user" /> <tt className="clickable"
+                    description="Label for the current user" /> <tt role="button" tabIndex={0} onKeyDown={activateButton} className="clickable"
                     onClick={(e) => {e.preventDefault(); this.props.onLaunchPermissionsEditor('want')}}>
                     {this.props.access}
                   </tt>
                 </div>
                 <div>{this.props.fullName ? this.props.fullName : formatMessage(messages.other_user)}:
-                  &nbsp;<tt className="clickable"
+                  &nbsp;<tt role="button" tabIndex={0} onKeyDown={activateButton} className="clickable"
                     onClick={(e) => {e.preventDefault(); this.props.onLaunchPermissionsEditor('given')}}>
                     {this.props.modeGiven2}
                   </tt>

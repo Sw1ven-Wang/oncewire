@@ -2088,5 +2088,29 @@
     "defaultMessage": "Search loaded messages",
     "missing": true,
     "obsolete": false
+  },
+  "upload_failed_retry": {
+    "translation": "",
+    "defaultMessage": "Upload failed. Check your connection and retry.",
+    "missing": true,
+    "obsolete": false
+  },
+  "access_denied": {
+    "translation": "",
+    "defaultMessage": "Permission denied. Contact an administrator.",
+    "missing": true,
+    "obsolete": false
+  },
+  "download_failed": {
+    "translation": "",
+    "defaultMessage": "Download failed. Check your connection and try again.",
+    "missing": true,
+    "obsolete": false
+  },
+  "login_failed": {
+    "translation": "",
+    "defaultMessage": "Sign-in failed. Check your username and password and try again.",
+    "missing": true,
+    "obsolete": false
   }
 }

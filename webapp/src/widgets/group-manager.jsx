@@ -125,7 +125,7 @@ class GroupManager extends React.Component {
   static doContactFiltering(filter, values) {
     if (filter) {
       for (let i=0; i<values.length; i++) {
-        if (values[i].indexOf(filter) >= 0) {
+        if (values[i].indexOf(filter.toLowerCase()) >= 0) {
           return true;
         }
       }

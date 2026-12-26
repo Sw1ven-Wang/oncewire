@@ -1,3 +1,4 @@
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 import { FormattedMessage, defineMessages, injectIntl } from 'react-intl';
 import SendMessage from './send-message.jsx';
@@ -35,8 +36,8 @@ class VideoPreview extends React.PureComponent {
       return;
     }
 
-    e.preventDefault();
     if (e.key === 'Escape') {
+      e.preventDefault();
       this.props.onClose();
     }
   }
@@ -83,7 +84,7 @@ class VideoPreview extends React.PureComponent {
       <div id="image-preview">
         <div id="preview-caption-panel">
           <span>{this.props.content.filename}</span>
-          <a href="#" onClick={e => {e.preventDefault(); this.props.onClose();}}><i className="material-icons gray">close</i></a>
+          <a aria-label={iconLabel('close')} href="#" onClick={e => {e.preventDefault(); this.props.onClose();}}><i className="material-icons gray">close</i></a>
         </div>
         <div id="image-preview-container">
           <video

@@ -1,3 +1,6 @@
+import { iconLabel } from '../lib/icon-label.js';
+import { menuPoint } from '../lib/keyboard.js';
+import { memberCount } from '../lib/member-count.js';
 // Panel with a chat.
 
 import VisibleReads, { visibleSequences } from '../lib/visible-reads.js';
@@ -844,7 +847,7 @@ class MessagesView extends React.Component {
   handleContextClick(e) {
     e.preventDefault();
     e.stopPropagation();
-    this.props.showContextMenu({ topicName: this.state.topic, y: e.pageY, x: e.pageX });
+    this.props.showContextMenu({ topicName: this.state.topic, ...menuPoint(e) });
   }
 
   handleShowMessageContextMenu(params, messageSpecificMenuItems) {
@@ -949,6 +952,17 @@ class MessagesView extends React.Component {
     return saved;
   }
 
+  // Keep the source blobs in memory for a user-initiated full retry. A
+  // failed upload never creates a durable message or consumes a retry slot.
+  trackUpload(uploader, retry) {
+    const topic = this.state.topic;
+    uploader.onUploadFailed = () => {
+      if (topic === this.state.topic) {
+        this.setState(({uploadFailures = []}) => ({uploadFailures: [...uploadFailures, {topic, retry}]}));
+      }
+    };
+  }
+
   // sendFileAttachment sends the file as Drafty message:
   // - if file is too large, upload it and send a s link.
   // - if file is small enough, just send it in-band.
@@ -978,6 +992,7 @@ class MessagesView extends React.Component {
         this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
         return;
       }
+      this.trackUpload(uploader, () => this.sendFileAttachment(file));
       const uploadCompletionPromise = uploader.upload(file);
       const msg = Drafty.attachFile(null, {
         mime: jsonMimeConverter(file.type),
@@ -1056,11 +1071,8 @@ class MessagesView extends React.Component {
   }
 
   // sendImageAttachment sends the image bits as Drafty message.
-  sendImageAttachment(caption, blob) {
-    const mime = this.state.imagePreview.mime;
-    const width = this.state.imagePreview.width;
-    const height = this.state.imagePreview.height;
-    const fname = this.state.imagePreview.filename;
+  sendImageAttachment(caption, blob, image = this.state.imagePreview) {
+    const {mime, width, height, filename: fname} = image;
 
     // Server-provided limit reduced for base64 encoding and overhead.
     const maxInbandAttachmentSize = (this.props.tinode.getServerParam('maxMessageSize',
@@ -1073,7 +1085,9 @@ class MessagesView extends React.Component {
         this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
         return;
       }
+      this.trackUpload(uploader, () => this.sendImageAttachment(caption, blob, image));
       const uploadCompletionPromise = uploader.upload(blob);
+      uploadCompletionPromise.catch(() => {}); // Preview processing may finish after the request.
 
       // Make small preview to show while uploading.
       imageScaled(blob, IMAGE_PREVIEW_DIM, IMAGE_PREVIEW_DIM, -1, false)
@@ -1140,6 +1154,7 @@ class MessagesView extends React.Component {
         return;
       }
 
+      this.trackUpload(uploader, () => this.sendVideoAttachment(caption, videoBlob, previewBlob, params));
       uploads[0] = videoBlob.size > maxInbandAttachmentSize * 0.675 ? uploader.upload(videoBlob) : null;
       uploads[1] = previewBlob.size > maxInbandAttachmentSize * 0.275 ? uploader.upload(previewBlob) : null;
     }
@@ -1170,6 +1185,7 @@ class MessagesView extends React.Component {
     }
 
     const uploadCompletionPromise = Promise.all(uploads);
+    uploadCompletionPromise.catch(() => {});
 
     const b64conv = [];
     // Small video converted to base64.
@@ -1267,6 +1283,7 @@ class MessagesView extends React.Component {
             this.props.onError(this.props.intl.formatMessage(messages.cannot_initiate_upload));
             return;
           }
+          this.trackUpload(uploader, () => this.sendAudioAttachment(url, preview, duration));
           const uploadCompletionPromise = uploader.upload(blob);
           const msg = Drafty.appendAudio(null, {
             mime: blob.type,
@@ -1587,7 +1604,7 @@ class MessagesView extends React.Component {
         const renderMessage = (msg, prev, next) => {
           const day = msg.ts?.toDateString?.() || new Date(msg.ts).toDateString();
           if (prevDate !== day) {
-            addNode(<MetaMessage date={relativeDateFormat(msg.ts)}
+            addNode(<MetaMessage date={relativeDateFormat(msg.ts, this.props.intl.locale)}
               locale={this.props.intl.locale} key={'date-' + msg.seq} />);
             prevDate = day;
           }
@@ -1618,10 +1635,11 @@ class MessagesView extends React.Component {
           const deliveryStatus = topic.msgStatus(msg, true);
 
           let userFrom = thisFrom, userName, userAvatar;
-          const user = topic.userDesc(thisFrom);
-          if (user && user.public) {
-            userName = user.public.fn;
-            userAvatar = makeImageUrl(user.public.photo);
+          const user = topic.userDesc(thisFrom)?.public ||
+            topic.subscriber(thisFrom)?.public || this.props.tinode.cacheGetTopic(thisFrom)?.public;
+          if (user) {
+            userName = user.fn;
+            userAvatar = makeImageUrl(user.photo);
           }
 
           // Ref for this chat message.
@@ -1714,9 +1732,7 @@ class MessagesView extends React.Component {
                 // TODO: also handle user agent in c.seen.ua
               }
             } else if (Tinode.isGroupTopicName(cont.topic)) {
-              if (topic.subcnt) {
-                lastSeen = formatMessage(messages.member_count, {count: topic.subcnt});
-              }
+              lastSeen = formatMessage(messages.member_count, {count: memberCount(topic, this.props.myUserId)});
             }
           }
         }
@@ -1762,6 +1778,7 @@ class MessagesView extends React.Component {
               </div> : null}
             <div id="messages-container" className={darkModeClass}>
               <button id="go-to-latest" data-testid="jump-latest"
+                aria-label={formatMessage({id: 'jump_latest', defaultMessage: 'Jump to latest'})}
                 title={formatMessage({id: 'jump_latest', defaultMessage: 'Jump to latest'})}
                 className={'action-button' + (this.state.showGoToLastButton || this.state.newMessages ? '' : ' hidden')}
                 onClick={this.goToLatestMessage}>
@@ -1797,12 +1814,25 @@ class MessagesView extends React.Component {
                     onClick={this.handleEnablePeer}><FormattedMessage id="enable_peers_messaging"
                     defaultMessage="Enable" description="Call to action to enable peer's messaging" /></a>.
               </div> : null}
+            {this.state.uploadFailures?.map((failure, i) => failure.topic === topic.name && !topic._revoked &&
+              <div role="alert" className="sync-alert" key={i}>
+                <FormattedMessage id="upload_failed_retry" defaultMessage="Upload failed. Check your connection and retry." />
+                <button type="button" data-testid="upload-retry" disabled={!this.state.isWriter || !this.props.connected}
+                  onClick={() => {
+                    this.setState(prev => ({uploadFailures: prev.uploadFailures.filter(f => f !== failure)}));
+                    failure.retry();
+                  }}>
+                  <FormattedMessage id="outbox_retry" defaultMessage="Retry" />
+                </button>
+              </div>)}
             {this.state.unconfirmed ?
               <Invitation onAction={this.handleNewChatAcceptance} />
               :
               <SendMessage
                 tinode={this.props.tinode}
                 topicName={this.state.topic}
+                draft={this.draft?.topic === this.state.topic ? this.draft.text : ''}
+                onSaveDraft={(topic, text) => { this.draft = {topic, text}; }}
                 noInput={!!this.props.forwardMessage}
                 disabled={topic._revoked || !this.state.isWriter || this.state.deleted}
                 reply={this.state.reply}
@@ -1824,7 +1854,7 @@ class MessagesView extends React.Component {
           <>
             <div id="topic-caption-panel" className="caption-panel">
               {this.props.displayMobile ?
-                <a href="#" id="hide-message-view" onClick={(e) => {e.preventDefault(); this.leave(this.state.topic); this.props.onHideMessagesView();}}>
+                <a aria-label={iconLabel('back')} href="#" id="hide-message-view" onClick={(e) => {e.preventDefault(); this.leave(this.state.topic); this.props.onHideMessagesView();}}>
                   <i className="material-icons">arrow_back</i>
                 </a>
                 :
@@ -1865,7 +1895,7 @@ class MessagesView extends React.Component {
                 null
               }
               <div>
-                <a href="#" onClick={this.handleContextClick}>
+                <a aria-label={iconLabel('chatMenu')} href="#" onClick={this.handleContextClick}>
                   <i className="material-icons">more_vert</i>
                 </a>
               </div>
@@ -1887,6 +1917,8 @@ class MessagesView extends React.Component {
                 <ErrorPanel
                   level={this.props.errorLevel}
                   text={this.props.errorText}
+                  action={this.props.errorAction}
+                  actionText={this.props.errorActionText}
                   onClearError={this.props.onError} />
               </>
               : null}

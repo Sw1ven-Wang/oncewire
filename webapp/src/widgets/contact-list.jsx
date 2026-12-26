@@ -55,7 +55,7 @@ class ContactList extends React.PureComponent {
     if (this.props.contacts && this.props.contacts.length > 0) {
       // Used keys to prevent duplicates when the user comes both from the 'fnd' and the list of contacts.
       const usedKeys = {};
-      this.props.contacts.forEach(c => {
+      this.props.contacts.forEach((c, index) => {
         if (c.action) {
           // Action item
           contactNodes.push(
@@ -149,7 +149,7 @@ class ContactList extends React.PureComponent {
               deleted={c._deleted}
               onSelected={this.props.onTopicSelected}
               item={key}
-              index={contactNodes.length}
+              index={index}
               key={key} />
           );
           contactsCount ++;
@@ -160,7 +160,7 @@ class ContactList extends React.PureComponent {
     return (
       <div className={this.props.noScroll ? null : "scrollable-panel"}>
         {contactsCount == 0 ?
-          <div className="center-medium-text" style={{whiteSpace: 'pre-line'}}>
+          <div role="status" className="center-medium-text" style={{whiteSpace: 'pre-line'}}>
             {this.props.emptyListMessage}
           </div>
           :

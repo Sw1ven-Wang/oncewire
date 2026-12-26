@@ -1,3 +1,4 @@
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 import { FormattedMessage } from 'react-intl';
 import SendMessage from './send-message.jsx';
@@ -33,8 +34,8 @@ export default class ImagePreview extends React.PureComponent {
       return;
     }
 
-    e.preventDefault();
     if (e.key === 'Escape') {
+      e.preventDefault();
       this.props.onClose();
     }
   }
@@ -86,7 +87,7 @@ export default class ImagePreview extends React.PureComponent {
                 id="download_action" defaultMessage="download" description="Call to action [download]" />
             </a>
           }
-          <a href="#" onClick={(e) => {e.preventDefault(); this.props.onClose();}}><i className="material-icons gray">close</i></a>
+          <a aria-label={iconLabel('close')} href="#" onClick={(e) => {e.preventDefault(); this.props.onClose();}}><i className="material-icons gray">close</i></a>
         </div>
         <div id="image-preview-container" ref={node => this.assignWidth(node)}>
           <img src={this.props.content.url} style={size} className="image-preview" alt={this.props.content.filename} />

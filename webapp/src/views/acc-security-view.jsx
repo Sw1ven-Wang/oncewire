@@ -1,3 +1,4 @@
+import { activateButton } from '../lib/keyboard.js';
 // Edit account parameters.
 import React from 'react';
 import { FormattedMessage, defineMessages, injectIntl } from 'react-intl';
@@ -149,9 +150,11 @@ class AccSecurityView extends React.Component {
               </label>
             </div>
             <div className="quoted">
-              <div>Auth: <tt className="clickable"
+              <div><FormattedMessage id="permissions_authenticated" defaultMessage="Authenticated"
+                      description="Title for editing default authenticated permissions" /> <tt role="button" tabIndex={0} onKeyDown={activateButton} className="clickable"
                 onClick={this.handleLaunchPermissionsEditor.bind(this, 'auth')}>{this.state.auth}</tt></div>
-              <div>Anon: <tt className="clickable"
+              <div><FormattedMessage id="permissions_anonymous" defaultMessage="Anonymous"
+                      description="Title for editing default anonymous permissions" /> <tt role="button" tabIndex={0} onKeyDown={activateButton} className="clickable"
                 onClick={this.handleLaunchPermissionsEditor.bind(this, 'anon')}>{this.state.anon}</tt></div>
             </div>
           </div>

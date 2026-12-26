@@ -25,3 +25,10 @@ test.each([false, true])('serialize submissions through commit, forward=%s', asy
   await form.handleSend(event);
   expect(send).toHaveBeenCalledTimes(3);
 });
+
+test('Enter confirms an IME candidate without submitting a message', () => {
+  const form = new SendMessage({draft: '草稿', sendOnEnter: 'plain', onSendMessage: jest.fn()});
+  form.handleKeyPress({key: 'Enter', nativeEvent: {isComposing: true}});
+  expect(form.props.onSendMessage).not.toHaveBeenCalled();
+  expect(form.state.message).toBe('草稿');
+});

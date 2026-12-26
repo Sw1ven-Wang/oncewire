@@ -1,3 +1,5 @@
+import { iconLabel } from '../lib/icon-label.js';
+import { menuPoint } from '../lib/keyboard.js';
 // Single chat message bubble, sent or received.
 
 import React from 'react';
@@ -163,8 +165,7 @@ class BaseChatMessage extends React.PureComponent {
       content: this.props.content,
       userFrom: this.props.userFrom,
       userName: this.props.userName,
-      y: e.pageY,
-      x: e.pageX,
+      ...menuPoint(e),
       pickReply: this.props.pickReply,
       editMessage: this.props.editMessage,
       timestamp: this.props.timestamp,
@@ -265,7 +266,7 @@ class BaseChatMessage extends React.PureComponent {
             </div>
             {this.props.showContextMenu && !this.props.retry ?
               <span className="menuTrigger">
-                <a href="#" onClick={this.handleContextClick}>
+                <a aria-label={iconLabel('messageMenu')} href="#" onClick={this.handleContextClick}>
                   <i className="material-icons">expand_more</i>
                 </a>
               </span> : null

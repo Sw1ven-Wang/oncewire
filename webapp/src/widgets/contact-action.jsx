@@ -1,3 +1,4 @@
+import { activateButton } from '../lib/keyboard.js';
 // A panel included into a list of contacts with an action text.
 import React from 'react';
 import { injectIntl } from 'react-intl';
@@ -18,7 +19,7 @@ class ContactAction extends React.PureComponent {
   render() {
     const {formatMessage} = this.props.intl;
     return (
-      <li onClick={this.handleClick} className="action">
+      <li role="button" tabIndex={0} onKeyDown={activateButton} onClick={this.handleClick} className="action">
         <div className="action-text">{formatMessage(this.props.title, this.props.values)}</div>
       </li>
     );
