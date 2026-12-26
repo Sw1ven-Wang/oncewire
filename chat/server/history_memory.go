@@ -34,9 +34,11 @@ const (
 	historySpareBytes  = 32 << 20
 	historyMessageCost = 512
 
-	// A client which has not taken a reply for this long is disconnected if the
-	// reply stands in the way of other requests.
-	historyStall = 10 * time.Second
+	// A client which holds more than historySmallBytes and does not take even
+	// historyProgress of it in this time is disconnected if it stands in the way
+	// of other requests. Slow clients which keep receiving are left alone.
+	historyStall    = 10 * time.Second
+	historyProgress = 128 << 10
 )
 
 var (
@@ -54,12 +56,15 @@ type historyKey struct {
 type historyClient struct {
 	bytes   int
 	replies map[*historyReply]struct{}
+	// When the client last took historyProgress bytes, or started waiting, and
+	// how much it has taken since.
+	since time.Time
+	taken int
 }
 
 // historyReply is the memory taken by one reply.
 type historyReply struct {
 	key   historyKey
-	since time.Time
 	bytes int
 	// The session is gone and everything has been returned.
 	closed bool
@@ -74,7 +79,7 @@ type historyLedger struct {
 var historyMemory = &historyLedger{clients: make(map[historyKey]*historyClient)}
 
 func (l *historyLedger) open(sess *Session) *historyReply {
-	r := &historyReply{key: historyKey{sess: sess}, since: time.Now()}
+	r := &historyReply{key: historyKey{sess: sess}}
 	if sess.multi != nil {
 		r.key = historyKey{sess: sess.multi, sid: sess.sid}
 	}
@@ -120,7 +125,7 @@ func (l *historyLedger) add(r *historyReply, size int) error {
 		return errHistoryBusy
 	}
 	if client == nil {
-		client = &historyClient{replies: make(map[*historyReply]struct{})}
+		client = &historyClient{replies: make(map[*historyReply]struct{}), since: time.Now()}
 		l.clients[r.key] = client
 	}
 	client.replies[r] = struct{}{}
@@ -131,32 +136,28 @@ func (l *historyLedger) add(r *historyReply, size int) error {
 	return nil
 }
 
-// oldest tells since when the client has been waiting for a reply.
-func (c *historyClient) oldest() time.Time {
-	first := time.Now()
-	for r := range c.replies {
-		if r.since.Before(first) {
-			first = r.since
-		}
+// took records that the client has received a part of its replies.
+func (c *historyClient) took(size int) {
+	if c.taken += size; c.taken >= historyProgress {
+		c.since, c.taken = time.Now(), 0
 	}
-	return first
 }
 
 func (c *historyClient) stalled() bool {
-	return time.Since(c.oldest()) > historyStall
+	return c.bytes > historySmallBytes && time.Since(c.since) > historyStall
 }
 
 // slowest finds the client to blame for the lack of memory, if there is one.
 func (l *historyLedger) slowest() *Session {
 	var slow *Session
-	first := time.Now().Add(-historyStall)
+	var first time.Time
 	for key, client := range l.clients {
 		// The transport between nodes has its own deadline.
-		if key.sess.isMultiplex() {
+		if key.sess.isMultiplex() || !client.stalled() {
 			continue
 		}
-		if since := client.oldest(); since.Before(first) {
-			slow, first = key.sess, since
+		if slow == nil || client.since.Before(first) {
+			slow, first = key.sess, client.since
 		}
 	}
 	return slow
@@ -191,7 +192,11 @@ func (l *historyLedger) free(msgs ...*ServerComMessage) {
 	l.lock.Lock()
 	for _, msg := range msgs {
 		if msg.history != nil {
-			l.release(msg.history, historySize(msg.Data.Head, msg.Data.Content))
+			size := historySize(msg.Data.Head, msg.Data.Content)
+			if client := l.clients[msg.history.key]; client != nil && !msg.history.closed {
+				client.took(size)
+			}
+			l.release(msg.history, size)
 			msg.history = nil
 		}
 	}
@@ -225,10 +230,11 @@ func historySize(head map[string]any, content any) int {
 // disconnectSlow closes the connection of a client which does not read its
 // replies. The rest is cleaned up the same way as when the client disconnects.
 func (s *Session) disconnectSlow() {
-	if !s.disconnecting.CompareAndSwap(false, true) {
+	// The client of a multiplexing session is connected to another node.
+	if s.isMultiplex() || !s.disconnecting.CompareAndSwap(false, true) {
 		return
 	}
-	logs.Warn.Printf("session: disconnecting a slow client, history not read for over %v, sid='%s' uid='%s'",
+	logs.Warn.Printf("session: disconnecting a slow client, history not read for %v, sid='%s' uid='%s'",
 		historyStall, s.sid, s.uid)
 	switch s.proto {
 	case WEBSOCK:

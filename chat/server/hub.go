@@ -420,6 +420,13 @@ func (h *Hub) loadSys(c *Cluster) {
 // can neither serve nor be replaced while a topic is stuck.
 var unloadTimeout = 30 * time.Second
 
+// databaseResponds tells if terminating the node can help: it would not be able
+// to start without the database.
+var databaseResponds = func() bool {
+	_, err := store.Topics.Get("sys")
+	return err == nil
+}
+
 // stopNode lets the other nodes take over by terminating the process.
 var stopNode = func(reason string) {
 	logs.Err.Fatalln(reason)
@@ -447,15 +454,23 @@ func (h *Hub) unloadMasters() {
 		stopped = append(stopped, t.(*Topic))
 		return true
 	})
-	timer, stop := time.NewTimer(unloadTimeout), stopNode
+	limit, responds, stop := unloadTimeout, databaseResponds, stopNode
+	timer := time.NewTimer(limit)
 	go func() {
 		defer timer.Stop()
 		for _, t := range stopped {
-			select {
-			case <-t.done:
-			case <-timer.C:
-				stop("cluster: topic '" + t.name + "' does not stop, terminating the node")
-				return
+			for running := true; running; {
+				select {
+				case <-t.done:
+					running = false
+				case <-timer.C:
+					if responds() {
+						stop("cluster: topic '" + t.name + "' does not stop, terminating the node")
+						return
+					}
+					logs.Err.Printf("cluster: topic '%s' does not stop, no database: still refusing service", t.name)
+					timer.Reset(limit)
+				}
 			}
 			h.stopping.Delete(t)
 		}

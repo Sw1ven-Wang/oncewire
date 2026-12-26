@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,14 +86,21 @@ func TestUnloadWaitsForEveryTopic(t *testing.T) {
 func TestStuckUnloadStopsNode(t *testing.T) {
 	c, h := testCluster(t)
 	stopped := make(chan string, 1)
-	oldLimit, oldStop := unloadTimeout, stopNode
-	unloadTimeout, stopNode = 20*time.Millisecond, func(reason string) { stopped <- reason }
-	defer func() { unloadTimeout, stopNode = oldLimit, oldStop }()
+	var online atomic.Bool
+	oldLimit, oldStop, oldProbe := unloadTimeout, stopNode, databaseResponds
+	unloadTimeout, stopNode, databaseResponds = 20*time.Millisecond, func(reason string) { stopped <- reason }, online.Load
+	defer func() { unloadTimeout, stopNode, databaseResponds = oldLimit, oldStop, oldProbe }()
 	stuck := &Topic{name: "grpStuck", exit: make(chan *shutDown, 1), done: make(chan struct{})}
 	h.topicPut(stuck.name, stuck)
 	c.fence()
 	<-h.fence
 	h.unloadMasters()
+	// A restart does not help while the database is down.
+	time.Sleep(100 * time.Millisecond)
+	if len(stopped) != 0 || !c.fenced() {
+		t.Fatal("terminated without a database")
+	}
+	online.Store(true)
 	select {
 	case <-stopped:
 	case <-time.After(time.Second):

@@ -52,6 +52,9 @@ while (Date.now() - t0 < 20000 && !reason) {
   const t = Date.now(), r = await page(carol, topics[1]).catch(e => ({ code: e.message })); complete(carol, topics[1], r) ? loaded++ : failed++; slowest = Math.max(slowest, Date.now() - t); await sleep(300);
   for (const b of boxes) { const l = spawnSync('docker', ['logs', '--since', since, b], { encoding: 'utf8', maxBuffer: 1 << 28 }); reason ||= (l.stdout + l.stderr).split('\n').find(x => x.includes('disconnecting a slow client')) || ''; }
 }
-ok(reason, '慢客户端被断开并记录原因', Date.now() - t0 + 'ms', reason);
+ok(reason.includes(`uid='${bob.uid}'`), '慢客户端被断开并记录原因', Date.now() - t0 + 'ms', reason);
+// 只有日志不算数：恢复读取后，这条连接必须真的结束。
+const ended = new Promise(r => { sock.once('close', () => r(true)); setTimeout(r, 5000, false); }); sock.resume();
+ok(await ended, '慢客户端的连接确实已关闭');
 ok(!failed && loaded && !carol.closed && !bob.closed, '期间同节点其他用户拉大历史全部成功', `成功 ${loaded} 失败 ${failed} 最慢 ${slowest}ms`);
 sock.destroy(); process.exit(bad ? 1 : 0);

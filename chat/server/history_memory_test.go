@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -81,7 +82,7 @@ func TestSlowClientIsDisconnected(t *testing.T) {
 	if l.add(l.open(slow), 1) != errHistoryBusy || slow.disconnecting.Load() {
 		t.Fatal("a client which is just over the limit must be asked to wait")
 	}
-	old.since = time.Now().Add(-2 * historyStall)
+	l.clients[old.key].since = time.Now().Add(-2 * historyStall)
 	l.add(l.open(slow), 1)
 	select {
 	case <-slow.hangup:
@@ -99,6 +100,73 @@ func TestSlowClientIsDisconnected(t *testing.T) {
 	}
 	if !slow.disconnecting.Load() || fast.disconnecting.Load() || other.disconnecting.Load() {
 		t.Fatal("wrong client disconnected")
+	}
+}
+
+func TestReceivingClientIsNotDisconnected(t *testing.T) {
+	const message = 100 << 10
+	for _, tc := range []struct {
+		name  string
+		pages int  // messages waiting
+		takes bool // the client receives them
+		stays bool
+	}{
+		{"steady phone", 200, true, true},
+		{"stalled", 200, false, false},
+		{"nothing to win", 5, false, true},
+	} {
+		l := testLedger(t)
+		client := &Session{proto: GRPC, sid: "client", hangup: make(chan struct{})}
+		var queue []*ServerComMessage
+		for range tc.pages {
+			r := l.open(client)
+			msg := &ServerComMessage{Data: &MsgServerData{Content: json.RawMessage(make([]byte, message))}, history: r}
+			if err := l.add(r, historySize(nil, msg.Data.Content)); err != nil {
+				t.Fatal(tc.name, err)
+			}
+			queue = append(queue, msg)
+		}
+		// The wait began long ago. The replies at the end of the queue are as old.
+		l.clients[historyKey{sess: client}].since = time.Now().Add(-3 * historyStall)
+		if tc.takes {
+			client.written(queue[0])
+			client.written(queue[1])
+		}
+		fillers := 0
+		for ; l.add(l.open(&Session{proto: GRPC, sid: fmt.Sprint(fillers)}), 20<<20) == nil; fillers++ {
+		}
+		if fillers == 0 {
+			t.Fatal("the node limit was not reached by others")
+		}
+		if client.disconnecting.Load() == tc.stays {
+			t.Errorf("%s: disconnected=%v", tc.name, tc.stays)
+		}
+	}
+}
+
+func TestEvictedPollReturnsMemory(t *testing.T) {
+	l := testLedger(t)
+	old := globals.sessionStore
+	defer func() { globals.sessionStore = old }()
+	globals.sessionStore = NewSessionStore(time.Hour)
+	s, _ := globals.sessionStore.NewSession(httptest.NewRecorder(), "poll")
+	s.uid = types.Uid(7)
+	left := make(chan *ClientComMessage, 1)
+	s.addSub("grpOne", &Subscription{done: left})
+	if err := l.add(l.open(s), 1000); err != nil {
+		t.Fatal(err)
+	}
+	globals.sessionStore.EvictUser(s.uid, "")
+	select {
+	case <-left:
+	case <-time.After(time.Second):
+		t.Fatal("still attached to the topic")
+	}
+	if l.total != 0 {
+		t.Fatal("memory not returned", l.total)
+	}
+	if len(s.stop) != 1 {
+		t.Fatal("the reason is lost")
 	}
 }
 

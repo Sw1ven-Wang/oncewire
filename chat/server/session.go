@@ -534,6 +534,15 @@ func (s *Session) cleanUp(expired bool) {
 	s.stopSession(nil)
 }
 
+// abandon releases everything held by an evicted long polling session. A poll in
+// progress still has to deliver the reason, so the queues are left alone.
+func (s *Session) abandon() {
+	atomic.StoreInt32(&s.terminating, 1)
+	historyMemory.close(s)
+	s.inflightReqs.Wait()
+	s.unsubAll()
+}
+
 // Message received, convert bytes to ClientComMessage and dispatch
 func (s *Session) dispatchRaw(raw []byte) {
 	now := types.TimeNow()

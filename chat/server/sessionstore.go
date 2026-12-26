@@ -255,6 +255,8 @@ func (ss *SessionStore) EvictUser(uid types.Uid, skipSid string) {
 			delete(ss.sessCache, s.sid)
 			if s.proto == LPOLL {
 				ss.lru.Remove(s.lpTracker)
+				// There is no connection whose end would clean up the session.
+				go s.abandon()
 			}
 		}
 	}
