@@ -183,6 +183,9 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 }
 
 func (a *adapter) verifyMessageCommit(msg *t.Message, userID int64, key t.MessageDedupKey, result t.MessageSaveResult, commitErr error) (t.MessageSaveResult, error) {
+	if err := verifyMessageFault(key.ID); err != nil {
+		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
+	}
 	ctx, cancel := a.getContext()
 	if cancel != nil {
 		defer cancel()
