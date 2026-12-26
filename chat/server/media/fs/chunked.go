@@ -170,6 +170,10 @@ func (fh *fshandler) MergeChunks(uploadID string, mergeEpoch int, parts []types.
 		return "", nil, types.ErrMalformed
 	}
 
+	// Lost chunks are reported below even if the directory is gone with them.
+	if err := os.MkdirAll(dir, uploadDirMode); err != nil {
+		return "", nil, err
+	}
 	tmpPath := filepath.Join(dir, fmt.Sprintf("merge.%d.%s.tmp", mergeEpoch, randomHex8()))
 	outFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, chunkFileMode)
 	if err != nil {

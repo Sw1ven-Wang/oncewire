@@ -608,6 +608,9 @@ func (m *chunkedUploadManager) handlePutPart(wrt http.ResponseWriter, req *http.
 			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusRequestTimeout, "request timeout", now, nil))
 		case errors.Is(err, media.ErrChunkInvalid):
 			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusUnprocessableEntity, "chunk validation failed", now, nil))
+		case errors.Is(err, os.ErrNotExist):
+			// The directory was removed: the session has ended in the meantime.
+			m.replyAfterFenceLoss(wrt, uid, id, now)
 		default:
 			logs.Warn.Printf("chunked upload part write failed: id=%s uid=%s chunk=%d err=%v", id, uid, chunkIdx, withoutPath(err))
 			writeChunkedJSON(wrt, ErrUnknown("", "", now))
@@ -818,12 +821,16 @@ func (m *chunkedUploadManager) executeMerge(wrt http.ResponseWriter, uid types.U
 			logs.Warn.Printf("chunked upload: chunk lost: id=%s uid=%s chunk=%d", id, uid, lost.Index)
 			if derr := store.Chunked.DropPart(id, epoch, lost.Index); derr != nil {
 				_ = store.Chunked.ReleaseMerge(id, epoch)
-				writeChunkedJSON(wrt, decodeStoreError(derr, "", now, nil))
+				m.replyAfterFenceLoss(wrt, uid, id, now)
 				return
 			}
 			writeChunkedJSON(wrt, chunkedCtrlResponse(http.StatusConflict, "missing chunks", now, map[string]any{
 				"missing": []int{lost.Index},
 			}))
+		case errors.Is(err, os.ErrNotExist):
+			// The directory was removed: the session has ended in the meantime.
+			_ = store.Chunked.ReleaseMerge(id, epoch)
+			m.replyAfterFenceLoss(wrt, uid, id, now)
 		default:
 			_ = store.Chunked.ReleaseMerge(id, epoch)
 			logs.Warn.Printf("chunked upload merge failed: id=%s uid=%s epoch=%d err=%v", id, uid, epoch, withoutPath(err))
@@ -856,6 +863,10 @@ func (m *chunkedUploadManager) executeMerge(wrt http.ResponseWriter, uid types.U
 	if err != nil {
 		_, _ = store.Files.FinishUpload(fdef, false, 0)
 		_ = store.Chunked.ReleaseMerge(id, epoch)
+		if errors.Is(err, os.ErrNotExist) {
+			m.replyAfterFenceLoss(wrt, uid, id, now)
+			return
+		}
 		logs.Warn.Printf("chunked upload finalize file failed: id=%s uid=%s err=%v", id, uid, withoutPath(err))
 		writeChunkedJSON(wrt, ErrUnknown("", "", now))
 		return
@@ -956,7 +967,7 @@ func runChunkedGCOnce(rowRetention, orphanMinAge time.Duration, blockSize int) e
 	}
 	for _, id := range gcRes.CleanupDirIDs {
 		if rerr := ch.RemoveStagingDir(id); rerr != nil {
-			logs.Warn.Printf("chunked gc: remove staging dir id=%s err=%v", id, rerr)
+			logs.Warn.Printf("chunked gc: remove staging dir id=%s err=%v", id, withoutPath(rerr))
 		}
 	}
 

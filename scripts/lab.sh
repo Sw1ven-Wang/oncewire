@@ -49,11 +49,11 @@ case $ACTION in
     echo "已备份 $F" ;;
   restore)
     [ -f "${1:-}" ] && tail -1 "$1" | grep -q 'Dump completed' || { echo "备份文件不存在或不完整：${1:-}"; exit 1; }
-    dc down; "$0" "$MODE" backup
+    dc down; "$ROOT/scripts/lab.sh" "$MODE" backup
     # 旧版本不认识新表，因此先整库删除再导入。上传的文件不受影响。
     { echo 'DROP DATABASE IF EXISTS tinode;'; cat "$1"; } | dc exec -T -e MYSQL_PWD=tinode-local db mysql -uroot
     echo "已恢复 $1。请启动与该备份相同版本的程序。" ;;
-  upgrade) dc down; "$0" "$MODE" backup; INIT_FLAGS=--upgrade "$0" "$MODE" up ;;
+  upgrade) dc down; "$ROOT/scripts/lab.sh" "$MODE" backup; INIT_FLAGS=--upgrade "$ROOT/scripts/lab.sh" "$MODE" up ;;
   down) dc down ;;
   status) dc ps ;;
   logs) dc logs --tail "${1:-100}" ;;

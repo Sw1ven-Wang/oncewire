@@ -4,8 +4,11 @@ import { hashFile } from './sha256.js';
 // Files larger than this are uploaded in chunks which survive a lost
 // connection and a page reload.
 export const CHUNKED_MIN_SIZE = 4 << 20;
+// Chunks sent at once by all files together: the server limits an account.
 const PARALLEL = 3;
 const ATTEMPTS = 6;
+// How long to wait for a busy server.
+const BUSY_LIMIT = 5 * 60000;
 // Used for hashing only until the server tells its own.
 const CHUNK_SIZE = 4 << 20;
 
@@ -49,7 +52,7 @@ function request(base, auth) {
     };
     // The server waits for slow chunks up to 94 seconds.
     xhr.timeout = 150000;
-    xhr.ontimeout = () => finish(reject, new TransferError(0));
+    xhr.ontimeout = () => finish(reject, new TransferError(408));
     xhr.onerror = () => finish(reject, new TransferError(0));
     xhr.onabort = () => finish(reject, signal?.reason || new TransferError(0));
     signal?.addEventListener('abort', abort);
@@ -75,6 +78,7 @@ export default class Transfers {
       const token = client.getAuthToken()?.token;
       return token && {'X-Tinode-APIKey': client._apiKey, 'X-Tinode-Auth': 'Token ' + token};
     });
+    this.slots = {limit: PARALLEL, active: 0, waiting: []};
     this.entries = [];
     try {
       this.entries = JSON.parse(sessionStorage.getItem(this.storageKey) || '[]')
@@ -201,13 +205,46 @@ export default class Transfers {
     this.closed = true;
   }
 
+  // Takes a turn to send a chunk.
+  async turn(signal, operation) {
+    const {slots} = this;
+    if (slots.active >= slots.limit) {
+      await new Promise((resolve, reject) => {
+        slots.waiting.push(resolve);
+        signal.addEventListener('abort', () => {
+          const i = slots.waiting.indexOf(resolve);
+          if (i >= 0) {
+            slots.waiting.splice(i, 1);
+            reject(signal.reason);
+          }
+        }, {once: true});
+      });
+    } else {
+      slots.active++;
+    }
+    try {
+      signal.throwIfAborted();
+      return await operation();
+    } catch (err) {
+      // Too slow to send several chunks at once: each gets the whole bandwidth.
+      if (err.code === 408) slots.limit = 1;
+      throw err;
+    } finally {
+      // The turn passes to the next one.
+      if (slots.active <= slots.limit && slots.waiting.length) slots.waiting.shift()();
+      else slots.active--;
+    }
+  }
+
   async retry(signal, operation) {
+    const since = Date.now();
     for (let n = 1; ; n++) {
       try {
         return await operation();
       } catch (err) {
         signal.throwIfAborted();
         const again = err instanceof TransferError && (err.code === 0 || err.code === 408 || err.code === 429 || err.code >= 500 && err.code !== 501);
+        if (again && err.params?.what === 'busy' && Date.now() - since < BUSY_LIMIT) n = Math.min(n, 2);
         if (!again || n >= ATTEMPTS) throw err;
         const wait = Math.max(+err.params?.retry_after || 0, Math.min(15000, 500 * 2 ** n)) * (0.75 + Math.random() / 2);
         await new Promise((resolve, reject) => {
@@ -299,9 +336,9 @@ export default class Transfers {
           let corrupted = 0;
           await this.retry(both, async function attempt() {
             try {
-              await this.http('PUT', entry.id + '/' + n, {signal: both, body: file.slice(n * chunk, n * chunk + length(n)),
+              await this.turn(both, () => this.http('PUT', entry.id + '/' + n, {signal: both, body: file.slice(n * chunk, n * chunk + length(n)),
                 headers: {'Content-Type': 'application/octet-stream', 'X-Chunk-SHA256': hashes.chunks[n]},
-                onProgress: bytes => { done.set(n, Math.min(bytes, length(n))); show(); }});
+                onProgress: bytes => { done.set(n, Math.min(bytes, length(n))); show(); }}));
             } catch (err) {
               done.delete(n);
               // Damaged on the way.

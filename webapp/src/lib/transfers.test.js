@@ -33,7 +33,8 @@ function lab({chunk = MB} = {}) {
   const s = {sessions: new Map(), puts: [], completes: 0, active: 0, peak: 0, intercept: null, sent: [], seen: []};
   s.http = async (method, path, {body, headers, signal, onProgress} = {}) => {
     const [id, op] = path.split('/');
-    s.active++;
+    const put = method === 'PUT' ? 1 : 0;
+    s.active += put;
     s.peak = Math.max(s.peak, s.active);
     try {
       await new Promise(resolve => setTimeout(resolve));
@@ -67,7 +68,7 @@ function lab({chunk = MB} = {}) {
       session.bytes = bytes;
       return {url: '/v0/file/s/' + id};
     } finally {
-      s.active--;
+      s.active -= put;
     }
   };
   s.open = (extra = {}) => new Transfers({server: 'http://x', uid: 'usrA', http: s.http, changed: list => s.seen.push(list.map(e => e.state)),
@@ -107,6 +108,37 @@ test('an expired session is replaced, a completed one is not uploaded again', as
   await t.resume(done);
   expect(s.puts).toEqual([]);
   expect(s.sent[2].url).toBe('/v0/file/s/done');
+});
+
+test('several files share the slots, a slow connection sends one chunk at a time', async () => {
+  const s = lab(), t = s.open();
+  const all = ['grpA', 'grpB', 'grpC'].map(topic => t.add(topic, file()));
+  await Promise.all(all.map(e => e.run));
+  expect(s.sent.map(m => m.topic).sort()).toEqual(['grpA', 'grpB', 'grpC']);
+  expect(s.peak).toBeLessThanOrEqual(3);
+  expect(t.slots.active).toBe(0);
+
+  let slow = 3, peak = 0, puts = 0;
+  s.intercept = method => {
+    if (method !== 'PUT') return null;
+    if (slow > 0) return slow-- && new TransferError(408);
+    peak = Math.max(peak, t.slots.active);
+    puts++;
+    return null;
+  };
+  const entry = t.add('grpA', file());
+  await entry.run;
+  expect([peak, puts, s.sent.length, t.slots.active]).toEqual([1, 6, 4, 0]);
+}, 20000);
+
+test('waiting for a slot ends upon cancel', async () => {
+  const s = lab(), t = s.open();
+  const all = ['grpA', 'grpB'].map(topic => t.add(topic, file()));
+  while (!s.puts.length) await settle();
+  t.cancel(all[0]);
+  await all[1].run;
+  expect(s.sent.map(m => m.topic)).toEqual(['grpB']);
+  expect(t.slots).toMatchObject({active: 0, waiting: []});
 });
 
 test('uploads with bounded parallelism, then sends one message', async () => {

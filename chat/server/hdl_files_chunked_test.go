@@ -107,6 +107,18 @@ var (
 	realStoreChunked  = store.Chunked
 )
 
+// Both loggers write to the same buffer.
+type lockedWriter struct {
+	sync.Mutex
+	w io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.Lock()
+	defer l.Unlock()
+	return l.w.Write(p)
+}
+
 func setupChunkedHTTPMySQL(t *testing.T, cfg *chunkedMediaConfig) *chunkedTestEnv {
 	t.Helper()
 	dsn := os.Getenv("TEST_MYSQL_DSN")
@@ -166,8 +178,9 @@ func setupChunkedHTTPMySQL(t *testing.T, cfg *chunkedMediaConfig) *chunkedTestEn
 	oldMgr := globals.chunkedUploads
 	oldInfo, oldWarn := logs.Info, logs.Warn
 	var logBuf bytes.Buffer
-	logs.Info = log.New(&logBuf, "I ", 0)
-	logs.Warn = log.New(&logBuf, "W ", 0)
+	shared := &lockedWriter{w: &logBuf}
+	logs.Info = log.New(shared, "I ", 0)
+	logs.Warn = log.New(shared, "W ", 0)
 
 	salt := []byte("0123456789abcdef0123456789abcdef")
 	globals.apiKeySalt = salt

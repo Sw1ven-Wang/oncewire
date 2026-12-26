@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -115,6 +116,18 @@ func TestChunkedStorageProblems(t *testing.T) {
 		}
 		if code := env.put(path+"/1", chunk); code != 200 {
 			t.Fatal("repeated chunk", code)
+		}
+	}
+	// So is everything if the whole directory is gone.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if r, _ := env.doReq(env.alice, http.MethodPost, path+"/complete", nil, nil); r.Code != http.StatusConflict {
+			t.Fatal("complete without the directory", r.Code, r.Body)
+		}
+		if code := env.put(fmt.Sprint(path, "/", i), chunk); code != 200 {
+			t.Fatal("repeated chunk", i, code)
 		}
 	}
 	r, resp := env.doReq(env.alice, http.MethodPost, path+"/complete", nil, nil)
