@@ -7,6 +7,7 @@ import { FormattedMessage, defineMessages, injectIntl } from 'react-intl';
 import { Drafty, Tinode, TheCard } from 'tinode-sdk';
 
 const CallPanel = React.lazy(_ => import('../widgets/call-panel.jsx'));
+import MessageWindow from '../widgets/message-window.jsx';
 import ChatMessage from '../widgets/chat-message.jsx';
 import ContactBadges from '../widgets/contact-badges.jsx';
 const DocPreview = React.lazy(_ => import('../widgets/doc-preview.jsx'));
@@ -31,11 +32,7 @@ import { blobToBase64, fileToBase64, imageScaled, importVCard, makeImageUrl } fr
 import HashNavigation from '../lib/navigation.js';
 import { bytesToHumanSize, relativeDateFormat, shortDateFormat } from '../lib/strformat.js';
 
-// Run timer with this frequency (ms) for checking notification queue.
-const NOTIFICATION_EXEC_INTERVAL = 300;
-// Scroll distance before [go to latest message] button is shown.
-const SHOW_GO_TO_LAST_DIST = 100;
-// Sctoll distance from the top when fetching the page of earlier messages is triggered.
+// Start loading older messages within this distance from the top.
 const FETCH_PAGE_TRIGGER = 40;
 
 const messages = defineMessages({
@@ -191,6 +188,7 @@ class MessagesView extends React.Component {
     this.handleDrop = this.handleDrop.bind(this);
 
     this.chatMessageRefs = {};
+    this.list = React.createRef();
     this.getOrCreateMessageRef = this.getOrCreateMessageRef.bind(this);
 
     // Keeps track of the drag event.
@@ -288,25 +286,10 @@ class MessagesView extends React.Component {
   }
 
   componentDidUpdate(prevProps, prevState) {
-    // Scroll last message into view on component update e.g. on message received
-    // or vertical shrinking.
-    if (this.messagesScroller &&
-      (prevState.topic != this.state.topic || prevState.maxSeqId != this.state.maxSeqId ||
-        prevState.minSeqId != this.state.minSeqId)) {
-      // New message.
-      if (this.state.scrollPosition < SHOW_GO_TO_LAST_DIST) {
-        this.messagesScroller.scrollTop = this.messagesScroller.scrollHeight -
-          this.state.scrollPosition - this.messagesScroller.offsetHeight;
-      }
-    }
-
     const win = this.props.sync?.windows.get(this.state.topic);
-    if (win?.positioned && win.divider && !win.located && this.messagesScroller) {
-      const divider = this.messagesScroller.querySelector('[data-testid="unread-divider"]');
-      if (divider) {
-        win.located = true;
-        divider.scrollIntoView({block: 'start', behavior: 'instant'});
-      }
+    if (win?.positioned && win.divider && !win.located && this.list.current) {
+      win.located = true;
+      this.list.current.jump('unread', 'start');
     }
     this.updateReads();
     this.componentSetup(prevProps, prevState);
@@ -380,7 +363,7 @@ class MessagesView extends React.Component {
         rtcPanel: null,
         minimizedCallPanel: false,
         typingIndicator: false,
-        scrollPosition: 0,
+        newMessages: 0,
         fetchingMessages: false,
         peerMessagingDisabled: false,
         channel: false,
@@ -407,7 +390,7 @@ class MessagesView extends React.Component {
         rtcPanel: null,
         minimizedCallPanel: false,
         typingIndicator: false,
-        scrollPosition: 0,
+        newMessages: 0,
         fetchingMessages: false,
         showGoToLastButton: false,
         contentToEdit: null,
@@ -639,19 +622,15 @@ class MessagesView extends React.Component {
     this.cancelReads();
     if (node) {
       node.addEventListener('scroll', this.handleScrollEvent);
-      this.messagesScroller.scrollTop = this.messagesScroller.scrollHeight -
-        this.state.scrollPosition - this.messagesScroller.offsetHeight;
     }
   }
 
   // Get older messages and show/hide [go to latest message] button.
   handleScrollEvent(event) {
-    const pos = event.target.scrollHeight - event.target.scrollTop - event.target.offsetHeight;
-    this.setState({
-      scrollPosition: pos,
-      // Show [go to latest message] if far enough from bottom and scrolling down.
-      showGoToLastButton: (pos > SHOW_GO_TO_LAST_DIST) && (pos < this.state.scrollPosition),
-    });
+    const away = !this.list.current?.following;
+    if (away !== this.state.showGoToLastButton || (!away && this.state.newMessages)) {
+      this.setState({showGoToLastButton: away, newMessages: away ? this.state.newMessages : 0});
+    }
 
     this.updateReads();
     const sync = this.props.sync;
@@ -677,10 +656,9 @@ class MessagesView extends React.Component {
   }
 
   goToLatestMessage() {
-    this.setState({scrollPosition: 0});
-    if (this.messagesScroller) {
-      this.messagesScroller.scrollTop = this.messagesScroller.scrollHeight - this.messagesScroller.offsetHeight;
-    }
+    this.cancelReads();
+    this.list.current?.jump(null, 'end');
+    this.setState({newMessages: 0, showGoToLastButton: false});
   }
 
   handleDescChange(desc) {
@@ -749,25 +727,14 @@ class MessagesView extends React.Component {
       return;
     }
 
-    clearTimeout(this.keyPressTimer)
-    this.setState({maxSeqId: topic.maxMsgSeq(), minSeqId: topic.minMsgSeq(), typingIndicator: false}, _ => {
-      // Scroll to the bottom if the message is added to the end of the message
-      // list if already at the bottom, otherwise show [go to latest] button.
-      // Implemented as a callback to be sure the scroll height has been updated.
-      if (topic.isNewMessage(msg.seq)) {
-        if (this.state.scrollPosition > SHOW_GO_TO_LAST_DIST) {
-          this.setState({showGoToLastButton: true});
-        } else {
-          this.goToLatestMessage();
-        }
-      } else {
-        if (this.messagesScroller) {
-          this.messagesScroller.scrollTop = this.messagesScroller.scrollHeight - this.state.scrollPosition -
-            this.messagesScroller.offsetHeight;
-        }
-      }
-    });
-
+    clearTimeout(this.keyPressTimer);
+    const away = this.list.current && !this.list.current.following;
+    const max = topic.maxMsgSeq();
+    this.setState(prev => ({
+      maxSeqId: max, minSeqId: topic.minMsgSeq(), typingIndicator: false,
+      newMessages: away && !msg.head?.replace && msg.seq > prev.maxSeqId && msg.seq === max ?
+        prev.newMessages + 1 : prev.newMessages
+    }));
   }
 
   handleAllMessagesReceived(count) {
@@ -1416,7 +1383,7 @@ class MessagesView extends React.Component {
     }
     // Wait for the new rows' refs, then jump instantly without sampling
     // intermediate scroll positions or following a stale ref in another chat.
-    this.forceUpdate(() => {
+    this.forceUpdate(() => this.list.current?.jump(Number(replyToSeq), 'center', () => {
       if (this.pendingJump !== jump) {
         return;
       }
@@ -1426,7 +1393,6 @@ class MessagesView extends React.Component {
       }
       const row = ref.current;
       if (row) {
-        row.scrollIntoView({block: 'center', behavior: 'instant'});
         row.classList.add('flash');
         setTimeout(() => row.classList.remove('flash'), 1000);
       } else {
@@ -1435,7 +1401,7 @@ class MessagesView extends React.Component {
         }), 'warn');
       }
       this.updateReads();
-    });
+    }));
   }
 
   handleUnpinMessage(seq) {
@@ -1615,11 +1581,25 @@ class MessagesView extends React.Component {
         this.state.pins.forEach(seq => pinnedMessages.push(topic.displayMessage(seq)));
 
         const win = this.props.sync?.windows.get(topic.name);
-        const messageNodes = [];
-        let previousFrom = null;
-        let prevDate = null;
-        let chatBoxClass = null;
-        const renderMessage = (msg, prev, next, i) => {
+        const items = [];
+        let prevDate;
+        const addNode = node => items.push({key: node.key, node});
+        const renderMessage = (msg, prev, next) => {
+          const day = msg.ts?.toDateString?.() || new Date(msg.ts).toDateString();
+          if (prevDate !== day) {
+            addNode(<MetaMessage date={relativeDateFormat(msg.ts)}
+              locale={this.props.intl.locale} key={'date-' + msg.seq} />);
+            prevDate = day;
+          }
+          if (win?.divider === msg.seq) {
+            addNode(<li className="unread-divider" data-testid="unread-divider" key="unread">
+              <FormattedMessage id="unread_divider" defaultMessage="Unread messages" />
+            </li>);
+          }
+          items.push({key: msg.seq, msg, prev, next});
+        };
+        const draw = ({msg, prev, next}) => {
+          const previousFrom = prev ? (prev.from || 'chan') : null;
           let nextFrom = next ? (next.from || 'chan') : null;
 
           let sequence = 'single';
@@ -1633,7 +1613,6 @@ class MessagesView extends React.Component {
           } else if (thisFrom == nextFrom) {
             sequence = 'first';
           }
-          previousFrom = thisFrom;
 
           const isReply = !(thisFrom == this.props.myUserId);
           const deliveryStatus = topic.msgStatus(msg, true);
@@ -1644,7 +1623,6 @@ class MessagesView extends React.Component {
             userName = user.public.fn;
             userAvatar = makeImageUrl(user.public.photo);
           }
-          chatBoxClass = groupTopic ? 'chat-box group' : 'chat-box';
 
           // Ref for this chat message.
           const ref = this.getOrCreateMessageRef(msg.seq);
@@ -1653,77 +1631,51 @@ class MessagesView extends React.Component {
             replyToSeq = null;
           }
 
-          if (msg.hi) {
-            // Deleted message.
-            messageNodes.push(
-              <MetaMessage
-                deleted={true}
-                key={msg.seq} />
-              );
-          } else {
-            const thisDate = new Date(msg.ts);
-            // This message was sent on a different date than the previous.
-            if (!prevDate || prevDate.toDateString() != thisDate.toDateString()) {
-              messageNodes.push(
-                <MetaMessage
-                  date={relativeDateFormat(msg.ts)}
-                  locale={this.props.intl.locale}
-                  key={'date-' + msg.seq} />
-              );
-              prevDate = thisDate;
-            }
-            if (win?.divider === msg.seq) {
-              messageNodes.push(
-                <li className="unread-divider" data-testid="unread-divider" key="unread">
-                  <FormattedMessage id="unread_divider" defaultMessage="Unread messages" />
-                </li>);
-            }
-            messageNodes.push(
-              <ChatMessage
-                tinode={this.props.tinode}
-                topic={this.state.topic}
-                content={msg.content}
-                mimeType={msg.head && msg.head.mime}
-                replyToSeq={replyToSeq}
-                edited={msg.head && !msg.head.webrtc && msg.head.replace}
-                timestamp={msg.ts}
-                response={isReply}
-                seq={msg.seq}
-                isGroup={groupTopic}
-                isChan={this.state.channel}
-                userFrom={userFrom}
-                userName={userName}
-                userAvatar={userAvatar}
-                sequence={sequence}
-                received={deliveryStatus}
-                cmid={msg.head?.['x-im-cmid']}
-                reupload={msg._reupload}
-                retry={msg._retry}
-                discard={msg._discard}
-                uploader={msg._uploader}
-                userIsWriter={this.state.isWriter}
-                userIsAdmin={this.state.isAdmin}
-                pinned={this.state.pins.includes(msg.seq)}
-                viewportWidth={this.props.viewportWidth}  // Used by `formatter`.
-                showContextMenu={topic._revoked ? null : this.handleShowMessageContextMenu}
-                onExpandMedia={this.handleExpandMedia}
-                onFormResponse={this.handleFormResponse}
-                onCancelUpload={this.handleCancelUpload}
-                pickReply={this.handlePickReply}
-                editMessage={this.handleEditMessage}
-                onQuoteClick={this.handleQuoteClick}
-                onAcceptCall={this.props.onAcceptCall}
-                onError={this.props.onError}
-                ref={ref}
-                key={msg.seq} />
-            );
-          }
+          return (
+            <ChatMessage
+              tinode={this.props.tinode}
+              topic={this.state.topic}
+              content={msg.content}
+              mimeType={msg.head && msg.head.mime}
+              replyToSeq={replyToSeq}
+              edited={msg.head && !msg.head.webrtc && msg.head.replace}
+              timestamp={msg.ts}
+              response={isReply}
+              seq={msg.seq}
+              isGroup={groupTopic}
+              isChan={this.state.channel}
+              userFrom={userFrom}
+              userName={userName}
+              userAvatar={userAvatar}
+              sequence={sequence}
+              received={deliveryStatus}
+              cmid={msg.head?.['x-im-cmid']}
+              reupload={msg._reupload}
+              retry={msg._retry}
+              discard={msg._discard}
+              uploader={msg._uploader}
+              userIsWriter={this.state.isWriter}
+              userIsAdmin={this.state.isAdmin}
+              pinned={this.state.pins.includes(msg.seq)}
+              viewportWidth={this.props.viewportWidth}  // Used by `formatter`.
+              showContextMenu={topic._revoked ? null : this.handleShowMessageContextMenu}
+              onExpandMedia={this.handleExpandMedia}
+              onFormResponse={this.handleFormResponse}
+              onCancelUpload={this.handleCancelUpload}
+              pickReply={this.handlePickReply}
+              editMessage={this.handleEditMessage}
+              onQuoteClick={this.handleQuoteClick}
+              onAcceptCall={this.props.onAcceptCall}
+              onError={this.props.onError}
+              ref={ref}
+              key={msg.seq} />
+          );
         };
 
         if (win?.preview && win.preview.low < win.start) {
           const {low, hi} = win.preview;
           if (low > 1) {
-            messageNodes.push(
+            addNode(
               <li className="sync-alert" key="preview-older">
                 <button type="button" disabled={win.state !== 'idle'} onClick={() => this.handleQuoteClick(low - 1)}>
                   <FormattedMessage id="load_older" defaultMessage="Load earlier messages" />
@@ -1732,7 +1684,7 @@ class MessagesView extends React.Component {
           }
           topic.messages(renderMessage, low, Math.min(hi, win.start));
           if (hi < win.start) {
-            messageNodes.push(
+            addNode(
               <li className="sync-alert" data-testid="history-gap" key="preview-gap">
                 <FormattedMessage id="history_gap" defaultMessage="Some messages between these pages are not loaded." />
                 <button type="button" disabled={win.state !== 'idle'}
@@ -1740,7 +1692,7 @@ class MessagesView extends React.Component {
                   <FormattedMessage id="load_older" defaultMessage="Load earlier messages" />
                 </button>
               </li>);
-            prevDate = previousFrom = null;
+            prevDate = null;
           }
         }
         topic.messages(renderMessage, win?.start ?? undefined);
@@ -1804,23 +1756,27 @@ class MessagesView extends React.Component {
               <div className="sync-alert" data-testid="history-older-hint">
                 <FormattedMessage id="older_unread" defaultMessage="Scroll up to load earlier unread messages" />
                 <button type="button" data-testid="load-older" disabled={win.state !== 'idle'}
-                  onClick={() => this.props.sync.request(topic, false, 100)}>
+                  onClick={() => this.props.sync.request(topic, false, win.start > 2201 ? 1000 : 100)}>
                   <FormattedMessage id="load_older" defaultMessage="Load earlier messages" />
                 </button>
               </div> : null}
             <div id="messages-container" className={darkModeClass}>
               <button id="go-to-latest" data-testid="jump-latest"
                 title={formatMessage({id: 'jump_latest', defaultMessage: 'Jump to latest'})}
-                className={'action-button' + (this.state.showGoToLastButton ||
-                  this.state.scrollPosition > SHOW_GO_TO_LAST_DIST ? '' : ' hidden')}
+                className={'action-button' + (this.state.showGoToLastButton || this.state.newMessages ? '' : ' hidden')}
                 onClick={this.goToLatestMessage}>
                 <i className="material-icons">arrow_downward</i>
+                {this.state.newMessages > 0 && <span className="new-count" data-testid="new-message-count">
+                  {this.state.newMessages}
+                </span>}
               </button>
-              <div id="messages-panel" ref={this.handleScrollReference} data-testid="msg-list"
+              <div id="messages-panel" tabIndex={0} ref={this.handleScrollReference} data-testid="msg-list"
                 data-synced-to={win?.syncedTo || 0} data-sync-state={syncError ? 'error' : win?.state || 'idle'}>
-                <ul id="scroller" className={chatBoxClass}>
-                  {messageNodes}
-                </ul>
+                <MessageWindow key={topic.name} ref={this.list} items={items} high={topic.seq}
+                  className={groupTopic ? 'chat-box group' : 'chat-box'} draw={draw} onLayout={this.updateReads}
+                  onJump={this.handleQuoteClick} searchLabel={formatMessage({
+                    id: 'search_loaded_messages', defaultMessage: 'Search loaded messages'
+                  })} />
               </div>
               {!topic._revoked && (topic._readDisabled || !this.state.isReader) ?
               <div id="write-only-background">

@@ -535,10 +535,17 @@ export default class HistorySync {
         if (older && win.preview && win.start - older <= win.preview.hi) {
           older = Math.max(older, win.start - win.preview.low);
         }
+        // A multi-page prepend is a single visual update. Protocol pages
+        // still use the same bounded queries and completion checks.
         await win.fill(() => active() && topic.isSubscribed(), () => {
-          topic.onData?.();
-          this.changed();
+          if (older <= PAGE) {
+            topic.onData?.();
+            this.changed();
+          }
         }, older);
+        if (active() && older > PAGE) {
+          topic.onData?.();
+        }
       }
       if (active() && preview && topic.isSubscribed()) {
         const revision = win.revision;
@@ -554,6 +561,9 @@ export default class HistorySync {
           win.preview = null;
         }
         if (!win.positioned || (older && !win.divider && !win.olderUnread)) {
+          if (win.positioned && older) {
+            win.located = true;
+          }
           win.divider = win.firstUnread();
           win.positioned = true;
         }
