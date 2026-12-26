@@ -242,8 +242,6 @@ export default class HistorySync {
     this.queue = new WorkQueue();
     this.windows = new Map();
     this.revoked = new Set();
-    // Opening a deleted DM should rejoin immediately, unlike a first contact.
-    this.leftTopics = new Set();
     this.reopening = new Map();
     this.periodic();
   }
@@ -299,7 +297,6 @@ export default class HistorySync {
   }
 
   open(topic) {
-    this.leftTopics.delete(topic.name);
     if (this.current !== topic) {
       this.release();
       this.current = topic;
@@ -364,7 +361,6 @@ export default class HistorySync {
   }
 
   left(topic) {
-    this.leftTopics.add(topic.name);
     if (this.current === topic) {
       this.release();
     }
@@ -374,6 +370,7 @@ export default class HistorySync {
     this.outbox.revoked.delete(topic.name);
     this.client.cacheRemTopic(topic.name);
     closeNotifications(topic.name);
+    this.onGone?.(topic.name);
     this.changed();
   }
 
@@ -383,6 +380,7 @@ export default class HistorySync {
     }
     this.revoked.add(topic.name);
     closeNotifications(topic.name);
+    this.onGone?.(topic.name);
     const win = this.windows.get(topic.name);
     clearTimeout(win?.retry);
     this.windows.delete(topic.name);

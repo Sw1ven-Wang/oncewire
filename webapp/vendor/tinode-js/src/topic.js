@@ -305,6 +305,11 @@ export default class Topic {
           // Name may change new123456 -> grpAbCdEf. Remove from cache under the old name.
           this._cacheDelSelf();
           this.name = ctrl.topic;
+          if (this.topic) {
+            // Contact lists identify topics by this field. Subscribing to the
+            // temporary name again would create another group.
+            this.topic = ctrl.topic;
+          }
         }
         this._cachePutSelf();
 

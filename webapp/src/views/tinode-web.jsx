@@ -605,7 +605,9 @@ class TinodeWeb extends React.Component {
       // Topic for MessagesView selector.
       let topicName = hash.path[1] || null;
       if (topicName != this.state.topicSelected) {
-        if (!Tinode.topicType(topicName)) {
+        // A temporary name is valid only while the group is being created.
+        if (!Tinode.topicType(topicName) || (Tinode.isNewGroupTopicName(topicName) &&
+            this.state.newTopicParams?._topicName !== topicName)) {
           // Clear invalid topic name and hide messages view on mobile.
           topicName = null;
           newState.mobilePanel = 'sidepanel';
@@ -907,6 +909,7 @@ class TinodeWeb extends React.Component {
       });
     }
     const sync = outbox.sync;
+    sync.onGone = name => this.composer?.forget(name);
     this.tinode.onTopicLeft = topic => sync.left(topic);
     this.tinode.onTopicRevoked = topic => sync.revoke(topic);
     this.tinode.onTopicAccess = (topic, acs) => {
@@ -1627,7 +1630,10 @@ class TinodeWeb extends React.Component {
       nextState.topicSelected = newName;
     }
     this.setState(nextState, _ => {
-      HashNavigation.navigateTo(HashNavigation.setUrlTopic('', newName));
+      // An existing chat has its address already. By now the user may have
+      // opened another chat, settings or the info panel: don't navigate away.
+      if (oldName === newName || HashNavigation.parseUrlHash(window.location.hash).path[1] !== oldName) return;
+      HashNavigation.replaceWith(HashNavigation.setUrlTopic('', newName));
     });
   }
 

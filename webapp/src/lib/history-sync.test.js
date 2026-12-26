@@ -319,12 +319,10 @@ test('delete clears cache and a new instance can subscribe without reloading', a
   client.delTopic = jest.fn().mockResolvedValue({code: 200});
   await topic.delTopic(true);
   const fresh = client.getTopic(topic.name);
-  expect(sync.leftTopics.has(fresh.name)).toBe(true);
   expect(fresh).not.toBe(topic);
   fresh.subscribe = jest.fn(async () => { fresh._attached = true; });
   fresh.getMeta = jest.fn().mockResolvedValue({});
   await sync.open(fresh);
-  expect(sync.leftTopics.has(fresh.name)).toBe(false);
   expect(fresh.subscribe).toHaveBeenCalledTimes(1);
   expect(sync.window(fresh).state).toBe('idle');
   sync.close();
@@ -442,6 +440,20 @@ test('only explicit reopening can attempt one subscription after eviction', asyn
   expect(topic._revoked).toBe(false);
   expect(sync.revoked.has(topic.name)).toBe(false);
   expect(sync.outbox.revoked.has(topic.name)).toBe(false);
+  sync.close();
+});
+
+test('leaving or losing a chat reports it once, a stale instance does not', () => {
+  const sync = manager();
+  sync.onGone = jest.fn();
+  sync.revoke(topic);
+  sync.revoke(topic);
+  expect(sync.onGone.mock.calls).toEqual([[topic.name]]);
+  sync.left(topic);
+  expect(sync.onGone).toHaveBeenCalledTimes(2);
+  client.getTopic(topic.name);
+  sync.revoke(topic);
+  expect(sync.onGone).toHaveBeenCalledTimes(2);
   sync.close();
 });
 

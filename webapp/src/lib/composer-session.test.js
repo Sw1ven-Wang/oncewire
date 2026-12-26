@@ -75,3 +75,32 @@ test('N2 retry resolves the replacement topic and keeps failure until a new atte
   replacement.finishUpload(true);
   expect(s.failures).toHaveLength(1);
 });
+
+test('a recording over the budget is kept for a retry, but another cannot be started', () => {
+  const s = new ComposerSession('one', 'alice', jest.fn());
+  s.track({}, 'a', 'one', jest.fn(), 60 * 1024 * 1024);
+  expect(s.full).toBe(false);
+  const size = 5 * 1024 * 1024;
+  expect(s.track({}, 'b', '', jest.fn(), size, undefined, true)).toBe(false);
+  const [voice] = s.failures;
+  expect(voice.topic).toBe('b');
+  expect(s.full).toBe(true);
+  expect(s.track({}, 'b', '', jest.fn(), size, voice, true)).toBe(false);
+  expect(s.failures).toEqual([voice]);
+  s.forget('a');
+  expect(s.track({}, 'b', '', jest.fn(), size, voice, true)).toBe(true);
+});
+
+test('losing a chat returns its budget and ignores the late result', () => {
+  const s = new ComposerSession('one', 'alice', jest.fn());
+  const pending = {}, failed = {};
+  s.track(failed, 'a', 'one', jest.fn(), 32 * 1024 * 1024);
+  s.track(pending, 'a', 'two', jest.fn(), 32 * 1024 * 1024);
+  s.track({}, 'b', 'three', jest.fn());
+  failed.finishUpload(true);
+  s.forget('a');
+  pending.finishUpload(true);
+  expect(s.failures).toEqual([]);
+  expect(s.reserved()).toBe(0);
+  expect(s.uploads.size).toBe(1);
+});

@@ -172,6 +172,7 @@ class MessagesView extends React.Component {
     this.handleClosePreview = this.handleClosePreview.bind(this);
     this.handleCallPanelToggle = this.handleCallPanelToggle.bind(this);
     this.handleFormResponse = this.handleFormResponse.bind(this);
+    this.uploadBudgetError = this.uploadBudgetError.bind(this);
     this.handleContextClick = this.handleContextClick.bind(this);
     this.handleShowMessageContextMenu = this.handleShowMessageContextMenu.bind(this);
     this.handleNewChatAcceptance = this.handleNewChatAcceptance.bind(this);
@@ -405,6 +406,8 @@ class MessagesView extends React.Component {
             type: nextProps.forwardMessage.type,
             size: size
           };
+          // A quote or an edit belongs to the chat it was started in.
+          nextState.reply = null;
         } else {
           // We are forwarding a message. Show preview.
           nextState.reply = {
@@ -826,7 +829,9 @@ class MessagesView extends React.Component {
 
   handleFormResponse(action, text, data) {
     if (action == 'pub') {
-      this.sendMessage(Drafty.attachJSON(Drafty.parse(text), data));
+      // Not a part of the message being edited, replied to or forwarded.
+      this.sendMessage(Drafty.attachJSON(Drafty.parse(text), data), null, null,
+        {...this.attachmentContext(), reply: null});
     } else if (action == 'url') {
       const url = new URL(data.ref);
       const params = url.searchParams;
@@ -928,14 +933,20 @@ class MessagesView extends React.Component {
     };
   }
 
-  trackUpload(context, uploader, name, size, retry) {
+  uploadBudgetError() {
+    this.props.onError(this.props.intl.formatMessage({
+      id: 'upload_budget', defaultMessage: 'Pending and failed uploads are limited to 64 MiB in total. Retry or cancel a file before sending another.'
+    }), 'err');
+  }
+
+  trackUpload(context, uploader, name, size, retry, recording) {
     const {session, reply} = context;
     const tracked = session.track(uploader, context.topic.name, name,
-      (view, topic, previous) => retry(view, {session, topic, reply, previous}), size, context.previous);
-    if (!tracked && !session.closed) {
-      this.props.onError(this.props.intl.formatMessage({
-        id: 'upload_budget', defaultMessage: 'Pending and failed uploads are limited to 64 MiB in total. Retry or cancel a file before sending another.'
-      }), 'err');
+      (view, topic, previous) => retry(view, {session, topic, reply, previous}), size, context.previous, recording);
+    // A double click on Retry is not an error: the first one has taken over.
+    const repeated = context.previous && !session.uploads.has(context.previous);
+    if (!tracked && !session.closed && !repeated) {
+      this.uploadBudgetError();
     }
     return tracked;
   }
@@ -1322,7 +1333,7 @@ class MessagesView extends React.Component {
             return;
           }
           if (!this.trackUpload(context, uploader, '', blob.size,
-            (view, next) => view.sendAudioAttachment(blob, preview, duration, next))) return;
+            (view, next) => view.sendAudioAttachment(blob, preview, duration, next), true)) return;
           const uploadCompletionPromise = uploadBlob(uploader, blob);
           const msg = Drafty.appendAudio(null, {
             mime: blob.type,
@@ -1893,6 +1904,7 @@ class MessagesView extends React.Component {
                 onSendMessage={this.sendMessage}
                 onAttachFile={this.props.forwardMessage ? null : this.handleAttachFile}
                 onAttachImage={this.props.forwardMessage ? null : this.handleAttachImageOrVideo}
+                onUploadBudget={this.uploadBudgetError}
                 onAttachAudio={this.props.forwardMessage ? null : this.sendAudioAttachment}
                 onError={this.props.onError}
                 onQuoteClick={this.handleQuoteClick}

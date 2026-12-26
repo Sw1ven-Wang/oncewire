@@ -27,6 +27,11 @@ export default class HashNavigation {
     window.location.hash = url;
   }
 
+  // The same without leaving the current address in the history.
+  static replaceWith(url) {
+    window.location.replace('#' + url);
+  }
+
   static composeUrlHash(path, params) {
     let url = path.join('/');
     const args = [];

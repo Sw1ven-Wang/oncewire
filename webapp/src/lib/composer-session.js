@@ -46,15 +46,32 @@ export default class ComposerSession {
     entry.retry(view, topic, entry);
   }
 
-  // Reserve bytes before upload so simultaneous failures cannot overflow
-  // the account budget. A retry transfers its reservation atomically.
-  track(uploader, topic, name, retry, size = 0, previous) {
-    if (this.closed || (previous && !this.uploads.has(previous))) return false;
-    let total = size;
+  reserved(except) {
+    let total = 0;
     for (const item of this.uploads) {
-      if (item !== previous) total += item.size || 0;
+      if (item !== except) total += item.size || 0;
     }
-    if (total > MAX_UPLOAD_BYTES) return false;
+    return total;
+  }
+
+  // No new recordings: this limits the excess to a single one.
+  get full() {
+    return this.reserved() >= MAX_UPLOAD_BYTES;
+  }
+
+  // Reserve bytes before upload so simultaneous failures cannot overflow
+  // the account budget. A retry transfers its reservation atomically. A voice
+  // recording has no other copy: over the budget it is kept for a later retry.
+  track(uploader, topic, name, retry, size = 0, previous, recording = false) {
+    if (this.closed || (previous && !this.uploads.has(previous))) return false;
+    if (this.reserved(previous) + size > MAX_UPLOAD_BYTES) {
+      if (recording && !previous) {
+        this.uploads.add({topic, name, retry, size, failed: true});
+        this.save();
+        this.changed(this.failures);
+      }
+      return false;
+    }
     if (previous) this.uploads.delete(previous);
     const entry = {topic, name, retry, size};
     this.uploads.add(entry);
@@ -77,6 +94,13 @@ export default class ComposerSession {
     this.save();
     this.changed(this.failures);
     return true;
+  }
+
+  // The chat is not accessible any more, neither are its Retry and Cancel.
+  forget(topic) {
+    for (const entry of [...this.uploads]) {
+      if (entry.topic === topic) this.remove(entry);
+    }
   }
 
   close() {

@@ -43,6 +43,8 @@ function wrapStandalone(res, id, name) {
   const passed = res.exitCode === 0;
   const lines = `${res.stdout}\n${res.stderr}`.trim().split('\n').filter(Boolean);
   const summary = lines.slice(-2).join(' | ');
+  // 失败时保留最后完成的步骤和完整报错，否则偶发失败无从查起。
+  const failure = [...res.stdout.trim().split('\n').slice(-3), res.stderr.trim().slice(0, 3000)].filter(Boolean).join('\n');
   return [{
     suite: res.script,
     id,
@@ -50,7 +52,7 @@ function wrapStandalone(res, id, name) {
     status: passed ? 'PASS' : 'FAIL',
     ms: res.ms,
     detail: passed ? summary : '',
-    error: passed ? '' : summary || `exit=${res.exitCode}`,
+    error: passed ? '' : failure || `exit=${res.exitCode}`,
   }];
 }
 

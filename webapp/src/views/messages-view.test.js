@@ -1,4 +1,5 @@
 import MessagesView from './messages-view.jsx';
+import ComposerSession from '../lib/composer-session.js';
 
 jest.mock('react-intl', () => ({defineMessages: x => x, injectIntl: x => x}));
 jest.mock('../lib/formatters.js', () => ({}));
@@ -78,4 +79,55 @@ test.each(['_deleted', '_revoked'])('N2 early exit after %s restores the upload 
   expect(saved).toBe(false);
   expect(view.props.sendMessage).not.toHaveBeenCalled();
   expect(uploader.finishUpload).toHaveBeenCalledWith(true);
+});
+
+test.each([
+  ['reply', {seq: 7, content: {txt: 'secret'}}],
+  ['edit', {seq: 7, editing: true, content: {txt: 'secret'}}]
+])('sharing a contact card drops the unfinished %s of the previous chat', (_, reply) => {
+  const topic = {
+    isSelfType: () => false, p2pPeerDesc: () => null, isChannelType: () => false, aux: () => null,
+    minMsgSeq: () => 0, maxMsgSeq: () => 0, maxClearId: () => 0, getAccessMode: () => null, acs: {}
+  };
+  const props = {topic: 'grpB', tinode: {getTopic: () => topic, cacheGetTopic: () => topic}, connected: false,
+    forwardMessage: {content: {fn: 'Card'}, type: 'text/x-the-card'}};
+  const next = MessagesView.getDerivedStateFromProps(props, {topic: 'grpA', reply, contentToEdit: 'secret'});
+  expect(next.docPreview.object).toEqual({fn: 'Card'});
+  expect(next.reply).toBeNull();
+  expect(next.contentToEdit).toBeNull();
+});
+
+test.each([
+  ['edit', {seq: 7, editing: true}, null],
+  ['reply', {seq: 7, content: {txt: 'quote'}}, null],
+  ['forward', {seq: null}, {msg: 'forwarded', head: {forwarded: 'grpA:1'}}]
+])('a form button during %s sends its own message', async (_, reply, forwardMessage) => {
+  const topic = {name: 'grpA'};
+  const sendMessage = jest.fn().mockResolvedValue(true);
+  const view = Object.create(MessagesView.prototype);
+  Object.assign(view, {
+    state: {topic: 'grpA', reply, contentToEdit: 'text'}, handleCancelReply: jest.fn(),
+    props: {tinode: {cacheGetTopic: () => topic}, sendMessage, forwardMessage, composer: {}}
+  });
+  await view.handleFormResponse('pub', 'Yes', {seq: 3});
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  const [content, , , head] = sendMessage.mock.calls[0];
+  expect(content.txt).toMatch(/^Yes/);
+  expect(head).toBeUndefined();
+  expect(view.handleCancelReply).not.toHaveBeenCalled();
+});
+
+test('a repeated retry click is silent, a full budget is not', () => {
+  const previous = {};
+  const session = new ComposerSession('one', 'alice', jest.fn());
+  const view = Object.create(MessagesView.prototype);
+  view.uploadBudgetError = jest.fn();
+  const context = {session, topic: {name: 'grpA'}, previous};
+  expect(view.trackUpload(context, {}, '', 1, jest.fn(), true)).toBe(false);
+  expect(view.uploadBudgetError).not.toHaveBeenCalled();
+  delete context.previous;
+  expect(view.trackUpload(context, {}, '', 65 * 1024 * 1024, jest.fn(), true)).toBe(false);
+  expect(view.uploadBudgetError).toHaveBeenCalledTimes(1);
+  expect(session.failures).toHaveLength(1);
+  session.close();
 });

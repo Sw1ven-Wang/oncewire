@@ -111,7 +111,8 @@ const started = Date.now();
 const log = text => console.log(project, Math.round((Date.now() - started) / 100) / 10, text);
 const shot = (p, name) => p.screenshot({path: evidence + '/' + name + '.png', animations: 'disabled'});
 const row = (p, text) => p.getByTestId('msg').filter({hasText: text});
-const chat = (p, text) => p.locator('#sidepanel [data-testid=contact]').filter({hasText: text});
+// Previews may contain the same text, e.g. a shared card.
+const chat = (p, name) => p.locator('#sidepanel [data-testid=contact]').filter({has: p.locator('.contact-title', {hasText: name})});
 async function press(target, key = 'Enter') {
   await target.waitFor({state: 'visible'});
   await target.press(key);
@@ -181,6 +182,10 @@ async function setup(account) {
         account.rejections++;
         return socket.send(JSON.stringify({ctrl: {id: login.id, code: account.rejectToken, text: 'invalid token'}}));
       }
+      if (/^(new|nch)/.test(sub?.topic)) {
+        account.created = (account.created || 0) + 1;
+        account.createId = sub.id;
+      }
       if (sub?.topic?.startsWith('usr')) (account.peerSubs ||= []).push(sub);
       if (login) return gate.then(() => server.send(raw));
       if (pub?.content === pending) sent.set(pub.id, pub.head['x-im-cmid']);
@@ -191,7 +196,8 @@ async function setup(account) {
       server.send(raw);
     });
     server.onMessage(raw => {
-      const {ctrl, data} = JSON.parse(raw);
+      const {ctrl, data, pres} = JSON.parse(raw);
+      if (pres?.topic === 'me' && pres.what === 'msg') account.notified?.();
       if (ctrl && sent.has(ctrl.id)) {
         if (ctrl.params?.dup) account.duplicate = true;
         if (account.drop) {
@@ -200,6 +206,9 @@ async function setup(account) {
         }
       }
       if (account.drop && data?.content === pending) return;
+      if (ctrl && ctrl.id === account.createId && account.holdCreate) {
+        return account.holdCreate.then(() => socket.send(raw));
+      }
       socket.send(raw);
     });
   });
@@ -303,9 +312,28 @@ try {
   await press(a.getByLabel('新建会话'));
   await press(a.locator('a[data-id=grp]'));
   await a.fill('#new-topic-fn', title);
+  // The contact list is refreshed while the group still has a temporary name.
+  let created;
+  alice.holdCreate = new Promise(resolve => { created = resolve; });
   await a.keyboard.press('Enter');
+  await a.waitForURL(/#\/new/);
+  const notified = new Promise(resolve => { alice.notified = resolve; });
+  assert.ok((await bob.client.sub(alice.client.uid)).code < 400);
+  await bob.client.pub(alice.client.uid, '建群时收到的消息');
+  await notified;
+  await a.waitForTimeout(300);
+  created();
   await a.waitForURL(/#\/grp/);
   const group = a.url().split('#/')[1].split('?')[0];
+  await open(a, bob.name);
+  await open(a, title);
+  assert.ok(a.url().includes(group));
+  const temporary = await a.evaluate(() => {
+    location.hash = '#/new12345';
+    return new Promise(done => setTimeout(() => done(document.querySelector('#send-message-input')), 300));
+  });
+  check(alice.created === 1 && !temporary, '建群只创建一个群，临时名称不能再次建群');
+  await open(a, title);
   await info(a);
   await press(a.locator('#info-view a').filter({hasText: 'security'}));
   await a.locator('#info-view .quoted tt').first().waitFor();
@@ -358,6 +386,28 @@ try {
   check(alice.lastPub?.head?.forwarded && !alice.lastPub.head.reply &&
     alice.lastPub.content.txt.includes('午休前') && !JSON.stringify(alice.lastPub).includes(secret) &&
     await a.inputValue('#send-message-input') === secret, 'N1 转发不夹带或清除目标草稿');
+  for (const action of ['回复', '编辑']) {
+    await open(a, title);
+    await press(row(a, action === '回复' ? '午休前' : '早上好').getByLabel('消息菜单'));
+    await press(a.getByText(action, {exact: true}));
+    await a.locator('#reply-quote-preview').waitFor();
+    await info(a);
+    await press(a.locator('#info-view a').filter({hasText: 'share'}));
+    await press(a.locator('.forward-dialog [data-testid=contact]').filter({hasText: bob.name}));
+    await a.locator('#image-preview').waitFor();
+    alice.lastPub = null;
+    await press(a.locator('#image-preview [aria-label=发送消息]'));
+    await a.locator('#send-message-input').waitFor();
+    for (let i = 0; !alice.lastPub && i < 100; i++) await a.waitForTimeout(20);
+    const card = alice.lastPub;
+    await send(a, action + '之后的新消息');
+    for (let i = 0; alice.lastPub === card && i < 100; i++) await a.waitForTimeout(20);
+    const next = alice.lastPub;
+    check(card.topic === next.topic && !card.head.reply && !card.head.replace &&
+      !/午休前|早上好/.test(JSON.stringify(card)) && next !== card && !next.head.replace && !next.head.reply,
+      'P1 ' + action + '中分享名片不带走原会话内容');
+  }
+  await a.fill('#send-message-input', secret);
   await press(row(a, '稍后一起核对').getByLabel('消息菜单'));
   await press(a.getByText('编辑', {exact: true}));
   await a.locator('#reply-quote-preview').waitFor();

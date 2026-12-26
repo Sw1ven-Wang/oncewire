@@ -334,3 +334,15 @@ test('two-step counts update known chats without undoing a read opt-out', () => 
   expect(topic.unread).toBe(0);
   expect(topic.read).toBe(5);
 });
+
+test('a new group listed under its temporary name follows the rename', async () => {
+  const group = client.getTopic('new123');
+  client.subscribe = jest.fn().mockResolvedValue({code: 200, topic: 'grpReal', ts, params: {}});
+  const pending = group.subscribe();
+  // The contact list was refreshed before the server had replied.
+  group.topic = group.name;
+  await pending;
+  expect(group.name).toBe('grpReal');
+  expect(group.topic).toBe('grpReal');
+  expect(client.isTopicCached('new123')).toBe(false);
+});

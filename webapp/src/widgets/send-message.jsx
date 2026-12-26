@@ -85,6 +85,7 @@ class SendMessage extends React.PureComponent {
     this.handleAttachImage = this.handleAttachImage.bind(this);
     this.handleAttachFile = this.handleAttachFile.bind(this);
     this.handleAttachAudio = this.handleAttachAudio.bind(this);
+    this.handleRecord = this.handleRecord.bind(this);
     this.handleSend = this.handleSend.bind(this);
     this.handleKeyPress = this.handleKeyPress.bind(this);
     this.handleMessageTyping = this.handleMessageTyping.bind(this);
@@ -190,6 +191,15 @@ class SendMessage extends React.PureComponent {
     if (files && files.length > 0) {
       this.props.onAttachFile(files[0]);
     }
+  }
+
+  handleRecord(e) {
+    e.preventDefault();
+    if (this.props.composer?.full) {
+      this.props.onUploadBudget();
+      return;
+    }
+    this.setState({audioRec: true});
   }
 
   handleAttachAudio(url, preview, duration) {
@@ -336,7 +346,7 @@ class SendMessage extends React.PureComponent {
                   <i className="material-icons">{sendIcon}</i>
                 </a> :
                 !this.state.audioRec ?
-                  <a href="#" onClick={e => {e.preventDefault(); this.setState({audioRec: true})}} aria-label={formatMessage(messages.icon_title_record_voice)} title={formatMessage(messages.icon_title_record_voice)}>
+                  <a href="#" onClick={this.handleRecord} aria-label={formatMessage(messages.icon_title_record_voice)} title={formatMessage(messages.icon_title_record_voice)}>
                     <i className="material-icons">mic</i>
                   </a> :
                   null
