@@ -76,8 +76,8 @@ class NewTopicView extends React.Component {
             // Strip the leading '@' sign if present.
             query = query.substring(1);
           }
-          // 'alice' -> 'alias:alice,alice'
-          query = `${Tinode.TAG_ALIAS}${query},${query}`;
+          // 'alice' -> 'alias:alice,basic:alice,alice'
+          query = `${Tinode.TAG_ALIAS}${query},basic:${query},${query}`;
         }
       }
     }

@@ -1,3 +1,5 @@
+import { activateButton } from '../lib/keyboard.js';
+import { iconLabel } from '../lib/icon-label.js';
 // Send message form.
 import React from 'react';
 import { defineMessages, injectIntl } from 'react-intl';
@@ -142,16 +144,16 @@ class PinnedMessages extends React.PureComponent {
       <div id="pinned-wrapper" ref={this.touchSurface}>
         {this.props.isAdmin ?
           <div className="cancel">
-            <a href="#" onClick={this.handleCancel}><i className="material-icons gray">close</i></a>
+            <a href="#" aria-label={iconLabel('unpin')} onClick={this.handleCancel}><i className="material-icons gray">close</i></a>
           </div> :
           <div><i className="material-icons gray">push_pin</i></div>
         }
         <div className="pinned-scroll">{dots}</div>
-        <div className="pinned" onClick={this.handleSelected}><p>{messageShown}</p></div>
+        <div className="pinned" role="button" tabIndex={0} onKeyDown={activateButton} onClick={this.handleSelected}><p>{messageShown}</p></div>
         <div className="pinned-menu">
           <span className="menuTrigger upper">
             {selected > 0 ?
-              <a href="#" onClick={this.handleMovePrev}>
+              <a href="#" aria-label={iconLabel('prevPin')} onClick={this.handleMovePrev}>
                 <i className="material-icons">expand_less</i>
               </a>
               : null
@@ -159,7 +161,7 @@ class PinnedMessages extends React.PureComponent {
           </span>
           <span className="menuTrigger lower">
             {this.props.selected > 0 ?
-              <a href="#" onClick={this.handleMoveNext}>
+              <a href="#" aria-label={iconLabel('nextPin')} onClick={this.handleMoveNext}>
                 <i className="material-icons">expand_more</i>
               </a>
               : null

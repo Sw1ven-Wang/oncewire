@@ -1,3 +1,4 @@
+import { activateButton } from '../lib/keyboard.js';
 // Context Menu: popup/dropdown menu.
 import React from 'react';
 import { injectIntl, defineMessages } from 'react-intl';
@@ -414,6 +415,8 @@ class ContextMenu extends React.Component {
   }
 
   componentDidMount() {
+    this.trigger = document.activeElement;
+    this.selfRef.current.querySelector('[tabindex="0"]')?.focus();
     document.addEventListener('mousedown', this.handlePageClick, false);
     document.addEventListener('keyup', this.handleEscapeKey, false);
   }
@@ -434,6 +437,7 @@ class ContextMenu extends React.Component {
 
   handleEscapeKey(e) {
     if (e.keyCode === 27) {
+      this.trigger?.focus();
       this.props.hide();
     }
   }
@@ -548,7 +552,8 @@ class ContextMenu extends React.Component {
           item.title == '-' ?
             <li className="separator" key={count} />
             :
-            <li className={className} onClick={this.handleClick} data-id={count} key={count}>{item.title}</li>
+            <li className={className} role="menuitem" tabIndex={item.disabled ? -1 : 0}
+              aria-disabled={!!item.disabled} onKeyDown={activateButton} onClick={item.disabled ? undefined : this.handleClick} data-id={count} key={count}>{item.title}</li>
         );
       }
       count++;
@@ -565,12 +570,19 @@ class ContextMenu extends React.Component {
         (this.props.clickAt.y - this.props.bounds.top);
 
     const position = {
-      left: left + 'px',
-      top: top + 'px'
+      left: Math.max(0, left) + 'px',
+      top: Math.max(0, top) + 'px'
     };
 
     return (
-      <ul className="menu" style={position} ref={this.selfRef}>
+      <ul role="menu" onKeyDown={e => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const options = [...e.currentTarget.querySelectorAll('[tabindex="0"]')];
+          const next = options.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
+          options[(next + options.length) % options.length]?.focus();
+        }
+      }} className="menu" style={position} ref={this.selfRef}>
         {menu}
       </ul>
     );

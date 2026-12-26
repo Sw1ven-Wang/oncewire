@@ -155,7 +155,7 @@ export default class NewTopicGroup extends React.PureComponent {
             <FormattedMessage id="private_editing_placeholder" defaultMessage="Visible to you only"
               description="Placeholder for editing 'private'">{
               (placeholder) => <input type="text" id="new-topic-priv" placeholder={placeholder}
-                value={this.state.private} onChange={this.handleFieldEdit.bind(this, 'private')} tabIndex={1} />
+                value={this.state.private} onChange={this.handleFieldEdit.bind(this, 'private')} tabIndex={0} />
             }</FormattedMessage>
           </div>
           <div className="group">
@@ -166,13 +166,13 @@ export default class NewTopicGroup extends React.PureComponent {
             <FormattedMessage id="description_editing_placeholder" defaultMessage="Description (optional)"
               description="Placeholder for editing topic description">{
               (placeholder) => <input type="text" id="new-topic-desc" placeholder={placeholder}
-                value={this.state.description} onChange={this.handleFieldEdit.bind(this, 'description')} tabIndex={2} />
+                value={this.state.description} onChange={this.handleFieldEdit.bind(this, 'description')} tabIndex={0} />
             }</FormattedMessage>
           </div>
         </div>
         <div className="panel-form-row">
-          <CheckBox checked={this.state.isChannel} tabIndex={3} onChange={this.handleChannelToggle} />&nbsp;
-          <label onClick={this.handleChannelToggle}><FormattedMessage id="channel_prompt"
+          <CheckBox checked={this.state.isChannel} aria-labelledby="new-channel-label" id="new-channel" onChange={this.handleChannelToggle} />&nbsp;
+          <label id="new-channel-label" onClick={this.handleChannelToggle}><FormattedMessage id="channel_prompt"
             defaultMessage="This is a channel"
             description="Checkbox label when creating a channel" /></label>
         </div>

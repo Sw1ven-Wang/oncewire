@@ -1,3 +1,5 @@
+import { iconLabel } from '../lib/icon-label.js';
+import { activateButton, menuPoint } from '../lib/keyboard.js';
 // A single topic or user.
 import React from 'react';
 import { FormattedMessage, defineMessages, injectIntl } from 'react-intl';
@@ -50,8 +52,7 @@ class Contact extends React.Component {
     this.props.showContextMenu({
       topicName: this.props.item,
       topicTitle: this.props.title,
-      y: e.pageY,
-      x: e.pageX
+      ...menuPoint(e)
     });
   }
 
@@ -119,7 +120,8 @@ class Contact extends React.Component {
     const bgColor = this.props.showCheckmark ? null :
       (this.props.selected ? 'selected' : (this.props.pinned ? 'tpinned' : null));
     return (
-      <li className={bgColor} onClick={this.handleClick} data-testid="contact"
+      <li className={bgColor} onClick={this.handleClick} tabIndex={this.props.onSelected ? 0 : undefined}
+        onKeyDown={activateButton} role={this.props.onSelected ? "button" : undefined} data-testid="contact"
         data-topic={this.props.item} data-unread={this.props.unread ?? ''}>
         <div className="avatar-box">
           <LetterTile
@@ -147,7 +149,7 @@ class Contact extends React.Component {
         </div>
         {this.props.showContextMenu ?
           <span className="menuTrigger">
-            <a href="#" onClick={this.handleContextClick}>
+            <a aria-label={iconLabel('contactMenu')} href="#" onClick={this.handleContextClick}>
               <i className="material-icons">expand_more</i>
             </a>
           </span> : null}

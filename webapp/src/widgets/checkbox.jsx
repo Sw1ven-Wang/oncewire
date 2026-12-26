@@ -1,3 +1,4 @@
+import { activateButton } from '../lib/keyboard.js';
 import React from 'react';
 
 /* CheckBox: styled three-state checkbox, either clickable or static */
@@ -44,6 +45,11 @@ export default class CheckBox extends React.PureComponent {
     };
     if (this.props.onChange) {
       attrs.onClick = this.handleChange;
+      attrs.tabIndex = this.props.tabIndex ?? 0;
+      attrs.role = 'checkbox';
+      attrs['aria-checked'] = this.props.checked ?? 'mixed';
+      attrs['aria-labelledby'] = this.props['aria-labelledby'];
+      attrs.onKeyDown = activateButton;
     }
     return React.createElement('i', attrs, iconName);
   }

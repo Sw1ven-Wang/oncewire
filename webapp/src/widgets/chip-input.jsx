@@ -36,6 +36,7 @@ export default class ChipInput extends React.Component {
     }
     if (!prevState || this.props.chips.length > prevState.sortedChips.length) {
       this.setState({input: ''});
+      this.props.filterFunc?.('');
     }
   }
 
@@ -95,7 +96,7 @@ export default class ChipInput extends React.Component {
     if (e.key === 'Backspace') {
       if (this.state.input.length == 0 && this.state.sortedChips.length > 0) {
         const at = this.state.sortedChips.length - 1;
-        if (this.state.sortedChips[at].user !== this.props.staticMembers) {
+        if (!this.props.staticMembers?.includes(this.state.sortedChips[at].user)) {
           this.removeChipAt(at);
         }
       }

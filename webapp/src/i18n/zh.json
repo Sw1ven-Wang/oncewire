@@ -147,7 +147,7 @@
     "obsolete": false
   },
   "button_ok": {
-    "translation": "好",
+    "translation": "确定",
     "defaultMessage": "OK",
     "description": "Button [OK]",
     "missing": false,
@@ -259,7 +259,7 @@
     "obsolete": false
   },
   "contacts_not_found": {
-    "translation": "你尚无会话\n¯∖_(ツ)_/¯",
+    "translation": "暂无会话，点击右上角的“新建会话”开始聊天。",
     "defaultMessage": "You have no chats\\n¯∖_(ツ)_/¯",
     "description": "HTML message shown in ContactList when no contacts are found",
     "missing": false,
@@ -775,14 +775,14 @@
     "obsolete": true
   },
   "messages_not_readable": {
-    "translation": "无消息访问权限",
+    "translation": "没有阅读权限，请联系群管理员。",
     "defaultMessage": "no access to messages",
     "description": "Message shown in topic without the read access",
     "missing": false,
     "obsolete": false
   },
   "messaging_disabled_prompt": {
-    "translation": "消息已禁用",
+    "translation": "没有发送权限，请联系管理员。",
     "defaultMessage": "Messaging disabled",
     "description": "Prompt in SendMessage in read-only topic",
     "missing": false,
@@ -810,14 +810,14 @@
     "obsolete": false
   },
   "no_connection": {
-    "translation": "无连接",
+    "translation": "网络连接已断开，请检查网络。",
     "defaultMessage": "No connection",
     "description": "Warning that the user is offline.",
     "missing": false,
     "obsolete": false
   },
   "no_contacts": {
-    "translation": "你尚无联系人 (._.)",
+    "translation": "暂无联系人，请先搜索并发起私聊。",
     "defaultMessage": "You have no contacts :-(",
     "description": "Shown in ContactsView when the user has no contacts",
     "missing": false,
@@ -943,7 +943,7 @@
     "obsolete": false
   },
   "reconnect_now": {
-    "translation": "立即尝试",
+    "translation": "立即重连",
     "defaultMessage": "Try now",
     "description": "Prompt for reconnecting now",
     "missing": false,
@@ -978,21 +978,21 @@
     "obsolete": false
   },
   "search_for_contacts": {
-    "translation": "使用搜索寻找联系人",
+    "translation": "输入账号，按回车搜索联系人。",
     "defaultMessage": "Use search to find contacts",
     "description": "Text shown in contacts view when user entered no search query.",
     "missing": false,
     "obsolete": false
   },
   "search_no_results": {
-    "translation": "搜索返回任何结果",
+    "translation": "未找到联系人，请检查账号后重新搜索。",
     "defaultMessage": "Search returned no results",
     "description": "Text shown in contacts view when query returned no results.",
     "missing": false,
     "obsolete": false
   },
   "search_placeholder": {
-    "translation": "列表如 email:alice@example.com, tel:+17025550003...",
+    "translation": "输入账号、邮箱或手机号",
     "defaultMessage": "List like alice@example.com, +17025550003...",
     "description": "Placeholder in contacts search field",
     "missing": false,
@@ -1090,7 +1090,7 @@
     "obsolete": false
   },
   "tabtitle_group_by_id": {
-    "translation": "通过 id",
+    "translation": "通过 ID 加入",
     "defaultMessage": "by id",
     "description": "Tab title Find topic by ID",
     "missing": false,
@@ -1453,7 +1453,7 @@
     "obsolete": false
   },
   "icon_title_attach_file": {
-    "translation": "附加文件",
+    "translation": "发送文件",
     "defaultMessage": "Attach file",
     "description": "Icon tool tip for attaching a file",
     "missing": false,
@@ -1495,7 +1495,7 @@
     "obsolete": false
   },
   "icon_title_send": {
-    "translation": "发信息",
+    "translation": "发送消息",
     "defaultMessage": "Send message",
     "description": "Icon tool tip for sending a message",
     "missing": false,
@@ -1537,7 +1537,7 @@
     "obsolete": false
   },
   "loading_note": {
-    "translation": "加载中...",
+    "translation": "正在加载，请稍候…",
     "defaultMessage": "Loading...",
     "description": "Message shown when component is loading",
     "missing": false,
@@ -2086,6 +2086,30 @@
   "search_loaded_messages": {
     "translation": "搜索已加载的消息",
     "defaultMessage": "Search loaded messages",
+    "missing": false,
+    "obsolete": false
+  },
+  "upload_failed_retry": {
+    "translation": "上传失败，请检查网络后重试。",
+    "defaultMessage": "Upload failed. Check your connection and retry.",
+    "missing": false,
+    "obsolete": false
+  },
+  "login_failed": {
+    "translation": "登录失败，请检查账号和密码后重试。",
+    "defaultMessage": "Sign-in failed. Check your username and password and try again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "access_denied": {
+    "translation": "没有操作权限，请联系管理员。",
+    "defaultMessage": "Permission denied. Contact an administrator.",
+    "missing": false,
+    "obsolete": false
+  },
+  "download_failed": {
+    "translation": "下载失败，请检查网络后重试。",
+    "defaultMessage": "Download failed. Check your connection and try again.",
     "missing": false,
     "obsolete": false
   }

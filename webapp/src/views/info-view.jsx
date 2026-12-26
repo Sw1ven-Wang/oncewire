@@ -1,3 +1,5 @@
+import { iconLabel } from '../lib/icon-label.js';
+import { memberCount } from '../lib/member-count.js';
 // InfoView: panel with topic/user info.
 import React from 'react';
 import { FormattedMessage, FormattedNumber, defineMessages, injectIntl } from 'react-intl';
@@ -629,13 +631,13 @@ class InfoView extends React.Component {
                     <tt>{this.state.address}</tt>
                   </div>
                   <div style={{marginLeft: 'auto'}}>
-                    &nbsp;<a href="#" onClick={e => {this.handleCopyToClipboard(e, this.state.address);}}>
+                    &nbsp;<a aria-label={iconLabel('copy')} href="#" onClick={e => {this.handleCopyToClipboard(e, this.state.address);}}>
                       <i className="material-icons">content_copy</i>
                     </a>&nbsp;
-                    &nbsp;<a href="#" onClick={this.handleShowQRCode}>
+                    &nbsp;<a aria-label={iconLabel('qr')} href="#" onClick={this.handleShowQRCode}>
                       <i className="material-icons">qr_code</i>
                     </a>&nbsp;
-                    &nbsp;<a href="#" onClick={this.handleShare}>
+                    &nbsp;<a aria-label={iconLabel('share')} href="#" onClick={this.handleShare}>
                       <i className="material-icons">share</i>
                     </a>&nbsp;
                   </div>
@@ -648,7 +650,7 @@ class InfoView extends React.Component {
                       <tt>{alias}</tt>
                     </div>
                     <div style={{marginLeft: 'auto'}}>
-                      &nbsp;<a href="#" onClick={e => {this.handleCopyToClipboard(e, alias);}}>
+                      &nbsp;<a aria-label={iconLabel('copy')} href="#" onClick={e => {this.handleCopyToClipboard(e, alias);}}>
                         <i className="material-icons">content_copy</i>
                       </a>&nbsp;
                       &nbsp;<i className="material-icons" style={{opacity: 0}}>qr_code</i>&nbsp;
@@ -664,7 +666,7 @@ class InfoView extends React.Component {
                 </div>
                 : null
               }
-              {this.state.groupTopic && topic.subcnt > 0 ?
+              {this.state.groupTopic && (!this.state.channel || topic.subcnt > 0) ?
                 <div className="group"><label className="small">
                   {this.state.channel ?
                     <FormattedMessage id="label_subscriber_count"
@@ -675,7 +677,7 @@ class InfoView extends React.Component {
                       defaultMessage="Members:"
                       description="Label for the count of group topic members" />
                   }
-                </label>&nbsp;<FormattedNumber value={topic.subcnt}/></div>
+                </label>&nbsp;<FormattedNumber value={this.state.channel ? topic.subcnt : memberCount(topic, this.props.myUserId)}/></div>
                 : null
               }
               {this.state.description ?

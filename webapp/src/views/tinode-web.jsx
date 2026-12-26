@@ -41,6 +41,9 @@ const messages = defineMessages({
     id: 'outbox_storage_error',
     defaultMessage: 'Could not save the outbox. Check browser storage and try again.'
   },
+  loginFailed: {id: 'login_failed', defaultMessage: 'Sign-in failed. Check your username and password and try again.'},
+  accessDenied: {id: 'access_denied', defaultMessage: 'Permission denied. Contact an administrator.'},
+  downloadFailed: {id: 'download_failed', defaultMessage: 'Download failed. Check your connection and try again.'},
   reconnect_countdown: {
     id: 'reconnect_countdown',
     defaultMessage: 'Disconnected. Reconnecting in {seconds}…',
@@ -228,7 +231,7 @@ class TinodeWeb extends React.Component {
       serverAddress: settings.serverAddress || detectServerAddress(),
       secureConnection: settings.secureConnection === undefined ?
         isSecureConnection() : settings.secureConnection,
-      serverVersion: "no connection",
+      serverVersion: this.props.intl.formatMessage(messages.no_connection),
       // "On" is the default, so saving the "off" state.
       messageSounds: !settings.messageSoundsOff,
       incognitoMode: false,
@@ -535,6 +538,10 @@ class TinodeWeb extends React.Component {
 
   handleEscapeKey(e) {
     if (e.key === 'Escape' || e.keyCode === 27) {
+      if (this.state.contextMenuVisible || document.getElementById('image-preview')) {
+        // The open menu or preview handles Escape locally.
+        return;
+      }
       // Clear selections and navigate to base state
       this.setState({
         topicSelected: null,
@@ -640,7 +647,8 @@ class TinodeWeb extends React.Component {
       clearInterval(this.reconnectCountdown);
       this.tinode.reconnect();
     } else {
-      this.handleError(this.props.intl.formatMessage(messages.no_connection), 'warn');
+      this.handleError(this.props.intl.formatMessage(messages.no_connection), 'warn',
+        () => this.tinode.reconnect(), this.props.intl.formatMessage(messages.reconnect_now));
     }
     this.setState({liveConnection: online});
   }
@@ -663,6 +671,17 @@ class TinodeWeb extends React.Component {
   }
 
   handleError(err, level, action, actionText) {
+    if (typeof err === 'string' && /^(connection failed|disconnected|network error|websocket error)/i.test(err)) {
+      err = this.props.intl.formatMessage(messages.no_connection);
+      action = () => this.tinode.reconnect();
+      actionText = this.props.intl.formatMessage(messages.reconnect_now);
+    }
+    if (typeof err === 'string') {
+      const message = /^(authentication failed|authentication required)/i.test(err) ? messages.loginFailed :
+        /^permission denied/i.test(err) ? messages.accessDenied :
+        /^(invalid download URL|error downloading file|failed to download vcard)/i.test(err) ? messages.downloadFailed : null;
+      if (message) err = this.props.intl.formatMessage(message);
+    }
     this.setState(TinodeWeb.stateForError(err, level, action, actionText));
   }
 
@@ -738,7 +757,8 @@ class TinodeWeb extends React.Component {
         // Reconnected: clear error
         this.handleError();
       }).catch(err => {
-        this.handleError(err.message, 'err');
+        this.handleError(this.props.intl.formatMessage(messages.no_connection), 'warn',
+          () => this.tinode.reconnect(), this.props.intl.formatMessage(messages.reconnect_now));
       });
       return;
     }
@@ -754,7 +774,7 @@ class TinodeWeb extends React.Component {
         return;
       }
 
-      const fmtTime = (count > 99) ? secondsToTime(count) : count;
+      const fmtTime = (count > 99) ? secondsToTime(count) : Math.max(0, count);
       this.handleError(
         formatMessage(messages.reconnect_countdown, {seconds: fmtTime}),
         'warn',
@@ -775,12 +795,12 @@ class TinodeWeb extends React.Component {
       connected: false,
       ready: false,
       topicSelectedOnline: false,
-      errorText: err && err.message ? err.message : "Disconnected",
-      errorLevel: err && err.message ? 'err' : 'warn',
+      ...TinodeWeb.stateForError(this.props.intl.formatMessage(messages.no_connection), 'warn',
+        () => this.tinode.reconnect(), this.props.intl.formatMessage(messages.reconnect_now)),
       loginDisabled: false,
       contextMenuVisible: false,
       forwardDialogVisible: false,
-      serverVersion: "no connection"
+      serverVersion: this.props.intl.formatMessage(messages.no_connection)
     });
   }
 
@@ -825,7 +845,8 @@ class TinodeWeb extends React.Component {
         this.handleLoginSuccessful();
       }
     }).catch(err => {
-      const autoLogin = err.code >= 500;
+      // Only an explicit authentication rejection invalidates stored credentials.
+      const autoLogin = !err.code || err.code >= 500 || err.code === 408 || err.code === 429;
       // Connection or login failed, report error.
       this.setState({
         loginDisabled: false,
@@ -837,7 +858,7 @@ class TinodeWeb extends React.Component {
       this.handleError(err.message, 'err');
       console.warn("Login failed", err);
       if (!autoLogin) {
-        if (token) {
+        if (token && (err.code === 401 || err.code === 403)) {
           this.handleLogout();
         }
         HashNavigation.navigateTo('');
@@ -923,13 +944,16 @@ class TinodeWeb extends React.Component {
         withCred().
         build()
       ).then(() => outbox.restore(reconnected).catch(outbox.report)).catch(err => {
-        if (err.code >= 500 && outbox.active() && this.tinode.isAuthenticated()) {
+        // A dropped socket rejects the pending 'me' request after login succeeded.
+        // Leave reconnect and the saved token intact, including after a page reload.
+        if (!outbox.active() || !this.tinode.isAuthenticated()) return;
+        if (err.code >= 500 || !err.code || err.code === 408 || err.code === 429) {
           // Login succeeded. A failed proxy join must not erase the auth token.
           outbox.onTerm('me');
           return outbox.restore(reconnected).catch(outbox.report);
         }
         this.tinode.disconnect();
-        localStorage.removeItem('auth-token');
+        if (err.code === 401 || err.code === 403) localStorage.removeItem('auth-token');
         this.handleError(err.message, 'err');
         HashNavigation.navigateTo('');
       }).finally(_ => {
@@ -1242,8 +1266,8 @@ class TinodeWeb extends React.Component {
         try {
           await uploadCompletionPromise;
         } catch (err) {
-          if (!pub._cancelled) {
-            this.handleError(err.message, 'err');
+          if (!pub._cancelled && outbox.active()) {
+            uploader.onUploadFailed?.();
           }
           return false;
         } finally {
@@ -1933,18 +1957,19 @@ class TinodeWeb extends React.Component {
       return;
     }
 
-    if (added && added.length > 0) {
-      added.forEach(uid => {
-        topic.invite(uid, null)
-          .catch(err => this.handleError(err.message, 'err'));
-      });
-    }
-
-    if (removed && removed.length > 0) {
-      removed.forEach(uid => {
-        topic.delSubscription(uid)
-          .catch(err => this.handleError(err.message, 'err'));
-      });
+    // Invite acknowledgements contain access modes, but no names or
+    // avatars. Fetch the updated roster once the whole batch has settled.
+    const changes = [
+      ...(added || []).map(uid => topic.invite(uid, null)),
+      ...(removed || []).map(uid => topic.delSubscription(uid))
+    ];
+    if (changes.length) {
+      Promise.allSettled(changes).then(results => {
+        if (!topic.isSubscribed()) return;
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) this.handleError(failed.reason.message, 'err');
+        return topic.getMeta(topic.startMetaQuery().withSub().build());
+      }).catch(err => this.handleError(err.message, 'err'));
     }
   }
 
@@ -2338,7 +2363,7 @@ class TinodeWeb extends React.Component {
         {!this.state.displayMobile || (this.state.mobilePanel == 'topic-view' && !this.state.infoPanel) ?
           <Suspense fallback={<div><FormattedMessage id="loading_note" defaultMessage="Loading..."
         description="Message shown when component is loading"/></div>}>
-            <MessagesView
+            <MessagesView key={this.state.myUserId}
               sync={this.outbox?.sync}
               tinode={this.tinode}
               connected={this.state.connected}

@@ -127,7 +127,7 @@ export const LINK_TERMS_OF_SERVICE = 'https://tinode.co/terms.html';
 // When user starts a P2P topic, automatic subscription does not
 // happen until the first message. Setting this option to true enables
 // immediate subscription.
-export const IMMEDIATE_P2P_SUBSCRIPTION = false;
+export const IMMEDIATE_P2P_SUBSCRIPTION = true;
 
 // URL schemes permitted to appear in links (i.e. no javascript: scheme).
 export const CLICKABLE_URL_SCHEMES = ['http', 'https', 'ftp', 'ftps'];

@@ -1,4 +1,7 @@
 {
+  "access_denied": {
+    "defaultMessage": "Permission denied. Contact an administrator."
+  },
   "action_block_contact": {
     "defaultMessage": "Block Contact",
     "description": "Flat button [Block Contact]"
@@ -282,6 +285,9 @@
   "download_action": {
     "defaultMessage": "download",
     "description": "Call to action [download]"
+  },
+  "download_failed": {
+    "defaultMessage": "Download failed. Check your connection and try again."
   },
   "drafty_attachment": {
     "defaultMessage": "Attachment",
@@ -620,6 +626,9 @@
   "loading_note": {
     "defaultMessage": "Loading...",
     "description": "Message shown when component is loading"
+  },
+  "login_failed": {
+    "defaultMessage": "Sign-in failed. Check your username and password and try again."
   },
   "login_prompt": {
     "defaultMessage": "Login",
@@ -1162,6 +1171,9 @@
   "update_available": {
     "defaultMessage": "Update available.",
     "description": "Message shown when an app update is available."
+  },
+  "upload_failed_retry": {
+    "defaultMessage": "Upload failed. Check your connection and retry."
   },
   "upload_finishing": {
     "defaultMessage": "finishing...",

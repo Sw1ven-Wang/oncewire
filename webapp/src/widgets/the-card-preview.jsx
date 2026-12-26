@@ -1,3 +1,4 @@
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 import { defineMessages, FormattedMessage } from 'react-intl';
 import { parsePhoneNumber } from 'libphonenumber-js/mobile';
@@ -44,8 +45,8 @@ export default class TheCardPreview extends React.PureComponent {
   }
 
   handleKeyDown(e) {
-    e.preventDefault();
     if (e.key === 'Escape') {
+      e.preventDefault();
       this.props.onClose();
     }
   }
@@ -127,7 +128,7 @@ export default class TheCardPreview extends React.PureComponent {
         <div id="preview-caption-panel">
           <span><FormattedMessage id="label_contact_card" defaultMessage="Contact Card"
             description="Label for contact card preview" /></span>
-          <a href="#" onClick={(e) => {e.preventDefault(); this.props.onClose();}}>
+          <a aria-label={iconLabel('close')} href="#" onClick={(e) => {e.preventDefault(); this.props.onClose();}}>
             <i className="material-icons gray">close</i>
           </a>
         </div>

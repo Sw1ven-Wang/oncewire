@@ -1,3 +1,4 @@
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 import { RowLayout } from '../lib/row-layout.js';
 
@@ -224,7 +225,7 @@ export default class MessageWindow extends React.Component {
             <input ref={this.search} type="search" placeholder={this.props.searchLabel}
               aria-label={this.props.searchLabel} onKeyDown={this.find} />
             <output>{this.state.results}</output>
-            <button type="button" onClick={() => this.setState({search: false})}>×</button>
+            <button aria-label={iconLabel('close')} type="button" onClick={() => this.setState({search: false})}>×</button>
           </div>}
         <ul id="scroller" onClick={this.select} ref={this.root} className={className + (virtual ? ' virtual' : '')}
           data-row-count={items.length}>

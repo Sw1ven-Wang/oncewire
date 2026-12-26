@@ -33,7 +33,7 @@ export default class ErrorPanel extends React.PureComponent {
     const level = icons[this.props.level] || '';
     const className = 'info-box ' + level;
     return (
-      <div className={className}>
+      <div role="alert" className={className}>
         <div className="icon"><i className="material-icons">{level}</i></div>
         <span>
           {this.props.text}

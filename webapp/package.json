@@ -33,9 +33,7 @@
       "@grpc/grpc-js": "^1.14.7"
     },
     "glob": "$glob",
-    "test-exclude": {
-      "minimatch": "^11.0.9"
-    }
+    "minimatch": "^11.0.10"
   },
   "browserslist": [
     "defaults"

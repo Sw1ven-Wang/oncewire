@@ -1,12 +1,13 @@
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 
 export default class MenuContacts extends React.PureComponent {
   render() {
     return (
       <div>
-        <a href="#" onClick={(e) => {e.preventDefault(); this.props.onNewTopic();}}><i className="material-icons">chat</i></a>
+        <a aria-label={iconLabel('newchat')} href="#" onClick={(e) => {e.preventDefault(); this.props.onNewTopic();}}><i className="material-icons">chat</i></a>
         &nbsp;
-        <a href="#" onClick={(e) => {e.preventDefault(); this.props.onSettings();}}><i className="material-icons">settings</i></a>
+        <a aria-label={iconLabel('settings')} href="#" onClick={(e) => {e.preventDefault(); this.props.onSettings();}}><i className="material-icons">settings</i></a>
       </div>
     );
   }

@@ -1,3 +1,5 @@
+import { activateButton } from '../lib/keyboard.js';
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 
 import LetterTile from './letter-tile.jsx';
@@ -40,7 +42,7 @@ export default class AvatarUpload extends React.Component {
       <div className={className}>
         {this.props.readOnly || !this.state.source ?
           null :
-          <a href="#" className="clear-avatar" onClick={(e) => {e.preventDefault(); this.props.onImageUpdated();}}>
+          <a aria-label={iconLabel('clearAvatar')} href="#" className="clear-avatar" onClick={(e) => {e.preventDefault(); this.props.onImageUpdated();}}>
             <i className="material-icons">clear</i>
           </a>}
         {this.state.source ?
@@ -59,7 +61,7 @@ export default class AvatarUpload extends React.Component {
           <input type="file" id={randId} className="inputfile hidden"
             accept="image/*" onChange={this.handleFileReceived} />}
         {this.props.readOnly ? null :
-        <label htmlFor={randId} className="round">
+        <label role="button" tabIndex={0} onKeyDown={activateButton} aria-label={iconLabel('uploadAvatar')} htmlFor={randId} className="round">
           <i className="material-icons">file_upload</i>
         </label>}
         <LoadSpinner show={this.props.uploading} large={true} clear={true} centered={true} />

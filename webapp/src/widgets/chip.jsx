@@ -1,3 +1,4 @@
+import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
 
 import LetterTile from './letter-tile.jsx';
@@ -31,7 +32,7 @@ export default class Chip extends React.PureComponent {
         }
         <span>{title}</span>
         {this.props.onCancel && !this.props.required ?
-          <a href="#" onClick={this.handleCancel} >&times;</a>
+          <a aria-label={iconLabel('remove') + ' ' + title} href="#" onClick={this.handleCancel} >&times;</a>
           : <span className="spacer" />}
       </div>
     );
