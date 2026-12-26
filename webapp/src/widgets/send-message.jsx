@@ -185,12 +185,19 @@ class SendMessage extends React.PureComponent {
   async handleSend(e) {
     e.preventDefault();
     const message = this.state.message.trim();
-    if (message || this.props.acceptBlank || this.props.noInput) {
+    if (!this.submitting && (message || this.props.acceptBlank || this.props.noInput)) {
       const input = this.state.message;
       const topic = this.props.topicName;
-      const saved = await this.props.onSendMessage(message);
-      if (saved !== false && topic === this.props.topicName && input === this.state.message) {
-        this.setState({message: ''});
+      // React state may be batched. Lock synchronously across the durable write,
+      // including a forward with an empty input.
+      this.submitting = true;
+      try {
+        const saved = await this.props.onSendMessage(message);
+        if (saved !== false && topic === this.props.topicName && input === this.state.message) {
+          this.setState({message: ''});
+        }
+      } finally {
+        this.submitting = false;
       }
     }
   }
