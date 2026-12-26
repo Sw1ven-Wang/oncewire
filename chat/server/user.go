@@ -184,7 +184,7 @@ func replyCreateUser(s *Session, msg *ClientComMessage, rec *auth.Rec) {
 	}
 
 	if msg.Extra != nil && len(msg.Extra.Attachments) > 0 {
-		if err := store.LinkProfileAttachments(user.Uid().UserId(), s.uid, user.Public, msg.Extra.Attachments); err != nil {
+		if err := store.LinkSignupAvatar(user.Uid(), s.uid, user.Public, msg.Extra.Attachments); err != nil {
 			logs.Warn.Println("create user: failed to link avatar attachment", err, "sid=", s.sid)
 			// This is not a critical error, continue execution.
 		}
