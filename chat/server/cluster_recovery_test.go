@@ -30,8 +30,9 @@ func TestRestartDropsProxySubscription(t *testing.T) {
 	node := &ClusterNode{name: "peer", fingerprint: 1, connected: true, endpoint: rpc.NewClient(client), reconnecting: true}
 	defer node.endpoint.Close()
 	c := &Cluster{nodes: map[string]*ClusterNode{"peer": node}}
+	c.rehash([]string{"peer"})
 	globals.cluster = c
-	topic := &Topic{name: "grpOne", masterNode: "peer", isProxy: true, sessions: map[*Session]perSessionData{}, proxy: make(chan *ClusterResp, 4), done: make(chan struct{}), exit: make(chan *shutDown)}
+	topic := &Topic{name: "grpOne", masterNode: "peer", masterLink: c.linkTo("peer"), isProxy: true, sessions: map[*Session]perSessionData{}, masterReset: make(chan struct{}, 4), done: make(chan struct{}), exit: make(chan *shutDown)}
 	s := &Session{send: make(chan any, 4), subs: map[string]*Subscription{topic.name: {}}}
 	topic.sessions[s] = perSessionData{uid: 1}
 	h.topicPut(topic.name, topic)
@@ -43,14 +44,15 @@ func TestRestartDropsProxySubscription(t *testing.T) {
 		t.Error("stale endpoint remains connected")
 	}
 	// Run only after Ping to ensure it never directly mutates the session map.
-	if len(topic.proxy) > 0 {
-		topic.proxyMasterResponse(<-topic.proxy, time.NewTimer(time.Hour))
+	if len(topic.masterReset) > 0 {
+		<-topic.masterReset
+		topic.syncMaster(time.NewTimer(time.Hour))
 	}
 	if s.getSub(topic.name) != nil || len(topic.sessions) != 0 || len(s.send) != 1 {
 		t.Fatal("stale proxy subscription or missing term")
 	}
 	c.Ping(&ClusterPing{Node: "peer", Fingerprint: 2}, &unused)
-	if len(topic.proxy) != 0 {
+	if len(topic.masterReset) != 0 {
 		t.Fatal("duplicate invalidation")
 	}
 }
@@ -73,7 +75,10 @@ func (p *recoveryPeer) TopicMaster(req *ClusterReq, rejected *bool) error {
 	*rejected = req.CliMsg.Id == "reject"
 	return nil
 }
-func recoveryNode(t *testing.T, p *recoveryPeer) *ClusterNode {
+func recoveryNode(t *testing.T, p *recoveryPeer) *ClusterNode { return peerNode(t, p) }
+
+// peerNode connects a node to the given implementation of the cluster RPCs.
+func peerNode(t *testing.T, p any) *ClusterNode {
 	server := rpc.NewServer()
 	if err := server.RegisterName("Cluster", p); err != nil {
 		t.Fatal(err)
@@ -82,7 +87,7 @@ func recoveryNode(t *testing.T, p *recoveryPeer) *ClusterNode {
 	go server.ServeConn(peer)
 	endpoint := rpc.NewClient(client)
 	t.Cleanup(func() { endpoint.Close(); peer.Close() })
-	return &ClusterNode{endpoint: endpoint, connected: true, p2mSender: make(chan *ClusterReq, 16)}
+	return &ClusterNode{endpoint: endpoint, connected: true, p2mSender: newForwardQueue(16)}
 }
 
 func TestProxyForwardResult(t *testing.T) {
@@ -98,9 +103,10 @@ func TestProxyForwardResult(t *testing.T) {
 			if kind == ProxyReqBroadcast {
 				msg.Pub = &MsgClientPub{}
 			}
-			n.p2mSender <- &ClusterReq{ReqType: kind, CliMsg: msg}
+			n.p2mSender.push(&ClusterReq{ReqType: kind, CliMsg: msg})
 		}
-		close(n.p2mSender)
+		n.done = make(chan bool)
+		close(n.done)
 		n.p2mSenderLoop()
 		expected := 4
 		if mode == "accepted" {

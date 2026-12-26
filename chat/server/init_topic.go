@@ -98,7 +98,9 @@ func topicInit(t *Topic, join *ClientComMessage, h *Hub) {
 		}
 		if len(t.exit) > 0 {
 			msg := <-t.exit
-			msg.done <- true
+			if msg.done != nil {
+				msg.done <- true
+			}
 		}
 		close(t.done)
 
@@ -116,6 +118,11 @@ func topicInit(t *Topic, join *ClientComMessage, h *Hub) {
 
 	if t.isDeleted() {
 		// Someone deleted the topic while we were trying to create it.
+		if join.sess != nil {
+			join.sess.queueOut(ErrServiceUnavailableReply(join, timestamp))
+		}
+		t.rejectPending()
+		go t.rejectLate()
 		close(t.done)
 		return
 	}

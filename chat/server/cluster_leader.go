@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"math/rand"
 	"net/rpc"
 	"slices"
@@ -85,6 +86,22 @@ type ClusterVoteResponse struct {
 type ClusterVote struct {
 	req  *ClusterVoteRequest
 	resp chan ClusterVoteResponse
+}
+
+// validate rejects settings which let the survivors take over the topics of a
+// silent node while it may still hold a lease on them.
+func (config *clusterFailoverConfig) validate() error {
+	if config.Heartbeat < 2 || config.VoteAfter < 1 || config.NodeFailAfter < 2 {
+		return errors.New("cluster: heartbeat, vote_after and node_fail_after are too small")
+	}
+	// The interval is randomized down to 3/4 of the configured one, see
+	// failoverInit, and the first check may come right after the failure.
+	earliest := time.Duration(config.Heartbeat) * time.Millisecond * 3 / 4 * time.Duration(config.NodeFailAfter-1)
+	if earliest <= clusterLease {
+		return fmt.Errorf("cluster: a node can be replaced after %v, before its lease of %v expires; increase heartbeat or node_fail_after",
+			earliest, clusterLease)
+	}
+	return nil
 }
 
 func (c *Cluster) failoverInit(config *clusterFailoverConfig) bool {
@@ -197,8 +214,7 @@ func (c *Cluster) sendHealthChecks() {
 		c.fo.activeNodes = activeNodes
 		c.fo.activeNodesLock.Unlock()
 		c.rehash(activeNodes)
-		c.invalidateProxySubs("")
-		c.gcProxySessions(activeNodes)
+		c.resetProxies()
 
 		logs.Info.Println("cluster: initiating failover rehash for nodes", activeNodes)
 		select {
@@ -297,6 +313,8 @@ func (c *Cluster) run() {
 	// Don't rehash immediately on the first missed health check. If this node just came online, leader will
 	// account it on the next check. Otherwise it will be rehashing twice.
 	rehashSkipped := false
+	// Number of reloads of local topics requested by the time of the skipped rehash.
+	var reloads uint64
 
 	for {
 		select {
@@ -352,6 +370,13 @@ func (c *Cluster) run() {
 
 			missed = 0
 			if health.Signature == c.ring.Load().Signature() {
+				if rehashSkipped && reloads == c.lease.fenceWant.Load() {
+					// The leader used a different map and returned to this one.
+					// Topics loaded here may have been hosted elsewhere. If the lease
+					// has lapsed too, then it was renewed only after the return, and
+					// the topics are being reloaded already.
+					c.fence()
+				}
 				rehashSkipped = false
 			} else {
 				if rehashSkipped {
@@ -361,8 +386,7 @@ func (c *Cluster) run() {
 					c.fo.activeNodes = health.Nodes
 					c.fo.activeNodesLock.Unlock()
 					c.rehash(health.Nodes)
-					c.invalidateProxySubs("")
-					c.gcProxySessions(health.Nodes)
+					c.resetProxies()
 					rehashSkipped = false
 
 					select {
@@ -371,6 +395,7 @@ func (c *Cluster) run() {
 					}
 				} else {
 					rehashSkipped = true
+					reloads = c.lease.fenceWant.Load()
 				}
 			}
 

@@ -10,6 +10,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -92,6 +93,9 @@ type Hub struct {
 	// Cluster request to rehash topics, unbuffered
 	rehash chan bool
 
+	// Request to unload all topics mastered at this node, buffered 1
+	fence chan struct{}
+
 	// Request to shutdown, unbuffered
 	shutdown chan chan<- bool
 }
@@ -125,6 +129,7 @@ func newHub() *Hub {
 		join:       make(chan *ClientComMessage, 256),
 		unreg:      make(chan *topicUnreg, 256),
 		rehash:     make(chan bool, 1),
+		fence:      make(chan struct{}, 1),
 		meta:       make(chan *ClientComMessage, 128),
 		userStatus: make(chan *userStatusReq, 128),
 		shutdown:   make(chan chan<- bool),
@@ -176,6 +181,14 @@ func (h *Hub) run() {
 			// 3. Attach session to the topic
 			// Is the topic already loaded?
 			t := h.topicGet(join.RcptTo)
+			if t == nil && join.Sub != nil && !globals.cluster.isRemoteTopic(join.RcptTo) && globals.cluster.isPartitioned() {
+				// Another node may be the master of this topic now.
+				if join.sess.inflightReqs != nil {
+					join.sess.inflightReqs.Done()
+				}
+				join.sess.queueOut(ErrClusterUnreachableReply(join, join.Timestamp))
+				continue
+			}
 			if t == nil {
 				// Topic does not exist or not loaded.
 				t = &Topic{
@@ -200,6 +213,8 @@ func (h *Hub) run() {
 					if t.isProxy {
 						t.proxy = make(chan *ClusterResp, 128)
 						t.masterNode = globals.cluster.ring.Load().Get(t.name)
+						t.masterLink = globals.cluster.linkTo(t.masterNode)
+						t.masterReset = make(chan struct{}, 1)
 					} else {
 						// It's a master topic. Make a channel for handling
 						// direct messages from the proxy.
@@ -215,6 +230,10 @@ func (h *Hub) run() {
 				go topicInit(t, join, h)
 			} else {
 				// Topic found.
+				if join.sess == nil {
+					// Repeated initialization of 'sys'.
+					continue
+				}
 				if t.isInactive() {
 					// Topic is either not ready or being deleted.
 					if join.sess.inflightReqs != nil {
@@ -336,13 +355,11 @@ func (h *Hub) run() {
 			})
 
 			// Check if 'sys' topic has migrated to this node.
-			if h.topicGet("sys") == nil && !globals.cluster.isRemoteTopic("sys") {
-				// Yes, 'sys' has migrated here. Initialize it.
-				// The h.join is unbuffered. We must call from another goroutine. Otherwise deadlock.
-				go func() {
-					h.join <- &ClientComMessage{RcptTo: "sys", Original: "sys"}
-				}()
-			}
+			// The h.join may be full. We must call from another goroutine. Otherwise deadlock.
+			go h.loadSys(globals.cluster)
+
+		case <-h.fence:
+			h.unloadMasters()
 
 		case hubdone := <-h.shutdown:
 			// start cleanup process
@@ -368,6 +385,47 @@ func (h *Hub) run() {
 		case <-time.After(idleSessionTimeout):
 		}
 	}
+}
+
+// loadSys initializes the 'sys' topic if this node is its master and it's not loaded.
+func (h *Hub) loadSys(c *Cluster) {
+	if h.topicGet("sys") == nil && !c.isRemoteTopic("sys") {
+		h.join <- &ClientComMessage{RcptTo: "sys", Original: "sys"}
+	}
+}
+
+// unloadMasters terminates all topics hosted by this node because their cached
+// state may be outdated. The node resumes serving once all of them are done.
+// Called by the hub's run loop.
+func (h *Hub) unloadMasters() {
+	c := globals.cluster
+	if c == nil {
+		return
+	}
+	want := c.lease.fenceWant.Load()
+	var stopped []*Topic
+	h.topics.Range(func(_, v any) bool {
+		if t := v.(*Topic); !t.isProxy {
+			h.topicUnreg(nil, t.name, nil, StopFenced)
+			stopped = append(stopped, t)
+		}
+		return true
+	})
+	go func() {
+		for _, t := range stopped {
+			<-t.done
+		}
+		c.lease.fenceDone.Store(want)
+		logs.Info.Printf("cluster: unloaded %d local topics", len(stopped))
+		if c.fenced() {
+			// Requested again in the meantime.
+			select {
+			case h.fence <- struct{}{}:
+			default:
+			}
+		}
+		h.loadSys(c)
+	}()
 }
 
 // Update state of all topics associated with the given user:
@@ -427,6 +485,10 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 		var asUid types.Uid
 		if msg != nil {
 			asUid = types.ParseUserId(msg.AsUser)
+			if sess != nil && globals.cluster.isPartitioned() {
+				sess.queueOut(ErrClusterUnreachableReply(msg, now))
+				return errors.New("ownership of the topic is not confirmed")
+			}
 		}
 		// Case 1 (unregister and delete)
 		if t := h.topicGet(topic); t != nil {

@@ -3368,7 +3368,7 @@ func TestReplyDelMsgHardDelete(t *testing.T) {
 	}
 
 	// Mock the message deletion for hard delete (forUser = types.ZeroUid)
-	helper.mm.EXPECT().DeleteList(topicName, 1, types.ZeroUid, gomock.Any(), []types.Range{{Low: 7, Hi: 9}}).Return(nil)
+	helper.mm.EXPECT().DeleteList(topicName, 1, types.ZeroUid, gomock.Any(), []types.Range{{Low: 7, Hi: 9}}).Return(1, nil)
 
 	// Call the function under test
 	err := helper.topic.replyDelMsg(helper.sessions[0], user1, false, msg)
@@ -3433,7 +3433,7 @@ func TestReplyDelMsgUpdatesUnreadCounters(t *testing.T) {
 	}
 
 	// Mock the message deletion
-	helper.mm.EXPECT().DeleteList(topicName, 1, user1, time.Duration(0), []types.Range{{Low: 7, Hi: 9}}).Return(nil)
+	helper.mm.EXPECT().DeleteList(topicName, 1, user1, time.Duration(0), []types.Range{{Low: 7, Hi: 9}}).Return(1, nil)
 
 	// Call the function under test
 	err := helper.topic.replyDelMsg(helper.sessions[0], user1, false, msg)
@@ -3596,7 +3596,7 @@ func TestEvictionQueueFull(t *testing.T) {
 	m := &Session{proto: MULTIPLEX, clnode: &ClusterNode{}, send: make(chan any), stop: make(chan any, 1)}
 	topic := &Topic{name: "grpEvict", cat: types.TopicCatGrp, perUser: map[types.Uid]perUserData{22: {online: 2}}, sessions: map[*Session]perSessionData{m: {muids: []types.Uid{11, 22}}}}
 	topic.evictUser(11, false, "")
-	if len(topic.sessions) != 0 || len(m.stop) != 1 || topic.perUser[22].online != 1 {
+	if len(topic.sessions) != 0 || !m.closing.Load() || topic.perUser[22].online != 1 {
 		t.Fatal("failed eviction left mux attached")
 	}
 }

@@ -38,8 +38,14 @@ type Topic struct {
 	// Topic category
 	cat types.TopicCat
 
-	// Name of the master node for this topic if isProxy is true.
+	// Name of the master node for this topic if isProxy is true, and the link
+	// to it over which the sessions have been attached.
 	masterNode string
+	masterLink clusterLink
+	// Signals the proxy topic to check if the two above are still current. Buffered = 1.
+	masterReset chan struct{}
+	// Incomplete history replies by session ID. Proxy topic only.
+	history map[string][]*ServerComMessage
 
 	// Time when the topic was first created.
 	created time.Time
@@ -53,7 +59,6 @@ type Topic struct {
 	// Highest consecutive sequence delivered or intentionally skipped by this master.
 	announcedID   int
 	uncertainSave bool
-	resetProxy    atomic.Bool
 	// ID of the deletion operation. Not an ID of the message.
 	delID int
 
@@ -218,6 +223,9 @@ const (
 	StopDeleted
 	// StopRehashing terminated due to cluster rehashing (moved to a different node).
 	StopRehashing
+	// StopFenced terminated because another node could have been the master in the
+	// meantime: the cached state can no longer be trusted or written.
+	StopFenced
 )
 
 // Topic shutdown
@@ -367,6 +375,8 @@ func (t *Topic) registerSession(msg *ClientComMessage) {
 	// Request to add a connection to this topic
 	if t.isInactive() {
 		msg.sess.queueOut(ErrLockedReply(msg, types.TimeNow()))
+	} else if globals.cluster.isPartitioned() {
+		msg.sess.queueOut(ErrClusterUnreachableReply(msg, types.TimeNow()))
 	} else if msg.sess.getSub(t.name) != nil {
 		// Session is already subscribed to topic. Subscription is checked in session.go,
 		// but there is a gap between topic creation/un-pausing and processing the
@@ -492,6 +502,15 @@ func (t *Topic) handleMetaDel(msg *ClientComMessage, asUid types.Uid, asChan boo
 
 // handleMeta handles metadata requests received via the Topic.meta channel.
 func (t *Topic) handleMeta(msg *ClientComMessage) {
+	if t.isDeleted() {
+		msg.sess.queueOut(ErrLockedReply(msg, types.TimeNow()))
+		return
+	}
+	// The request may have been waiting for longer than the lease.
+	if globals.cluster.isPartitioned() {
+		msg.sess.queueOut(ErrClusterUnreachableReply(msg, types.TimeNow()))
+		return
+	}
 	// Request to get/set topic metadata
 	asUid := types.ParseUserId(msg.AsUser)
 	authLevel := auth.Level(msg.AuthLvl)
@@ -624,14 +643,16 @@ func (t *Topic) handleUATimerEvent(currentUA string) {
 // Reconcile before idle eviction. Retain the in-memory watermark when a
 // transient database error prevents the catch-up read.
 func (t *Topic) reconcileBroadcasts() bool {
+	if !globals.cluster.leaseHeld() {
+		return false
+	}
 	if t.uncertainSave {
-		topic, err := store.Topics.Get(t.name)
+		// The transaction may be still committing.
+		seq, err := store.CommittedSeqId(t.name)
 		if err != nil {
 			return false
 		}
-		if topic != nil {
-			t.lastID = max(t.lastID, topic.SeqId)
-		}
+		t.lastID = max(t.lastID, seq)
 		t.uncertainSave = false
 	}
 	return t.recoverBroadcasts(t.lastID)
@@ -668,6 +689,7 @@ func (t *Topic) handleTopicTermination(sd *shutDown) {
 	// 2. Topic is being deleted (reason == StopDeleted)
 	// 3. System shutdown (reason == StopShutdown, done != nil).
 	// 4. Cluster rehashing (reason == StopRehashing)
+	// 5. Topic may have been hosted elsewhere for a while (reason == StopFenced)
 
 	switch sd.reason {
 	case StopDeleted:
@@ -679,10 +701,11 @@ func (t *Topic) handleTopicTermination(sd *shutDown) {
 		// Inform plugins that the topic is deleted
 		pluginTopic(t, plgActDel)
 
-	case StopRehashing:
-		// Must send individual messages to sessions because normal sending through the topic's
-		// broadcast channel won't work - it will be shut down too soon.
-		t.presSubsOnlineDirect("term", nilPresParams, nilPresFilters, "")
+	case StopRehashing, StopFenced:
+		// Replies to remote sessions must go out before their connection is dropped.
+		t.rejectPending()
+		t.releaseSessions()
+		go t.rejectLate()
 	}
 	// In case of a system shutdown don't bother with notifications. They won't be delivered anyway.
 
@@ -691,7 +714,7 @@ func (t *Topic) handleTopicTermination(sd *shutDown) {
 		s.detachSession(t.name)
 	}
 
-	if t.cat == types.TopicCatGrp {
+	if t.cat == types.TopicCatGrp && sd.reason != StopFenced {
 		// Update topic subscriber count.
 		if err := store.Topics.UpdateSubCnt(t.name); err != nil {
 			logs.Warn.Println("topic update sub cnt:", err)
@@ -704,6 +727,63 @@ func (t *Topic) handleTopicTermination(sd *shutDown) {
 	if sd.done != nil {
 		sd.done <- true
 	}
+}
+
+// releaseSessions detaches all sessions, local and remote, and tells them to join again.
+func (t *Topic) releaseSessions() {
+	for s, pssd := range t.sessions {
+		delete(t.sessions, s)
+		if s.isMultiplex() {
+			// Notifies the sessions at the other end.
+			s.invalidateMux()
+			continue
+		}
+		s.delSub(t.name)
+		s.presTermDirect([]string{topicNameForUser(t.name, pssd.uid, pssd.isChanSub)})
+	}
+}
+
+// How long to look after requests sent by sessions which were just about to
+// use the topic when it was terminated.
+const lateRequestTimeout = 3 * time.Second
+
+// rejectPending answers requests which the terminated topic is not going to handle.
+func (t *Topic) rejectPending() {
+	for len(t.reg)+len(t.unreg)+len(t.clientMsg)+len(t.meta) > 0 {
+		t.rejectNext(nil)
+	}
+}
+
+func (t *Topic) rejectLate() {
+	timer := time.NewTimer(lateRequestTimeout)
+	defer timer.Stop()
+	for t.rejectNext(timer.C) {
+	}
+}
+
+func (t *Topic) rejectNext(expired <-chan time.Time) bool {
+	var msg *ClientComMessage
+	var counted bool
+	select {
+	case msg = <-t.reg:
+		counted = true
+	case msg = <-t.unreg:
+		counted = msg.init
+	case msg = <-t.clientMsg:
+	case msg = <-t.meta:
+	case <-expired:
+		return false
+	}
+	if msg.sess == nil {
+		return true
+	}
+	if msg.init && msg.Id != "" {
+		msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+	}
+	if counted && msg.sess.inflightReqs != nil {
+		msg.sess.inflightReqs.Done()
+	}
+	return true
 }
 
 func (t *Topic) runLocal(hub *Hub) {
@@ -898,6 +978,12 @@ func (t *Topic) handleLeaveRequest(msg *ClientComMessage, sess *Session) {
 
 	// User wants to leave and unsubscribe.
 	if msg.init && msg.Leave.Unsub {
+		if globals.cluster.isPartitioned() {
+			sess.queueOut(ErrClusterUnreachableReply(msg, now))
+			// A proxy topic has already detached the user.
+			sess.multi.invalidateMux()
+			return
+		}
 		// asUid must not be Zero.
 		if err := t.replyLeaveUnsub(sess, msg, asUid); err != nil {
 			logs.Err.Println("failed to unsub", err, sess.sid)
@@ -1316,6 +1402,10 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 // first and may cap pages below the requested limit. Only an empty page or
 // reaching the lower bound proves the rest of a window contains no live rows.
 func (t *Topic) recoverBroadcasts(through int) bool {
+	if !globals.cluster.leaseHeld() {
+		// Nobody has confirmed the list of members either.
+		return false
+	}
 	const window = 100
 	for t.announcedID < through {
 		since := t.announcedID + 1
@@ -1438,7 +1528,7 @@ func (t *Topic) handleNoteBroadcast(msg *ClientComMessage) {
 }
 
 func (t *Topic) handleNote(msg *ClientComMessage, visibleUnread bool) {
-	if t.isInactive() {
+	if t.isInactive() || globals.cluster.isPartitioned() {
 		// Ignore broadcast - topic is paused or being deleted.
 		return
 	}
@@ -1742,7 +1832,7 @@ func (t *Topic) subscriptionReply(asChan bool, msg *ClientComMessage) error {
 		return err
 	}
 
-	hasJoined := true
+	hasJoined, attached := true, false
 	if modeChanged != nil {
 		if acs, err := types.ParseAcs([]byte(modeChanged.Mode)); err == nil {
 			hasJoined = acs.IsJoiner()
@@ -1751,16 +1841,18 @@ func (t *Topic) subscriptionReply(asChan bool, msg *ClientComMessage) error {
 
 	if hasJoined {
 		// Subscription successfully created. Link topic to session.
-		msg.sess.addSub(t.name, &Subscription{
+		attached = msg.sess.addSub(t.name, &Subscription{
 			broadcast: t.clientMsg,
 			done:      t.unreg,
 			meta:      t.meta,
 			supd:      t.supd,
 		})
-		t.addSession(msg.sess, asUid, asChan)
+		if attached {
+			t.addSession(msg.sess, asUid, asChan)
+		}
 
 		// The user is online in the topic. Increment the counter if notifications are not deferred.
-		if !msg.sess.background {
+		if attached && !msg.sess.background {
 			userData := t.perUser[asUid]
 			userData.online++
 			t.perUser[asUid] = userData
@@ -1797,6 +1889,10 @@ func (t *Topic) subscriptionReply(asChan bool, msg *ClientComMessage) error {
 	// Some notifications are always sent immediately.
 	if modeChanged != nil {
 		t.sendImmediateSubNotifications(asUid, modeChanged, msg, now)
+	}
+
+	if hasJoined && !attached {
+		return errors.New("proxy is gone")
 	}
 
 	if !msg.sess.background && hasJoined {
@@ -3154,6 +3250,12 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 			return err
 		}
 
+		// The permission may have been revoked by another master during the read.
+		if t.isDeleted() || globals.cluster.isPartitioned() {
+			sess.queueOut(ErrClusterUnreachableReply(msg, now))
+			return errors.New("ownership of the topic is not confirmed")
+		}
+
 		// Push the list of messages to the client as {data}.
 		if messages != nil {
 			count = len(messages)
@@ -3624,13 +3726,14 @@ func (t *Topic) replyDelMsg(sess *Session, asUid types.Uid, asChan bool, msg *Cl
 		forUser = types.ZeroUid
 		age = globals.msgDeleteAge
 	}
-	if err = store.Messages.DeleteList(t.name, t.delID+1, forUser, age, ranges); err != nil {
+	delID, err := store.Messages.DeleteList(t.name, t.delID+1, forUser, age, ranges)
+	if err != nil {
 		sess.queueOut(ErrUnknownReply(msg, now))
 		return err
 	}
 
-	// Increment Delete transaction ID
-	t.delID++
+	// ID of the delete transaction
+	t.delID = max(t.delID, delID)
 	dr := rangeDeserialize(ranges)
 	if del.Hard {
 		for uid, pud := range t.perUser {
@@ -3937,10 +4040,10 @@ func (t *Topic) evictUser(uid types.Uid, unsub bool, skip string) {
 			psd.muids = slices.DeleteFunc(psd.muids, func(u types.Uid) bool { return u == uid })
 			t.sessions[s] = psd
 			if !s.queueOut(msg.copy()) {
-				// queueOut invalidates the link. Stop routing to this mux
-				// immediately, even if transport cleanup is still pending.
+				// The mux is invalid. Stop routing to it immediately, even
+				// if the proxy has not been told yet.
 				t.handleLeaveRequest(&ClientComMessage{}, s)
-				s.stopMux()
+				s.invalidateMux()
 			}
 			continue
 		}

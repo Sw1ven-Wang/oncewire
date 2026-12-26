@@ -112,15 +112,21 @@ func (t *Topic) runProxy(hub *Hub) {
 			}
 
 		case msg := <-t.proxy:
-			t.proxyMasterResponse(msg, killTimer)
-			if t.resetProxy.Swap(false) {
-				t.invalidateProxySessions()
-				killTimer.Reset(idleProxyTopicTimeout)
+			// The signal may be still pending. Never attach a session over a link
+			// which is already known to be gone.
+			t.syncMaster(killTimer)
+			if t.fromMaster(msg) {
+				t.proxyMasterResponse(msg, killTimer)
 			}
+
+		case <-t.masterReset:
+			t.syncMaster(killTimer)
 
 		case sd := <-t.exit:
 			if sd.reason == StopRehashing {
+				t.rejectPending()
 				t.invalidateProxySessions()
+				go t.rejectLate()
 			}
 			// Tell sessions to remove the topic
 			for s := range t.sessions {
@@ -205,11 +211,94 @@ func (t *Topic) handleProxyLeaveRequest(msg *ClientComMessage, killTimer *time.T
 // overtakes a queued invalidation.
 func (t *Topic) invalidateProxySessions() {
 	for sess, psd := range t.sessions {
-		// Clear both sides before notifying: otherwise subscribe()
-		// answers "already subscribed" without contacting the master.
-		delete(t.sessions, sess)
-		sess.delSub(t.name)
-		sess.presTermDirect([]string{topicNameForUser(t.name, psd.uid, psd.isChanSub)})
+		t.invalidateProxySession(sess, psd)
+	}
+}
+
+func (t *Topic) invalidateProxySession(sess *Session, psd perSessionData) {
+	// Clear both sides before notifying: otherwise subscribe()
+	// answers "already subscribed" without contacting the master.
+	delete(t.sessions, sess)
+	sess.delSub(t.name)
+	sess.presTermDirect([]string{topicNameForUser(t.name, psd.uid, psd.isChanSub)})
+}
+
+// syncMaster drops the attached sessions if the topic has a different master or
+// the link to it was replaced. It compares states rather than counting events,
+// so signals may be merged or arrive late.
+func (t *Topic) syncMaster(killTimer *time.Timer) {
+	c := globals.cluster
+	if c == nil {
+		return
+	}
+	node := c.ring.Load().Get(t.name)
+	link := c.linkTo(node)
+	if node == t.masterNode && link == t.masterLink {
+		return
+	}
+	t.masterNode, t.masterLink = node, link
+	t.history = nil
+	t.invalidateProxySessions()
+	killTimer.Reset(idleProxyTopicTimeout)
+}
+
+// fromMaster checks that the response belongs to the current subscriptions.
+func (t *Topic) fromMaster(msg *ClusterResp) bool {
+	return msg.Node == t.masterNode &&
+		t.masterLink == clusterLink{generation: msg.ReqGeneration, peerGeneration: msg.Generation, fingerprint: msg.Fingerprint}
+}
+
+// masterDropped handles the end of a multiplexing session at the master.
+func (t *Topic) masterDropped(chanSubs bool, killTimer *time.Timer) {
+	for sess, psd := range t.sessions {
+		if psd.isChanSub == chanSubs {
+			t.invalidateProxySession(sess, psd)
+		} else if psd.isChanSub {
+			// While full subscribers are attached, channel readers are served
+			// through the session which has just been dropped and could have
+			// missed messages. Their own one still exists at the master.
+			t.leaveMaster(sess, psd.uid, types.GrpToChn(t.name))
+			t.invalidateProxySession(sess, psd)
+		}
+	}
+	if len(t.sessions) == 0 {
+		killTimer.Reset(idleProxyTopicTimeout)
+	}
+}
+
+// leaveMaster ends a subscription at the master on behalf of the session.
+func (t *Topic) leaveMaster(sess *Session, uid types.Uid, original string) {
+	msg := &ClientComMessage{
+		Leave:    &MsgClientLeave{},
+		Original: original,
+		RcptTo:   t.name,
+		AsUser:   uid.UserId(),
+		init:     true,
+	}
+	if err := globals.cluster.routeToTopicMaster(ProxyReqLeave, msg, t.name, sess); err != nil {
+		logs.Warn.Printf("proxy topic[%s]: failed to release a subscription - %s", t.name, err)
+	}
+}
+
+// addHistory collects parts of a history reply and passes it to the session as
+// one item, same as a local topic does.
+func (t *Topic) addHistory(msg *ClusterResp) {
+	sess := globals.sessionStore.Get(msg.OrigSid)
+	if sess == nil {
+		delete(t.history, msg.OrigSid)
+		return
+	}
+	if t.history == nil {
+		t.history = make(map[string][]*ServerComMessage)
+	}
+	batch := append(t.history[msg.OrigSid], msg.Batch...)
+	if msg.More {
+		t.history[msg.OrigSid] = batch
+		return
+	}
+	delete(t.history, msg.OrigSid)
+	if !sess.queueOutBatch(batch) {
+		logs.Err.Printf("proxy topic[%s]: history does not fit the queue - sid %s", t.name, sess.sid)
 	}
 }
 
@@ -217,15 +306,15 @@ func (t *Topic) invalidateProxySessions() {
 func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 	// Kills topic after a period of inactivity.
 	keepAlive := idleProxyTopicTimeout
-	if msg.restarted != "" || msg.movedTo != "" {
-		if msg.restarted != "" && msg.restarted != t.masterNode || msg.movedTo == t.masterNode {
-			return
-		}
-		if msg.movedTo != "" {
-			t.masterNode = msg.movedTo
-		}
-		t.invalidateProxySessions()
-		killTimer.Reset(keepAlive)
+	if msg.Reset {
+		t.masterDropped(msg.ResetChan, killTimer)
+		return
+	}
+	if len(msg.Batch) > 0 {
+		t.addHistory(msg)
+		return
+	}
+	if msg.SrvMsg == nil {
 		return
 	}
 
@@ -255,30 +344,38 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 		}
 		switch msg.OrigReqType {
 		case ProxyReqJoin:
-			if sess != nil && msg.SrvMsg.Ctrl != nil {
-				// TODO: do we need to let the master topic know that the subscription is not longer valid
-				// or is it already informed by the session when it terminated?
-
-				// Subscription result.
-				if msg.SrvMsg.Ctrl.Code < 300 {
-					sess.sessionStoreLock.Lock()
-					// Make sure the session isn't gone yet.
-					if session := globals.sessionStore.Get(msg.OrigSid); session != nil {
-						// Successful subscriptions.
-						t.addSession(session, msg.SrvMsg.uid, types.IsChannel(msg.SrvMsg.Ctrl.Topic))
-						session.addSub(t.name, &Subscription{
-							broadcast: t.clientMsg,
-							done:      t.unreg,
-							meta:      t.meta,
-							supd:      t.supd,
-						})
-					}
-					sess.sessionStoreLock.Unlock()
-
-					killTimer.Stop()
-				} else if len(t.sessions) == 0 {
-					killTimer.Reset(keepAlive)
+			ctrl := msg.SrvMsg.Ctrl
+			if ctrl == nil {
+				break
+			}
+			// If the join also requested metadata, then more packets follow, such as 204 or
+			// 208. They must not attach a session which has left in the meantime.
+			attached := false
+			if ctrl.Code == http.StatusOK && sess != nil {
+				sess.sessionStoreLock.Lock()
+				// Make sure the session isn't gone yet.
+				if session := globals.sessionStore.Get(msg.OrigSid); session != nil {
+					// Successful subscriptions.
+					t.addSession(session, msg.SrvMsg.uid, types.IsChannel(ctrl.Topic))
+					session.addSub(t.name, &Subscription{
+						broadcast: t.clientMsg,
+						done:      t.unreg,
+						meta:      t.meta,
+						supd:      t.supd,
+					})
+					attached = true
 				}
+				sess.sessionStoreLock.Unlock()
+			}
+			if ctrl.Code == http.StatusOK && !attached {
+				// The session ended before it was attached here, so it could not leave.
+				t.leaveMaster(&Session{sid: msg.OrigSid, uid: msg.SrvMsg.uid, background: msg.OrigBackground},
+					msg.SrvMsg.uid, ctrl.Topic)
+			}
+			if len(t.sessions) > 0 {
+				killTimer.Stop()
+			} else {
+				killTimer.Reset(keepAlive)
 			}
 		case ProxyReqBroadcast, ProxyReqMeta, ProxyReqCall:
 			// no processing
@@ -292,6 +389,10 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 				// All sessions are gone. Start the kill timer.
 				if len(t.sessions) == 0 {
 					killTimer.Reset(keepAlive)
+				}
+				if msg.SrvMsg.Ctrl.Id == "" {
+					// The client has not asked for it.
+					return
 				}
 			}
 

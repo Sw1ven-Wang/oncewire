@@ -669,7 +669,7 @@ func (subsMapper) Delete(topic string, user types.Uid) error {
 type MessagesPersistenceInterface interface {
 	Save(msg *types.Message, attachmentURLs []string, readBySender bool) (error, bool)
 	SaveNumbered(msg *types.Message, attachmentURLs []string, readBySender bool, key types.MessageDedupKey) (types.MessageSaveResult, error)
-	DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) error
+	DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, error)
 	GetAll(topic string, forUser types.Uid, opt *types.QueryOpt) ([]types.Message, error)
 	GetDeleted(topic string, forUser types.Uid, opt *types.QueryOpt) ([]types.Range, int, error)
 }
@@ -755,8 +755,30 @@ func messageAttachmentIDs(urls []string) []string {
 	return ids
 }
 
-// DeleteList deletes multiple messages defined by a list of ranges.
-func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) error {
+// Implemented by MySQL. The other adapters use the number which the caller
+// derives from its cache.
+type transactionalMessageDeleter interface {
+	MessageDeleteNumbered(topic string, toDel *types.DelMessage) (int, error)
+}
+
+// CommittedSeqId returns the last sequence ID of the topic, 0 if there is no such topic.
+// If the adapter supports it, transactions still saving a message are waited for.
+func CommittedSeqId(topic string) (int, error) {
+	if locking, ok := adp.(interface {
+		TopicCommittedSeqId(string) (int, error)
+	}); ok {
+		return locking.TopicCommittedSeqId(topic)
+	}
+	stopic, err := Topics.Get(topic)
+	if err != nil || stopic == nil {
+		return 0, err
+	}
+	return stopic.SeqId, nil
+}
+
+// DeleteList deletes multiple messages defined by a list of ranges. It returns the ID
+// assigned to the deletion: a positive delID is only a suggestion.
+func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, error) {
 	var toDel *types.DelMessage
 	if delID > 0 {
 		toDel = &types.DelMessage{
@@ -769,11 +791,14 @@ func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msg
 		if msgDelAge > 0 {
 			toDel.SetNewerThan(toDel.CreatedAt.Add(-msgDelAge))
 		}
+		if transactional, ok := adp.(transactionalMessageDeleter); ok {
+			return transactional.MessageDeleteNumbered(topic, toDel)
+		}
 	}
 
 	err := adp.MessageDeleteList(topic, toDel)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	// TODO: move to adapter.
@@ -781,18 +806,18 @@ func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msg
 		// Record ID of the delete transaction
 		err = adp.TopicUpdate(topic, map[string]any{"DelId": delID})
 		if err != nil {
-			return err
+			return 0, err
 		}
 
 		// Soft-deleting will update one subscription, hard-deleting will ipdate all.
 		// Soft- or hard- is defined by the forUser being defined.
 		err = adp.SubsUpdate(topic, forUser, map[string]any{"DelId": delID})
 		if err != nil {
-			return err
+			return 0, err
 		}
 	}
 
-	return err
+	return delID, nil
 }
 
 // GetAll returns multiple messages.
