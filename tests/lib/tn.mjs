@@ -60,10 +60,13 @@ export class Client {
   pub(topic, content, head, timeout) { return this.req('pub', { topic, noecho: false, content, ...(head ? { head } : {}) }, timeout); }
   note(topic, what, seq) { this.ws.send(JSON.stringify({ note: { topic, what, seq } })); }
   async history(topic, q = {}) {
-    // {data} 先于结束的 {ctrl} 到达，见 docs/API.md
     const from = this.data.length;
-    await this.req('get', { topic, what: 'data', data: { limit: 1000, ...q } }, 15000);
-    return this.data.slice(from).filter(d => d.topic === topic);
+    const c = await this.req('get', { topic, what: 'data', data: { limit: 1000, ...q } }, 15000);
+    // 集群中跨节点回复可能乱序：ctrl 先于部分 data 到达，按 count 等齐。
+    const got = () => { const m = new Map(); for (const d of this.data.slice(from)) if (d.topic === topic) m.set(d.seq, d); return [...m.values()]; };
+    const want = c.params?.count || 0;
+    await until(() => got().length >= want, 5000, `history ${topic} ${want}`);
+    return got();
   }
   close() { this.ws?.close(); }
 }
