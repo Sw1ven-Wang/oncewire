@@ -1,0 +1,65 @@
+# 团队聊天（基于 Tinode v0.25.5）
+
+可自行部署的中文网页聊天工具：私聊、群聊、历史记录、文件续传、多设备同步。后端 Go，前端 React，数据库 MySQL。重点解决网络不稳时的三个问题：**重试不会重复发送、断线后能补齐、文件不用从头传**。
+
+不需要付费接口或外网账号。所有端口只在本机开放。
+
+## 10 分钟体验
+
+**需要**：Docker（Windows 用 Docker Desktop，Linux 用 Docker Engine 加 Compose 插件），约 4 GB 空闲内存。首次构建需要联网下载依赖。
+
+| | Windows | Linux |
+| --- | --- | --- |
+| 启动 | 双击 `启动.cmd` | `scripts/lab.sh mod up` |
+| 停止（保留聊天记录） | 双击 `停止.cmd` | `scripts/lab.sh mod down` |
+| 启动三节点集群 | 双击 `启动集群.cmd` | `scripts/lab.sh cluster up` |
+| 停止集群 | 双击 `停止集群.cmd` | `scripts/lab.sh cluster down` |
+
+1. 启动后打开 http://localhost:6060 （集群为 http://localhost:6080 ，三个节点分别是 6081、6082、6083）。
+2. 登录演示账号：`alice/alice123`、`bob/bob123`、`carol/carol123`。三个账号要用互不影响的窗口，例如普通窗口、无痕窗口、另一个浏览器。
+3. 按 [三分钟演示](docs/learn/01-demo.md) 操作。
+
+启动脚本总是从本目录的源码构建，并核对网页上的版本号；构建失败会直接报错，不会改用官方镜像。版本号可在 http://localhost:6060/build-id.txt 查看。
+
+**已实测**：Linux 上的全部命令；Windows 脚本 `lab.ps1` 在 PowerShell 7（Linux 容器）中跑通。**未实测**：在真实 Windows 上双击 `.cmd`。
+
+## 出问题时
+
+| 现象 | 处理 |
+| --- | --- |
+| 提示 Docker 没有运行 | 打开 Docker Desktop，显示 Running 后再启动 |
+| 提示 `Wrong DB version` | 数据库是旧版本的。运行 `scripts/lab.sh mod upgrade`，会先备份再升级 |
+| 端口被占用 | Linux：`HTTP_PORT=7060 scripts/lab.sh mod up` |
+| 网页打不开 | `scripts/lab.sh mod status` 和 `scripts/lab.sh mod logs` |
+| 想退回升级前 | `scripts/lab.sh mod restore .run/backup-….sql`，再启动对应版本。备份之后的消息会丢失 |
+
+## 目录
+
+| 位置 | 内容 |
+| --- | --- |
+| [`docs/learn/`](docs/learn/README.md) | 零基础学习路线，从 [先跑一遍](docs/learn/01-demo.md) 和 [第一课](docs/learn/lessons/1-browser.md) 开始 |
+| [`reports/acceptance.md`](reports/acceptance.md) | T01–T14 验收结果、证据和重跑命令 |
+| [`reports/performance.md`](reports/performance.md) | 压测环境、改前改后数据、瓶颈 |
+| [`docs/changes.md`](docs/changes.md) | 上游已有什么、本项目改了什么、保留了哪些限制 |
+| [`deploy/README.md`](deploy/README.md) | 集群升级、限流参数、监控面板、追踪 |
+| [`PROGRESS.md`](PROGRESS.md) | 开发进度与未完成项 |
+| `chat/`、`webapp/` | 服务端与网页端的完整源码。通信库的改动在 `webapp/vendor/tinode-js/` |
+| `tests/`、`bench/` | 可重跑的验收脚本与压测程序 |
+| `scripts/`、`deploy/` | 启动脚本、Compose、数据库与监控配置 |
+
+## 重跑测试
+
+```bash
+npm ci --prefix tests && npx --prefix tests playwright install chromium    # 只需一次，需要 Node 24
+MSG_RATE=0 scripts/lab.sh mod up          # 功能测试要快速写入大量消息，关闭单账号限速
+export MSG_RATE=0
+node tests/run-m1.mjs && node tests/run-m2.mjs && node tests/run-m3.mjs && node tests/m6-upload.mjs
+unset MSG_RATE; scripts/lab.sh mod up     # 恢复默认配置
+node tests/m5-limits.mjs && node tests/m4-slow-client.mjs
+```
+
+单元测试：`npm test`（在 `webapp/` 中）；`go test -race -tags mysql ./server/`（在 `chat/` 中，需要 Go 1.26.10）。数据库测试另需设置 `TEST_MYSQL_DSN`，见 [验收报告](reports/acceptance.md)。
+
+## 来源与许可证
+
+服务端 [tinode/chat](https://github.com/tinode/chat/tree/v0.25.5) 使用 GPL-3.0，网页端 [tinode/webapp](https://github.com/tinode/webapp/tree/v0.25.5) 与通信库 [tinode-js](https://github.com/tinode/tinode-js/tree/v0.25.5) 使用 Apache-2.0。许可文件保留在各自目录，来源提交号见 [UPSTREAM.md](UPSTREAM.md)。

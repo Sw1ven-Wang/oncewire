@@ -1,0 +1,12 @@
+# t13-protocol  构建 im-c20b562  MSG_RATE=0  2026-12-26T14:07:48
+[M6] mode=single base=http://127.0.0.1:6060
+[M6 0.2s] {hi} maxChunkedFileSize=67108864 OK
+[M6 0.2s] created group grpW97HDt-uqNc
+[M6 0.3s] generated 64 MiB payload (16 chunks)
+[M6 0.9s] phase1 uploaded 9 chunks (0..8), node distribution=[["http://127.0.0.1:6060",9]]
+[M6 1.2s] resumed after disconnect: uploaded only 7 missing chunks (9,10,11,12,13,14,15), total fresh PUTs=16/16
+[M6 1.6s] complete OK on http://127.0.0.1:6060 (6 concurrent requests all returned /v0/file/s/f0lD1u96TQg.bin)
+[M6 2.2s] alice download 64 MiB SHA-256 verified OK
+[M6 2.7s] permissions & eviction checks OK (403 on complete, 404 on download)
+[M6 2.8s] ALL CHECKS PASSED!
+exit 0
