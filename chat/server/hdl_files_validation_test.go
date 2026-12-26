@@ -89,24 +89,30 @@ type validationRedirectMedia struct {
 	media.Handler
 }
 
+func (*validationRedirectMedia) GetIdFromUrl(string) types.Uid { return 456 }
+
 func (*validationRedirectMedia) Headers(string, *url.URL, http.Header, bool) (http.Header, int, error) {
 	return http.Header{"Location": {"/file"}}, http.StatusTemporaryRedirect, nil
 }
 
 func TestGrpcFilesDelegateEmptySecretToAuthenticator(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	oldStore := store.Store
-	t.Cleanup(func() { store.Store = oldStore })
+	oldStore, oldFiles := store.Store, store.Files
+	t.Cleanup(func() { store.Store, store.Files = oldStore, oldFiles })
+	files := mock_store.NewMockFilePersistenceInterface(ctrl)
+	store.Files = files
+	files.EXPECT().Get(types.Uid(456).String()).Return(&types.FileDef{User: types.Uid(123).String()}, nil)
+	files.EXPECT().Get(types.Uid(456).String()).Return(&types.FileDef{User: types.Uid(789).String()}, nil)
 	storage := mock_store.NewMockPersistentStorageInterface(ctrl)
 	handler := mock_auth.NewMockAuthHandler(ctrl)
 	store.Store = storage
-	storage.EXPECT().GetLogicalAuthHandler("custom").Return(handler).Times(2)
+	storage.EXPECT().GetLogicalAuthHandler("custom").Return(handler).Times(3)
 	// Whether an empty secret is acceptable is the authenticator's decision.
 	handler.EXPECT().Authenticate(gomock.Len(0), "").Return(&auth.Rec{
 		Uid: types.Uid(123), AuthLevel: auth.LevelAuth,
 		Features: auth.FeatureValidated, State: types.StateOK,
-	}, nil, nil).Times(2)
-	storage.EXPECT().GetMediaHandler().Return(&validationRedirectMedia{}).Times(2)
+	}, nil, nil).Times(3)
+	storage.EXPECT().GetMediaHandler().Return(&validationRedirectMedia{}).Times(3)
 
 	credentials := &pbx.Auth{Scheme: "custom"}
 	down := &validationDownloadStream{}
@@ -115,6 +121,9 @@ func TestGrpcFilesDelegateEmptySecretToAuthenticator(t *testing.T) {
 	}
 	if down.response == nil || down.response.Code != http.StatusTemporaryRedirect {
 		t.Fatalf("empty secret was not delegated for download: %v", down.response)
+	}
+	if err := (&grpcNodeServer{}).LargeFileServe(&pbx.FileDownReq{Id: "denied", Auth: credentials}, down); err != nil || down.response.Code != 404 {
+		t.Fatalf("unauthorized redirect: %v, %v", down.response, err)
 	}
 	up := &validationUploadStream{request: &pbx.FileUpReq{Id: "upload", Auth: credentials}}
 	if err := (&grpcNodeServer{}).LargeFileReceive(up); err != nil {

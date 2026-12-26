@@ -239,6 +239,9 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 		case msg.SrvMsg.Ctrl != nil:
 			// Ctrl broadcast. E.g. for user eviction.
 			t.proxyCtrlBroadcast(msg.SrvMsg)
+			if len(t.sessions) == 0 {
+				killTimer.Reset(keepAlive)
+			}
 		default:
 		}
 	} else {
@@ -323,7 +326,7 @@ func (t *Topic) proxyCtrlBroadcast(msg *ServerComMessage) {
 		for sess := range t.sessions {
 			// Proxy topic may only have ordinary sessions. No multiplexing or proxy sessions here.
 			if _, removed := t.remSession(sess, msg.uid); removed {
-				sess.detachSession(t.name)
+				sess.delSub(t.name)
 				if sess.sid != msg.SkipSid {
 					sess.queueOut(msg)
 				}

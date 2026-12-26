@@ -445,6 +445,8 @@ type MsgTopicDesc struct {
 	// Max message ID
 	SeqId     int `json:"seq,omitempty"`
 	ReadSeqId int `json:"read,omitempty"`
+	// Visible unread messages. An explicit zero clears the badge across proxies.
+	Unread    any `json:"unread,omitempty"`
 	RecvSeqId int `json:"recv,omitempty"`
 	// Id of the last delete operation as seen by the requesting user
 	DelId   int `json:"clear,omitempty"`
@@ -508,6 +510,8 @@ type MsgTopicSub struct {
 	Acs MsgAccessMode `json:"acs,omitempty"`
 	// ID of the message reported by the given user as read
 	ReadSeqId int `json:"read,omitempty"`
+	// Visible unread messages. An explicit zero clears the badge across proxies.
+	Unread any `json:"unread,omitempty"`
 	// ID of the message reported by the given user as received
 	RecvSeqId int `json:"recv,omitempty"`
 	// Topic's public data
@@ -534,7 +538,7 @@ type MsgTopicSub struct {
 	// Id of the latest Delete operation
 	DelId int `json:"clear,omitempty"`
 	// Number of subscribers, group topics only.
-	SubCnt  int `json:"subcnt,omitempty"`
+	SubCnt int `json:"subcnt,omitempty"`
 	// P2P topics in 'me' {get subs} response:
 
 	// Other user's last online timestamp & user agent
@@ -556,7 +560,7 @@ func (src *MsgTopicSub) describe() string {
 	if src.DelId != 0 {
 		s += " clear=" + strconv.Itoa(src.DelId)
 	}
-		if src.SubCnt != 0 {
+	if src.SubCnt != 0 {
 		s += " subcnt=" + strconv.Itoa(src.SubCnt)
 	}
 	if src.Public != nil {

@@ -303,7 +303,9 @@ func (s *Session) queueOutBatch(msgs []*ServerComMessage) bool {
 		}
 	} else {
 		for _, msg := range msgs {
-			s.queueOut(msg)
+			if !s.queueOut(msg) {
+				return false
+			}
 		}
 	}
 

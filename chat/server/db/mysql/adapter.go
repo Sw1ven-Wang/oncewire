@@ -1463,10 +1463,7 @@ func (a *adapter) UserGetByCred(method, value string) (t.Uid, error) {
 	return t.ZeroUid, err
 }
 
-// UserUnreadCount returns the total number of unread messages in all topics with
-// the R permission. If read fails, the counts are still returned with the original
-// user IDs but with the unread count undefined and non-nil error.
-// UserUnreadCount does not count unread messages in channels although it should.
+// UserUnreadCount counts visible messages from other users above each read position.
 func (a *adapter) UserUnreadCount(ids ...t.Uid) (map[t.Uid]int, error) {
 	uids := make([]any, len(ids))
 	counts := make(map[t.Uid]int, len(ids))
@@ -1481,10 +1478,13 @@ func (a *adapter) UserUnreadCount(ids ...t.Uid) (map[t.Uid]int, error) {
 		defer cancel()
 	}
 
-	// FIXME: support channels (for channels subscriptions.topic != topics.name).
-	q, args, _ := sqlx.In("SELECT s.userid, SUM(t.seqid)-SUM(s.readseqid) AS unreadcount FROM topics AS t, subscriptions AS s "+
-		"WHERE s.userid IN (?) AND t.name=s.topic AND s.deletedat IS NULL AND t.state!=? AND "+
-		"INSTR(s.modewant, 'R')>0 AND INSTR(s.modegiven, 'R')>0 GROUP BY s.userid", uids, int(t.StateDeleted))
+	if len(ids) == 0 {
+		return counts, nil
+	}
+	q, args, err := sqlx.In(unreadQuery, uids, int(t.StateDeleted))
+	if err != nil {
+		return counts, err
+	}
 	rows, err := a.db.QueryxContext(ctx, a.db.Rebind(q), args...)
 	if err != nil {
 		return counts, err
@@ -1592,11 +1592,11 @@ func createSubscription(tx *sqlx.Tx, sub *t.Subscription, undelete bool) error {
 	if err != nil && isDupe(err) {
 		if undelete {
 			_, err = tx.Exec("UPDATE subscriptions SET createdat=?,updatedat=?,deletedat=NULL,modeWant=?,modeGiven=?,"+
-				"delid=0,recvseqid=0,readseqid=0 WHERE topic=? AND userid=?",
+				"delid=0 WHERE topic=? AND userid=?",
 				sub.CreatedAt, sub.UpdatedAt, sub.ModeWant.String(), sub.ModeGiven.String(), sub.Topic, decoded_uid)
 		} else {
 			_, err = tx.Exec("UPDATE subscriptions SET createdat=?,updatedat=?,deletedat=NULL,modeWant=?,modeGiven=?,"+
-				"delid=0,recvseqid=0,readseqid=0,private=? WHERE topic=? AND userid=?",
+				"delid=0,private=? WHERE topic=? AND userid=?",
 				sub.CreatedAt, sub.UpdatedAt, sub.ModeWant.String(), sub.ModeGiven.String(), jpriv,
 				sub.Topic, decoded_uid)
 		}
@@ -2392,6 +2392,13 @@ func (a *adapter) SubsUpdate(topic string, user t.Uid, update map[string]any) er
 	}()
 
 	cols, args := common.UpdateByMap(update)
+	for i, col := range cols {
+		switch col {
+		case "readseqid=?", "recvseqid=?":
+			name := strings.TrimSuffix(col, "=?")
+			cols[i] = name + "=GREATEST(COALESCE(" + name + ",0),?)"
+		}
+	}
 	q := "UPDATE subscriptions SET " + strings.Join(cols, ",") + " WHERE topic=?"
 	args = append(args, topic)
 	if !user.IsZero() {
@@ -2409,6 +2416,16 @@ func (a *adapter) SubsUpdate(topic string, user t.Uid, update map[string]any) er
 
 // SubsDelete marks at most one subscription as deleted (soft-deleting).
 func (a *adapter) SubsDelete(topic string, user t.Uid) error {
+	return a.deleteSubscription(topic, user, false)
+}
+
+// RemoveMember revokes the saved grant atomically with deletion. Voluntary
+// leave retains its grant, while an expelled user must be invited again.
+func (a *adapter) RemoveMember(topic string, user t.Uid) error {
+	return a.deleteSubscription(topic, user, true)
+}
+
+func (a *adapter) deleteSubscription(topic string, user t.Uid, revoke bool) error {
 	ctx, cancel := a.getContextForTx()
 	if cancel != nil {
 		defer cancel()
@@ -2429,8 +2446,12 @@ func (a *adapter) SubsDelete(topic string, user t.Uid) error {
 	now := t.TimeNow()
 
 	// Mark subscription as deleted.
+	query := "UPDATE subscriptions SET updatedat=?,deletedat=?"
+	if revoke {
+		query += ",modegiven='N'"
+	}
 	res, err := tx.ExecContext(ctx,
-		"UPDATE subscriptions SET updatedat=?,deletedat=? WHERE topic=? AND userid=? AND deletedat IS NULL",
+		query+" WHERE topic=? AND userid=? AND deletedat IS NULL",
 		now, now, topic, decoded_id)
 	if err != nil {
 		return err
@@ -2735,7 +2756,7 @@ func (a *adapter) MessageGetAll(topic string, forUser t.Uid, opts *t.QueryOpt) (
 			} else {
 				args = append(args, 0)
 			}
-			if opts.Before > 1 {
+			if opts.Before > 0 {
 				// MySQL BETWEEN is inclusive-inclusive, Tinode API requires inclusive-exclusive, thus -1
 				args = append(args, opts.Before-1)
 			} else {
@@ -2795,7 +2816,7 @@ func (a *adapter) MessageGetDeleted(topic string, forUser t.Uid, opts *t.QueryOp
 		if opts.Since > 0 {
 			lower = opts.Since
 		}
-		if opts.Before > 1 {
+		if opts.Before > 0 {
 			// DelRange is inclusive-exclusive, while BETWEEN is inclusive-inclisive.
 			upper = opts.Before - 1
 		}

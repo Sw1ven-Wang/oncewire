@@ -39,6 +39,7 @@ func largeFileServeHTTP(wrt http.ResponseWriter, req *http.Request) {
 	enc := json.NewEncoder(wrt)
 	mh := store.Store.GetMediaHandler()
 	statsInc("FileDownloadsTotal", 1)
+	wrt.Header().Set("Cache-Control", "private, no-cache")
 
 	writeHttpResponse := func(msg *ServerComMessage, err error) {
 		// Gorilla CompressHandler requires Content-Type to be set.
@@ -101,6 +102,11 @@ func largeFileServeHTTP(wrt http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// Headers may return 304 or issue a signed redirect. Check first.
+	if !store.FileAccessible(mh.GetIdFromUrl(req.URL.String()), uid) {
+		writeHttpResponse(ErrNotFound("", "", now), nil)
+		return
+	}
 	// Check if media handler redirects or adds headers.
 	headers, statusCode, err := mh.Headers(req.Method, req.URL, req.Header, true)
 	if err != nil {
@@ -114,6 +120,7 @@ func largeFileServeHTTP(wrt http.ResponseWriter, req *http.Request) {
 		}
 	}
 
+	wrt.Header().Set("Cache-Control", "private, no-cache")
 	if statusCode != 0 {
 		// The handler requested to terminate further processing.
 		wrt.WriteHeader(statusCode)
@@ -390,6 +397,10 @@ func (*grpcNodeServer) LargeFileServe(req *pbx.FileDownReq, stream pbx.Node_Larg
 	fileURL, err := url.Parse(req.GetUri())
 	if err != nil {
 		writeResponse(ErrMalformed(msgID, "", now), err)
+		return nil
+	}
+	if !store.FileAccessible(mh.GetIdFromUrl(fileURL.String()), uid) {
+		writeResponse(ErrNotFound(msgID, "", now), nil)
 		return nil
 	}
 	headers, statusCode, err := mh.Headers(http.MethodGet, fileURL, http.Header{}, true)

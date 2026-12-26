@@ -183,7 +183,7 @@ func replyCreateUser(s *Session, msg *ClientComMessage, rec *auth.Rec) {
 	}
 
 	if msg.Extra != nil && len(msg.Extra.Attachments) > 0 {
-		if err := store.Files.LinkAttachments(user.Uid().UserId(), types.ZeroUid, msg.Extra.Attachments); err != nil {
+		if err := store.LinkProfileAttachments(user.Uid().UserId(), user.Uid(), msg.Extra.Attachments); err != nil {
 			logs.Warn.Println("create user: failed to link avatar attachment", err, "sid=", s.sid)
 			// This is not a critical error, continue execution.
 		}
@@ -808,7 +808,7 @@ func usersShutdown() {
 }
 
 func usersUpdateUnread(uid types.Uid, val int, inc bool) {
-	if globals.usersUpdate == nil || (val == 0 && inc) {
+	if store.VisibleUnread() || globals.usersUpdate == nil || (val == 0 && inc) {
 		return
 	}
 
@@ -1084,6 +1084,20 @@ func userUpdater() {
 					allDeltas = append(allDeltas, delta)
 				}
 
+				// Sequence deltas include own messages and deletion holes. Read a
+				// single snapshot for all recipients, also after ownership changes.
+				if store.VisibleUnread() {
+					counts, err := store.Users.GetUnreadCount(allUids...)
+					if err != nil {
+						logs.Warn.Println("push unread:", err)
+					}
+					for uid, r := range upd.PushRcpt.To {
+						r.Unread = counts[uid]
+						upd.PushRcpt.To[uid] = r
+					}
+					push.Push(upd.PushRcpt)
+					continue
+				}
 				allUnread := unreadUpdater(allUids, allDeltas, true)
 				for uid, unread := range allUnread {
 					rcptTo := upd.PushRcpt.To[uid]

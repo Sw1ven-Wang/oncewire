@@ -3532,3 +3532,62 @@ func TestMain(m *testing.M) {
 	globals.maxSubscriberCount = 1_000_000_000
 	os.Exit(m.Run())
 }
+
+func TestGroupAccessAndEmptyHistory(t *testing.T) {
+	h := TopicTestHelper{}
+	h.setUp(t, 2, types.TopicCatGrp, "grpTest", true)
+	defer h.tearDown()
+	uid := h.uids[0]
+	msg := &ClientComMessage{Id: "get", Original: h.topic.name, AsUser: uid.UserId(), sess: h.sessions[0]}
+	h.mm.EXPECT().GetAll(h.topic.name, uid, gomock.Any()).Return([]types.Message{}, nil)
+	if err := h.topic.replyGetData(msg.sess, uid, false, nil, msg); err != nil {
+		t.Fatal(err)
+	}
+	p := h.topic.perUser[uid]
+	p.modeGiven = types.ModeJoin | types.ModeWrite
+	h.topic.perUser[uid] = p
+	msg.Sub = &MsgClientSub{Topic: h.topic.name}
+	if _, err := h.topic.thisUserSub(msg.sess, msg, uid, false, "", nil); err == nil {
+		t.Error("joined without read permission")
+	}
+	h.finish()
+	if got := h.results[0].messages[0].(*ServerComMessage).Ctrl.Params.(map[string]any)["count"]; got != 0 {
+		t.Errorf("empty count %v", got)
+	}
+}
+
+func TestEvictProxyLastMember(t *testing.T) {
+	uid := types.Uid(11)
+	for _, uids := range [][]types.Uid{{uid}, {uid, uid, 22}, {}} {
+		m := &Session{proto: MULTIPLEX, sid: "mux", send: make(chan any, 1), detach: make(chan string, 1)}
+		topic := &Topic{name: "grpEvict", cat: types.TopicCatGrp, sessions: map[*Session]perSessionData{m: {muids: uids}}}
+		topic.evictUser(uid, false, "")
+		if len(m.detach) != 0 || len(m.send) != 1 {
+			t.Fatalf("eviction races transport shutdown: detach=%d send=%d", len(m.detach), len(m.send))
+		}
+		for _, u := range topic.sessions[m].muids {
+			if u == uid {
+				t.Fatal("evicted device retained")
+			}
+		}
+	}
+}
+
+func TestReadReceiptsOutOfOrder(t *testing.T) {
+	h := TopicTestHelper{}
+	h.setUp(t, 2, types.TopicCatGrp, "grpTest", true)
+	defer h.tearDown()
+	h.topic.lastID = 100
+	uid := h.uids[0]
+	h.ss.EXPECT().Update(h.topic.name, uid, map[string]any{"ReadSeqId": 90}).Return(nil)
+	for _, seq := range []int{90, 50, 0, 101} {
+		h.topic.handleNoteBroadcast(&ClientComMessage{AsUser: uid.UserId(), Original: h.topic.name, sess: h.sessions[0], Note: &MsgClientNote{Topic: h.topic.name, What: "read", SeqId: seq}})
+	}
+	h.finish()
+	if p := h.topic.perUser[uid]; p.readID != 90 || p.recvID != 90 {
+		t.Fatalf("read=%d recv=%d", p.readID, p.recvID)
+	}
+	if got := len(h.results[1].messages); got != 1 {
+		t.Fatalf("%d receipts", got)
+	}
+}
