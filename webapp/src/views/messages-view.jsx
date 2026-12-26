@@ -201,8 +201,20 @@ class MessagesView extends React.Component {
     this.dndRef = null;
 
     this.reads = new VisibleReads(READ_DELAY,
-      () => visibleSequences(this.messagesScroller, this.props.sync?.current),
-      seq => this.props.sync.current.noteRead(seq));
+      () => {
+        const sync = this.props.sync;
+        const topic = sync?.current;
+        return topic?.name === this.state.topic && sync?.windows.get(topic?.name)?.positioned ?
+          visibleSequences(this.messagesScroller, topic) : null;
+      },
+      rows => {
+        const sync = this.props.sync;
+        const topic = sync.current;
+        const seq = sync.window(topic).displayed(rows);
+        if (seq) {
+          topic.noteRead(seq);
+        }
+      });
     this.cancelReads = () => this.reads.cancel();
     this.updateReads = () => {
       if (document.hidden || !document.hasFocus()) {
@@ -277,6 +289,14 @@ class MessagesView extends React.Component {
       }
     }
 
+    const win = this.props.sync?.windows.get(this.state.topic);
+    if (win?.positioned && win.divider && !win.located && this.messagesScroller) {
+      const divider = this.messagesScroller.querySelector('[data-testid="unread-divider"]');
+      if (divider) {
+        win.located = true;
+        divider.scrollIntoView({block: 'start', behavior: 'instant'});
+      }
+    }
     this.updateReads();
     this.componentSetup(prevProps, prevState);
   }
@@ -307,7 +327,8 @@ class MessagesView extends React.Component {
       if ((this.state.topic != prevState.topic) || (this.props.myUserId && !prevProps.myUserId)) {
         // Don't immediately subscribe to a new p2p topic, wait for the first message.
         const newTopic = (this.props.newTopicParams && this.props.newTopicParams._topicName == this.props.topic);
-        if (topic.isP2PType() && newTopic && !IMMEDIATE_P2P_SUBSCRIPTION) {
+        if (topic.isP2PType() && newTopic && !IMMEDIATE_P2P_SUBSCRIPTION &&
+            !this.props.sync?.leftTopics.has(topic.name)) {
           this.props.sync.current = topic;
           topic.getMeta(topic.startMetaQuery().withDesc().build()).catch(err => this.props.onError(err.message, 'err'));
         } else if (this.props.myUserId) {
@@ -1362,7 +1383,7 @@ class MessagesView extends React.Component {
   handleQuoteClick(replyToSeq) {
     const ref = this.getOrCreateMessageRef(replyToSeq);
     if (ref && ref.current) {
-      ref.current.scrollIntoView({block: "center", behavior: "smooth"});
+      ref.current.scrollIntoView({block: "center", behavior: "instant"});
       ref.current.classList.add('flash');
       setTimeout(_ => {ref.current.classList.remove('flash')} , 1000);
     } else {
@@ -1546,6 +1567,7 @@ class MessagesView extends React.Component {
         const pinnedMessages = [];
         this.state.pins.forEach(seq => pinnedMessages.push(topic.latestMsgVersion(seq) || topic.findMessage(seq)));
 
+        const win = this.props.sync?.windows.get(topic.name);
         const messageNodes = [];
         let previousFrom = null;
         let prevDate = null;
@@ -1602,6 +1624,12 @@ class MessagesView extends React.Component {
                   key={'date-' + msg.seq} />
               );
               prevDate = thisDate;
+            }
+            if (win?.divider === msg.seq) {
+              messageNodes.push(
+                <li className="unread-divider" data-testid="unread-divider" key="unread">
+                  <FormattedMessage id="unread_divider" defaultMessage="Unread messages" />
+                </li>);
             }
             messageNodes.push(
               <ChatMessage
@@ -1675,13 +1703,21 @@ class MessagesView extends React.Component {
         const titleClass = 'panel-title' + (this.state.deleted ? ' deleted' : '');
         const darkModeClass = this.props.colorSchema == 'dark' ? 'dark' : '';
 
-        const win = this.props.sync?.windows.get(topic.name);
         const syncError = win?.state === 'error' || this.props.sync?.meError;
         let messagesComponent = (
           <>
             {topic._revoked ?
               <div role="alert" className="sync-alert" data-testid="topic-revoked">
                 <FormattedMessage id="topic_revoked" defaultMessage="You are no longer in this conversation" />
+              </div> : topic._readDisabled ?
+              <div role="status" className="sync-alert" data-testid="read-disabled">
+                <FormattedMessage id="read_disabled" defaultMessage="You have disabled reading" />
+                <button type="button" onClick={() => {
+                  const attach = topic.isSubscribed() ? Promise.resolve() : topic.subscribe();
+                  attach.then(() => topic.updateMode(null, '+R')).catch(err => this.props.onError(err.message, 'err'));
+                }}>
+                  <FormattedMessage id="read_restore" defaultMessage="Enable reading" />
+                </button>
               </div> : syncError ?
               <div role="alert" className="sync-alert">
                 <FormattedMessage id="sync_error" defaultMessage="Could not sync messages" />
@@ -1689,8 +1725,15 @@ class MessagesView extends React.Component {
                   <FormattedMessage id="outbox_retry" defaultMessage="Retry" />
                 </button>
               </div> : null}
+            {win?.olderUnread ?
+              <div className="sync-alert" data-testid="history-older-hint">
+                <FormattedMessage id="older_unread" defaultMessage="Scroll up to load earlier unread messages" />
+              </div> : null}
             <div id="messages-container" className={darkModeClass}>
-              <button id="go-to-latest" className={'action-button' + (this.state.showGoToLastButton ? '' : ' hidden')}
+              <button id="go-to-latest" data-testid="jump-latest"
+                title={formatMessage({id: 'jump_latest', defaultMessage: 'Jump to latest'})}
+                className={'action-button' + (this.state.showGoToLastButton ||
+                  this.state.scrollPosition > SHOW_GO_TO_LAST_DIST ? '' : ' hidden')}
                 onClick={this.goToLatestMessage}>
                 <i className="material-icons">arrow_downward</i>
               </button>
@@ -1700,7 +1743,7 @@ class MessagesView extends React.Component {
                   {messageNodes}
                 </ul>
               </div>
-              {!topic._revoked && !this.state.isReader ?
+              {!topic._revoked && (topic._readDisabled || !this.state.isReader) ?
               <div id="write-only-background">
                 {this.state.readingBlocked ?
                 <div id="write-only-note">

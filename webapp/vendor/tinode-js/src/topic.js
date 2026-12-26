@@ -326,6 +326,9 @@ export default class Topic {
           this._processMetaDesc(setParams.desc);
         }
       }
+      if (ctrl.params?.acs && this.isCommType()) {
+        this._tinode.onTopicAccess?.(this, this.acs);
+      }
       return ctrl;
     }).finally(() => {
       if (this._subscribePromise === flight) {
@@ -516,7 +519,7 @@ export default class Topic {
     this._resetSub();
     return this._tinode.leave(this.name, unsub).then(ctrl => {
       if (unsub) {
-        this._gone();
+        this._gone(true);
       }
       return ctrl;
     });
@@ -960,14 +963,14 @@ export default class Topic {
   delTopic(hard) {
     if (this._deleted) {
       // The topic is already deleted at the server, just remove from DB.
-      this._gone();
+      this._gone(true);
       return Promise.resolve(null);
     }
 
     return this._tinode.delTopic(this.name, hard).then(ctrl => {
       this._deleted = true;
       this._resetSub();
-      this._gone();
+      this._gone(true);
       return ctrl;
     });
   }
@@ -1009,6 +1012,15 @@ export default class Topic {
       return;
     }
 
+    // Read notes have no ack. Only a server snapshot or receipt advances read.
+    if (what === 'read') {
+      if (!this._readDisabled && seq > (this._reportedRead || 0)) {
+        this._tinode.note(this.name, what, seq);
+        this._reportedRead = seq;
+        this._tinode.getMeTopic()._refreshContact(what, this);
+      }
+      return;
+    }
     // Update local cache with the new count.
     const user = this._users[this._tinode.getCurrentUserID()];
     let update = false;
@@ -2018,10 +2030,8 @@ export default class Topic {
         // If this is an update from the current user, update the cache with the new count.
         if (this._tinode.isMe(info.from) && !info._noForwarding) {
           this._updateMyReadRecv(info.what, info.seq);
+          this._tinode.getMeTopic()._refreshContact(info.what, this);
         }
-
-        // Notify 'me' listener of the status change.
-        this._tinode.getMeTopic()._refreshContact(info.what, this);
         break;
       case 'kp':
       case 'kpa':
@@ -2049,8 +2059,9 @@ export default class Topic {
         desc[key] = Math.max(this[key] || 0, desc[key]);
       }
     }
-    if (desc.seq !== undefined && desc.unread === undefined && this.unread === undefined) {
-      desc.unread = Math.max(0, desc.seq - (desc.read || 0));
+    if (!desc._noForwarding && desc.seq !== undefined && this._attached && !this._revoked &&
+        !this._readDisabled && this._reportedRead > Math.max(desc.read || 0, this.read || 0)) {
+      this._tinode.note(this.name, 'read', this._reportedRead);
     }
   }
 
@@ -2203,6 +2214,7 @@ export default class Topic {
   // Retain only unsent local drafts, which remain available for copying.
   clearHistory() {
     this._revoked = true;
+    this._reportedRead = 0;
     this._resetSub();
     clearTimeout(this._recvNotificationTimer);
     this._messages.filter(msg => msg.seq >= Const.LOCAL_SEQID);
@@ -2225,7 +2237,7 @@ export default class Topic {
     this._attached = false;
   }
   // This topic is either deleted or unsubscribed from.
-  _gone() {
+  _gone(voluntary = false) {
     this._messages.reset();
     this._clientMessageSeq.clear();
     this._tinode._db.remMessages(this.name);
@@ -2239,7 +2251,10 @@ export default class Topic {
     this._attached = false;
 
     const me = this._tinode.getMeTopic();
-    if (me) {
+    if (voluntary && this._tinode.onTopicLeft) {
+      this._tinode.onTopicLeft(this);
+      me?._refreshContact('gone', this);
+    } else if (me) {
       me._routePres({
         _noForwarding: true,
         what: 'gone',

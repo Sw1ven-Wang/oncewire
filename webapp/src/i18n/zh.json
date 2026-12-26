@@ -2034,5 +2034,35 @@
     "defaultMessage": "Could not sync messages",
     "missing": false,
     "obsolete": false
+  },
+  "jump_latest": {
+    "translation": "跳到最新",
+    "defaultMessage": "Jump to latest",
+    "missing": false,
+    "obsolete": false
+  },
+  "read_disabled": {
+    "translation": "你已关闭读取",
+    "defaultMessage": "You have disabled reading",
+    "missing": false,
+    "obsolete": false
+  },
+  "read_restore": {
+    "translation": "恢复读取",
+    "defaultMessage": "Enable reading",
+    "missing": false,
+    "obsolete": false
+  },
+  "older_unread": {
+    "translation": "较早的未读消息尚未加载，请向上滚动继续加载",
+    "defaultMessage": "Scroll up to load earlier unread messages",
+    "missing": false,
+    "obsolete": false
+  },
+  "unread_divider": {
+    "translation": "以下是未读消息",
+    "defaultMessage": "Unread messages",
+    "missing": false,
+    "obsolete": false
   }
 }

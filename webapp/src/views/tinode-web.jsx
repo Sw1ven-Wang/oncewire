@@ -872,6 +872,7 @@ class TinodeWeb extends React.Component {
       });
     }
     const sync = outbox.sync;
+    this.tinode.onTopicLeft = topic => sync.left(topic);
     this.tinode.onTopicRevoked = topic => sync.revoke(topic);
     this.tinode.onTopicAccess = (topic, acs) => sync.access(topic, acs);
     this.tinode.onTopicData = topic => sync.notify(topic);
@@ -980,6 +981,9 @@ class TinodeWeb extends React.Component {
   tnMeContactUpdate(what, cont) {
     if (['read', 'msg', 'del', 'acs', 'upd'].includes(what)) {
       this.outbox?.sync.refreshCounts();
+    }
+    if (!cont) {
+      return;
     }
     if (what == 'on' || what == 'off') {
       this.resetContactList();

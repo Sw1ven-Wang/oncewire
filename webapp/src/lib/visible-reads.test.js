@@ -17,10 +17,10 @@ test('blur cancels dwell and a row entering later must earn its own delay', () =
   rows = new Set([42, 43]);
   reads.update();
   jest.advanceTimersByTime(500);
-  expect(send.mock.calls).toEqual([[42]]);
+  expect(send.mock.calls).toEqual([[[41, 42]]]);
   rows.clear();
   jest.advanceTimersByTime(1000);
-  expect(send.mock.calls).toEqual([[42]]);
+  expect(send.mock.calls).toEqual([[[41, 42]], [[43]]]);
 });
 
 test('only rows intersecting both panel and viewport, with a focused foreground window', () => {
@@ -31,12 +31,24 @@ test('only rows intersecting both panel and viewport, with a focused foreground 
   const panel = {getBoundingClientRect: () => rect(100),
     querySelectorAll: () => [[14, 60], [15, 90], [16, 130], [17, 140], [999999999, 112]]
       .map(([seq, top]) => ({dataset: {seq}, getBoundingClientRect: () => rect(top)}))};
-  expect([...visibleSequences(panel, topic)]).toEqual([15, 16]);
+  expect([...visibleSequences(panel, topic)]).toEqual([15]);
   document.hidden = true;
-  expect(visibleSequences(panel, topic).size).toBe(0);
+  expect(visibleSequences(panel, topic)).toBeNull();
   document.hidden = false;
   document.hasFocus = () => false;
-  expect(visibleSequences(panel, topic).size).toBe(0);
+  expect(visibleSequences(panel, topic)).toBeNull();
+  delete global.document;
+  delete global.window;
+});
+
+test('very tall rows need at least half a viewport', () => {
+  global.document = {hidden: false, hasFocus: () => true};
+  global.window = {innerWidth: 800, innerHeight: 500};
+  const topic = {isSubscribed: () => true, maxMsgSeq: () => 50};
+  const panel = {getBoundingClientRect: () => ({left: 0, right: 800, width: 800, top: 0, bottom: 500}),
+    querySelectorAll: () => [250, 251].map((top, i) => ({dataset: {seq: i + 1},
+      getBoundingClientRect: () => ({top, bottom: top + 1000, height: 1000, left: 10, right: 90})}))};
+  expect([...visibleSequences(panel, topic)]).toEqual([1]);
   delete global.document;
   delete global.window;
 });

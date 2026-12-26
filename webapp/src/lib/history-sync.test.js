@@ -1,4 +1,4 @@
-import { Tinode } from 'tinode-sdk';
+import { Tinode, AccessMode } from 'tinode-sdk';
 import HistorySync, { fetchRange, HistoryWindow, WorkQueue } from './history-sync.js';
 
 let client, topic, win;
@@ -84,6 +84,7 @@ test('1000 offline + 100 live, reverse history pages, duplicates and soft/hard d
 test('new page starts at tail and an older page can overlap live traffic', async () => {
   win = new HistoryWindow(topic);
   topic.seq = 500;
+  topic.unread = 0;
   topic.getMeta = jest.fn(async ({data}) => {
     if (data.since < 401) {
       push(502);
@@ -243,4 +244,136 @@ test('a page completed after membership changed cannot certify invisible rows', 
   await fill();
   expect(topic.getMeta).toHaveBeenCalledTimes(2);
   expect(win.syncedTo).toBe(4);
+});
+
+test.each([[1000, 1], [2000, 1], [2001, 1902]])('open %i unread with bounded history', async (seq, start) => {
+  topic.seq = seq;
+  topic.unread = 1000;
+  topic.getMeta = jest.fn(async ({data}) => {
+    for (let n = data.since; n < data.before; n++) push(n);
+    return done(data.before - data.since);
+  });
+  const window = new HistoryWindow(topic);
+  await window.fill(() => true, () => {});
+  expect(window.start).toBe(start);
+  expect(window.olderUnread).toBe(seq > 2000);
+  expect(window.firstUnread()).toBe(seq > 2000 ? undefined : 1);
+});
+
+test('jumping leaves a gap, scrolling covers it, own and invisible rows are skipped', async () => {
+  push(1);
+  topic._routeData({seq: 2, ts: new Date(), from: 'usrMe', content: 'mine', topic: topic.name});
+  push(4);
+  push(5);
+  topic.getMeta = jest.fn().mockResolvedValue(done(0));
+  await fill();
+  expect(win.displayed([1, 5])).toBe(1);
+  expect(win.displayed([4])).toBe(5);
+});
+
+test('counts are coalesced for two seconds including trailing changes', async () => {
+  const sync = manager();
+  const me = client.getMeTopic();
+  me._attached = true;
+  me.getMeta = jest.fn();
+  sync.refreshCounts();
+  await jest.advanceTimersByTimeAsync(1900);
+  sync.refreshCounts();
+  expect(me.getMeta).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(100);
+  sync.refreshCounts();
+  await jest.advanceTimersByTimeAsync(2000);
+  expect(me.getMeta).toHaveBeenCalledTimes(2);
+  sync.close();
+});
+
+test('disabling own read is reversible and does not fail drafts', () => {
+  const sync = manager();
+  sync.window(topic);
+  sync.access(topic, new AccessMode({given: 'JRW', want: 'JW', mode: 'JW'}));
+  expect(topic._readDisabled).toBe(true);
+  expect(sync.outbox.revoke).not.toHaveBeenCalled();
+  sync.access(topic, new AccessMode({given: 'JRW', want: 'JRW', mode: 'JRW'}));
+  expect(topic._readDisabled).toBe(false);
+  sync.close();
+});
+
+test('voluntary exit clears revoked state even when gone preceded ack', async () => {
+  const sync = manager();
+  client.onTopicRevoked = t => sync.revoke(t);
+  client.onTopicLeft = t => sync.left(t);
+  client.leave = jest.fn(async () => {
+    client.getMeTopic()._routePres({what: 'gone', src: topic.name});
+    return {code: 200};
+  });
+  await topic.leave(true);
+  expect(client.isTopicCached(topic.name)).toBe(false);
+  expect(sync.revoked.has(topic.name)).toBe(false);
+  expect(client.getTopic(topic.name)).not.toBe(topic);
+  sync.close();
+});
+
+test('delete clears cache and a new instance can subscribe without reloading', async () => {
+  const sync = manager();
+  client.onTopicLeft = t => sync.left(t);
+  client.delTopic = jest.fn().mockResolvedValue({code: 200});
+  await topic.delTopic(true);
+  const fresh = client.getTopic(topic.name);
+  expect(sync.leftTopics.has(fresh.name)).toBe(true);
+  expect(fresh).not.toBe(topic);
+  fresh.subscribe = jest.fn(async () => { fresh._attached = true; });
+  fresh.getMeta = jest.fn().mockResolvedValue({});
+  await sync.open(fresh);
+  expect(sync.leftTopics.has(fresh.name)).toBe(false);
+  expect(fresh.subscribe).toHaveBeenCalledTimes(1);
+  expect(sync.window(fresh).state).toBe('idle');
+  sync.close();
+});
+
+test('revocation closes system notifications only for this conversation', async () => {
+  const close = jest.fn();
+  const getNotifications = jest.fn().mockResolvedValue([{close}]);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {configurable: true,
+    value: {serviceWorker: {getRegistration: async () => ({getNotifications})}}});
+  const sync = manager();
+  try {
+    sync.revoke(topic);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(getNotifications).toHaveBeenCalledWith({tag: topic.name});
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    sync.close();
+    if (previous) Object.defineProperty(globalThis, 'navigator', previous);
+    else delete globalThis.navigator;
+  }
+});
+
+test('a missing count cannot allow a jump over unloaded history', async () => {
+  topic.seq = 3000;
+  topic.read = 1;
+  topic.unread = undefined;
+  const window = new HistoryWindow(topic);
+  window.start = 2901;
+  window.syncedTo = 3000;
+  push(3000);
+  expect(window.displayed([3000])).toBeUndefined();
+});
+
+test('reopening after a long absence bounds the initial fetch even with an older cached window', async () => {
+  const sync = manager();
+  topic.getMeta = jest.fn(async ({data}) => {
+    if (!data) return {};
+    for (let i = data.since; i < data.before; i++) push(i);
+    return done(data.before - data.since);
+  });
+  push(1);
+  await sync.open(topic);
+  sync.release();
+  topic.seq = 5000;
+  topic.unread = 1000;
+  await sync.open(topic);
+  expect(sync.window(topic).start).toBe(4901);
+  expect(topic.getMeta.mock.calls.filter(([q]) => q.data)).toHaveLength(1);
+  sync.close();
 });

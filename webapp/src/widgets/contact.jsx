@@ -120,7 +120,7 @@ class Contact extends React.Component {
       (this.props.selected ? 'selected' : (this.props.pinned ? 'tpinned' : null));
     return (
       <li className={bgColor} onClick={this.handleClick} data-testid="contact"
-        data-topic={this.props.item} data-unread={this.props.unread || 0}>
+        data-topic={this.props.item} data-unread={this.props.unread ?? ''}>
         <div className="avatar-box">
           <LetterTile
             authorizeURL={this.props.tinode.authorizeURL}
