@@ -2064,5 +2064,17 @@
     "defaultMessage": "Unread messages",
     "missing": false,
     "obsolete": false
+  },
+  "topic_rejoin": {
+    "translation": "重新加入",
+    "defaultMessage": "Rejoin",
+    "missing": false,
+    "obsolete": false
+  },
+  "load_older": {
+    "translation": "加载更早消息",
+    "defaultMessage": "Load earlier messages",
+    "missing": false,
+    "obsolete": false
   }
 }

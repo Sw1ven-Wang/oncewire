@@ -71,6 +71,13 @@ export default class TopicMe extends Topic {
       if (topicName == Const.TOPIC_FND || topicName == Const.TOPIC_ME) {
         return;
       }
+      if (!sub.acs && !sub.deleted && Number.isInteger(sub.unread) && !sub._noForwarding) {
+        const known = this._tinode.cacheGetTopic(topicName);
+        if (known?._applyCounts(sub)) {
+          updateCount++;
+        }
+        return;
+      }
       sub.online = !!sub.online;
 
       let cont = null;

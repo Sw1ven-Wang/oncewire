@@ -204,8 +204,18 @@ class MessagesView extends React.Component {
       () => {
         const sync = this.props.sync;
         const topic = sync?.current;
-        return topic?.name === this.state.topic && sync?.windows.get(topic?.name)?.positioned ?
-          visibleSequences(this.messagesScroller, topic) : null;
+        const win = sync?.windows.get(topic?.name);
+        if (!win?.positioned || topic.name !== this.state.topic) {
+          return null;
+        }
+        const visible = visibleSequences(this.messagesScroller, topic);
+        // An edit can be the only unread packet and have no row of its own.
+        // Give it the same foreground delay without marking any skipped row.
+        const through = visible && win.nextRead();
+        if (through > (topic._reportedRead || 0)) {
+          visible.add(through);
+        }
+        return visible;
       },
       rows => {
         const sync = this.props.sync;
@@ -644,7 +654,7 @@ class MessagesView extends React.Component {
     if (topic && event.target.scrollTop <= FETCH_PAGE_TRIGGER && topic.isSubscribed()) {
       const win = sync.window(topic);
       if (win.start > 1 && win.state === 'idle') {
-        sync.request(topic, false, MESSAGES_PAGE);
+        sync.request(topic, false, win.olderUnread ? 100 : MESSAGES_PAGE);
       }
     }
   }
@@ -1565,7 +1575,7 @@ class MessagesView extends React.Component {
         }
 
         const pinnedMessages = [];
-        this.state.pins.forEach(seq => pinnedMessages.push(topic.latestMsgVersion(seq) || topic.findMessage(seq)));
+        this.state.pins.forEach(seq => pinnedMessages.push(topic.displayMessage(seq)));
 
         const win = this.props.sync?.windows.get(topic.name);
         const messageNodes = [];
@@ -1671,7 +1681,7 @@ class MessagesView extends React.Component {
                 key={msg.seq} />
             );
           }
-        });
+        }, win?.start ?? undefined);
 
         let lastSeen = null;
         if (isChannel) {
@@ -1709,6 +1719,9 @@ class MessagesView extends React.Component {
             {topic._revoked ?
               <div role="alert" className="sync-alert" data-testid="topic-revoked">
                 <FormattedMessage id="topic_revoked" defaultMessage="You are no longer in this conversation" />
+                <button type="button" data-testid="topic-rejoin" onClick={() => this.props.sync.reopen(topic)}>
+                  <FormattedMessage id="topic_rejoin" defaultMessage="Rejoin" />
+                </button>
               </div> : topic._readDisabled ?
               <div role="status" className="sync-alert" data-testid="read-disabled">
                 <FormattedMessage id="read_disabled" defaultMessage="You have disabled reading" />
@@ -1728,6 +1741,10 @@ class MessagesView extends React.Component {
             {win?.olderUnread ?
               <div className="sync-alert" data-testid="history-older-hint">
                 <FormattedMessage id="older_unread" defaultMessage="Scroll up to load earlier unread messages" />
+                <button type="button" data-testid="load-older" disabled={win.state !== 'idle'}
+                  onClick={() => this.props.sync.request(topic, false, 100)}>
+                  <FormattedMessage id="load_older" defaultMessage="Load earlier messages" />
+                </button>
               </div> : null}
             <div id="messages-container" className={darkModeClass}>
               <button id="go-to-latest" data-testid="jump-latest"

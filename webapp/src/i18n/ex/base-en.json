@@ -611,6 +611,9 @@
     "defaultMessage": "Terms of Service",
     "description": "Ancor text for terms of service link"
   },
+  "load_older": {
+    "defaultMessage": "Load earlier messages"
+  },
   "loading_note": {
     "defaultMessage": "Loading...",
     "description": "Message shown when component is loading"
@@ -1120,6 +1123,9 @@
   "topic_name_editing_placeholder": {
     "defaultMessage": "Freeform name of the group",
     "description": "Prompt for entering topic name"
+  },
+  "topic_rejoin": {
+    "defaultMessage": "Rejoin"
   },
   "topic_revoked": {
     "defaultMessage": "You are no longer in this conversation"

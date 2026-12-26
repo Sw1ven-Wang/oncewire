@@ -104,7 +104,7 @@ export class HistoryWindow {
   // Only scan the certified prefix. Missing rows inside it are known gaps.
   incoming(seq) {
     const msg = this.topic.findMessage(seq);
-    return msg && !msg._deleted && msg.from !== this.topic._tinode.getCurrentUserID();
+    return msg && !msg._deleted && !msg.head?.replace && msg.from !== this.topic._tinode.getCurrentUserID();
   }
 
   firstUnread() {
@@ -127,6 +127,10 @@ export class HistoryWindow {
     for (const seq of rows) {
       this.seen.add(seq);
     }
+    return this.nextRead();
+  }
+
+  nextRead() {
     if (this.olderUnread || this.start === null) {
       return;
     }
@@ -136,6 +140,8 @@ export class HistoryWindow {
         if (!this.seen.has(n)) {
           break;
         }
+        high = n;
+      } else if (this.topic.findMessage(n)?.head?.replace) {
         high = n;
       }
     }
@@ -180,6 +186,9 @@ export class HistoryWindow {
     }
     if (this.positioned === false && topic.seq - this.syncedTo > MAX_UNREAD_SPAN) {
       this.start = null;
+      this.seen.clear();
+      this.hidden.clear();
+      topic.trimHistoryBefore(topic.seq - PAGE + 1);
     }
     if (this.start === null) {
       this.start = Math.max(1, (topic.seq || 0) - PAGE + 1);
@@ -234,6 +243,7 @@ export default class HistorySync {
     this.revoked = new Set();
     // Opening a deleted DM should rejoin immediately, unlike a first contact.
     this.leftTopics = new Set();
+    this.reopening = new Map();
     this.periodic();
   }
 
@@ -299,6 +309,40 @@ export default class HistorySync {
     return this.request(topic, true);
   }
 
+  // Only direct user actions may retry an evicted subscription. Keep the
+  // revoked flag until the server accepts, including during concurrent opens.
+  reopen(topic) {
+    if (!topic?._revoked || this.closed || !this.client.isAuthenticated()) {
+      return;
+    }
+    if (!this.reopening.has(topic)) {
+      const flight = topic.subscribe().then(() => {
+        if (this.closed || this.client.cacheGetTopic(topic.name) !== topic || !topic.isSubscribed()) {
+          return;
+        }
+        if (topic._revoked) {
+          this.restoreAccess(topic);
+        }
+      }).catch(err => {
+        if (err.code !== 403 && err.code !== 404) {
+          this.outbox.report?.(err);
+        }
+      }).finally(() => this.reopening.delete(topic));
+      this.reopening.set(topic, flight);
+    }
+    return this.reopening.get(topic);
+  }
+
+  restoreAccess(topic) {
+    this.revoked.delete(topic.name);
+    topic._readDisabled = topic._revoked = topic._deleted = false;
+    this.outbox.revoked.delete(topic.name);
+    if (topic === this.current) {
+      this.open(topic);
+    }
+    this.changed();
+  }
+
   release() {
     const win = this.current && this.windows.get(this.current.name);
     if (win) {
@@ -332,7 +376,7 @@ export default class HistorySync {
   }
 
   revoke(topic) {
-    if (this.closed || this.revoked.has(topic.name)) {
+    if (this.closed || this.client.cacheGetTopic(topic.name) !== topic || this.revoked.has(topic.name)) {
       return;
     }
     this.revoked.add(topic.name);
@@ -363,15 +407,8 @@ export default class HistorySync {
       }
       return;
     }
-    if (acs.isReader() && acs.isJoiner() && (this.revoked.delete(topic.name) || topic._readDisabled)) {
-      topic._readDisabled = false;
-      topic._revoked = false;
-      topic._deleted = false;
-      this.outbox.revoked.delete(topic.name);
-      if (topic === this.current) {
-        this.open(topic);
-      }
-      this.changed();
+    if (acs.isReader() && acs.isJoiner() && (this.revoked.has(topic.name) || topic._readDisabled)) {
+      this.restoreAccess(topic);
     }
   }
 

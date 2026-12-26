@@ -2064,5 +2064,17 @@
     "defaultMessage": "Unread messages",
     "missing": false,
     "obsolete": false
+  },
+  "topic_rejoin": {
+    "translation": "Rejoin",
+    "defaultMessage": "Rejoin",
+    "missing": false,
+    "obsolete": false
+  },
+  "load_older": {
+    "translation": "Load earlier messages",
+    "defaultMessage": "Load earlier messages",
+    "missing": false,
+    "obsolete": false
   }
 }
