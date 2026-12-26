@@ -1157,6 +1157,63 @@
   "topic_revoked": {
     "defaultMessage": "You are no longer in this conversation"
   },
+  "transfer_busy": {
+    "defaultMessage": "Too many unfinished uploads. Finish or cancel some of them, then retry."
+  },
+  "transfer_conflict": {
+    "defaultMessage": "The server has a different copy of this upload. Retry to start it again."
+  },
+  "transfer_corrupt": {
+    "defaultMessage": "The file was damaged on the way. Retry to upload it again."
+  },
+  "transfer_denied": {
+    "defaultMessage": "You cannot send files to this chat any more."
+  },
+  "transfer_different": {
+    "defaultMessage": "This is a different file. Select the same file to continue."
+  },
+  "transfer_expired": {
+    "defaultMessage": "The upload has expired. Retry to start it again."
+  },
+  "transfer_file": {
+    "defaultMessage": "The file cannot be read. It may have been changed or moved. Select it again."
+  },
+  "transfer_finishing": {
+    "defaultMessage": "Finishing"
+  },
+  "transfer_hashing": {
+    "defaultMessage": "Checking the file"
+  },
+  "transfer_large": {
+    "defaultMessage": "The file is larger than the server allows."
+  },
+  "transfer_network": {
+    "defaultMessage": "No connection to the server. The uploaded part is kept."
+  },
+  "transfer_pause": {
+    "defaultMessage": "Pause"
+  },
+  "transfer_paused": {
+    "defaultMessage": "Paused"
+  },
+  "transfer_resume": {
+    "defaultMessage": "Continue"
+  },
+  "transfer_select": {
+    "defaultMessage": "Upload interrupted. Select the same file again to continue."
+  },
+  "transfer_select_file": {
+    "defaultMessage": "Select the file"
+  },
+  "transfer_send": {
+    "defaultMessage": "The file is uploaded but the message is not sent."
+  },
+  "transfer_server": {
+    "defaultMessage": "The server could not take the file. Try again later."
+  },
+  "transfer_uploading": {
+    "defaultMessage": "Uploading"
+  },
   "unknown_name": {
     "defaultMessage": "Unknown",
     "description": "Name to show when the name is missing"

@@ -2154,5 +2154,119 @@
     "defaultMessage": "Sending too fast, will be sent automatically",
     "missing": false,
     "obsolete": false
+  },
+  "transfer_busy": {
+    "translation": "Too many unfinished uploads. Finish or cancel some of them, then retry.",
+    "defaultMessage": "Too many unfinished uploads. Finish or cancel some of them, then retry.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_conflict": {
+    "translation": "The server has a different copy of this upload. Retry to start it again.",
+    "defaultMessage": "The server has a different copy of this upload. Retry to start it again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_corrupt": {
+    "translation": "The file was damaged on the way. Retry to upload it again.",
+    "defaultMessage": "The file was damaged on the way. Retry to upload it again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_denied": {
+    "translation": "You cannot send files to this chat any more.",
+    "defaultMessage": "You cannot send files to this chat any more.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_different": {
+    "translation": "This is a different file. Select the same file to continue.",
+    "defaultMessage": "This is a different file. Select the same file to continue.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_expired": {
+    "translation": "The upload has expired. Retry to start it again.",
+    "defaultMessage": "The upload has expired. Retry to start it again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_file": {
+    "translation": "The file cannot be read. It may have been changed or moved. Select it again.",
+    "defaultMessage": "The file cannot be read. It may have been changed or moved. Select it again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_finishing": {
+    "translation": "Finishing",
+    "defaultMessage": "Finishing",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_hashing": {
+    "translation": "Checking the file",
+    "defaultMessage": "Checking the file",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_large": {
+    "translation": "The file is larger than the server allows.",
+    "defaultMessage": "The file is larger than the server allows.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_network": {
+    "translation": "No connection to the server. The uploaded part is kept.",
+    "defaultMessage": "No connection to the server. The uploaded part is kept.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_pause": {
+    "translation": "Pause",
+    "defaultMessage": "Pause",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_paused": {
+    "translation": "Paused",
+    "defaultMessage": "Paused",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_resume": {
+    "translation": "Continue",
+    "defaultMessage": "Continue",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_select": {
+    "translation": "Upload interrupted. Select the same file again to continue.",
+    "defaultMessage": "Upload interrupted. Select the same file again to continue.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_select_file": {
+    "translation": "Select the file",
+    "defaultMessage": "Select the file",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_send": {
+    "translation": "The file is uploaded but the message is not sent.",
+    "defaultMessage": "The file is uploaded but the message is not sent.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_server": {
+    "translation": "The server could not take the file. Try again later.",
+    "defaultMessage": "The server could not take the file. Try again later.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_uploading": {
+    "translation": "Uploading",
+    "defaultMessage": "Uploading",
+    "missing": false,
+    "obsolete": false
   }
 }

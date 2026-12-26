@@ -1,6 +1,8 @@
 // File and image helper functions.
 import { TheCard } from 'tinode-sdk';
 
+import { DRAFTY_FR_MIME_TYPE_LEGACY } from '../config.js';
+
 // Supported image MIME types and corresponding file extensions.
 export const SUPPORTED_IMAGE_FORMATS = ['image/jpeg', 'image/gif', 'image/png', 'image/svg', 'image/svg+xml'];
 export const MIME_EXTENSIONS         = ['jpg',        'gif',       'png',       'svg',       'svg'];
@@ -323,4 +325,11 @@ export function importVCard(fileOrBlob) {
     };
     reader.readAsText(fileOrBlob);
   });
+}
+
+// If the attachment is a JSON file, then use 'application/octet-stream' instead of 'application/json'.
+// This is a temporary workaround for the collision with the 'application/json' MIME type of form responses.
+// Remove this code in 2026 or so.
+export function attachmentMime(mime) {
+  return mime === DRAFTY_FR_MIME_TYPE_LEGACY ? 'application/octet-stream' : mime;
 }

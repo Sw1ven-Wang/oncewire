@@ -11,6 +11,7 @@ import { Drafty, Tinode } from 'tinode-sdk';
 import ComposerSession from '../lib/composer-session.js';
 import HistorySync from '../lib/history-sync.js';
 import Outbox, { clientId, definiteFailure } from '../lib/outbox.js';
+import Transfers, { failedUploads } from '../lib/transfers.js';
 import Alert from '../widgets/alert.jsx';
 import ContextMenu from '../widgets/context-menu.jsx';
 import ForwardDialog from '../widgets/forward-dialog.jsx';
@@ -27,7 +28,7 @@ import { CALL_STATE_NONE, CALL_STATE_OUTGOING_INITATED,
          CALL_STATE_INCOMING_RECEIVED, CALL_STATE_IN_PROGRESS,
          CALL_HEAD_STARTED }  from '../constants.js';
 import { PACKAGE_VERSION } from '../version.js';
-import { base64ReEncode, makeImageUrl } from '../lib/blob-helpers.js';
+import { attachmentMime, base64ReEncode, makeImageUrl } from '../lib/blob-helpers.js';
 import { detectServerAddress, isLocalHost, isSecureConnection } from '../lib/host-name.js';
 import LocalStorageUtil from '../lib/local-storage.js';
 import HashNavigation from '../lib/navigation.js';
@@ -213,6 +214,7 @@ class TinodeWeb extends React.Component {
     this.handleCallAccept = this.handleCallAccept.bind(this);
 
     this.sendMessageToTopic = this.sendMessageToTopic.bind(this);
+    this.sendUploadedFile = this.sendUploadedFile.bind(this);
 
     // FIXME: this is unused.
     this.callTimeoutTimer = null;
@@ -283,6 +285,8 @@ class TinodeWeb extends React.Component {
       topicSelectedAcs: null,
       newTopicParams: null,
       uploadFailures: [],
+      // Large files uploaded in chunks.
+      transfers: [],
       loginDisabled: false,
       displayMobile: (window.innerWidth <= MEDIA_BREAKPOINT),
       infoPanel: undefined,
@@ -901,11 +905,15 @@ class TinodeWeb extends React.Component {
         }
       }
       this.setState({uploadFailures: this.composer.failures});
+      this.transfers?.close();
+      this.transfers = new Transfers({client: this.tinode, server, uid: this.tinode.getCurrentUserID(),
+        changed: transfers => this.setState({transfers}), send: this.sendUploadedFile});
       this.outbox = new Outbox(this.tinode, server, () =>
         this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err'),
         {selectedTopic: () => this.state.topicSelected});
     }
-    const outbox = this.outbox;
+    const outbox = this.outbox, transfers = this.transfers;
+    const restore = () => outbox.restore(reconnected).catch(outbox.report).then(() => transfers.restore());
     if (!outbox.sync) {
       outbox.sync = new HistorySync(this.tinode, outbox, () => {
         if (outbox.active() && this.tinode.isAuthenticated()) {
@@ -914,7 +922,10 @@ class TinodeWeb extends React.Component {
       });
     }
     const sync = outbox.sync;
-    sync.onGone = name => this.composer?.forget(name);
+    sync.onGone = name => {
+      this.composer?.forget(name);
+      this.transfers?.forget(name);
+    };
     this.tinode.onTopicLeft = topic => sync.left(topic);
     this.tinode.onTopicRevoked = topic => sync.revoke(topic);
     this.tinode.onTopicAccess = (topic, acs) => {
@@ -974,14 +985,14 @@ class TinodeWeb extends React.Component {
         withTags().
         withCred().
         build()
-      ).then(() => outbox.restore(reconnected).catch(outbox.report)).catch(err => {
+      ).then(restore).catch(err => {
         // A dropped socket rejects the pending 'me' request after login succeeded.
         // Leave reconnect and the saved token intact, including after a page reload.
         if (!outbox.active() || !this.tinode.isAuthenticated()) return;
         if (err.code >= 500 || !err.code || err.code === 408 || err.code === 429) {
           // Login succeeded. A failed proxy join must not erase the auth token.
           outbox.onTerm('me');
-          return outbox.restore(reconnected).catch(outbox.report);
+          return restore();
         }
         this.tinode.disconnect();
         if (err.code === 401 || err.code === 403) localStorage.removeItem('auth-token');
@@ -1314,6 +1325,22 @@ class TinodeWeb extends React.Component {
     } catch (err) {
       this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err');
       return false;
+    }
+  }
+
+  // A large file has been uploaded: put the message with it into the outbox.
+  async sendUploadedFile({topic: name, name: filename, mime, size, url, reply, cmid}) {
+    const topic = this.tinode.getTopic(name);
+    if (topic._deleted || topic._revoked) throw new Error('No access');
+    let msg = Drafty.attachFile(null, {mime: attachmentMime(mime), filename, size, refurl: url});
+    if (reply) msg = Drafty.append(Drafty.sanitizeEntities(reply.content), msg);
+    const pub = topic.createMessage(msg, false);
+    if (reply) pub.head = {...pub.head, reply: '' + reply.seq};
+    try {
+      await this.outbox.enqueue(topic, pub, cmid);
+    } catch (err) {
+      // It is there already: the page was closed before the upload was forgotten.
+      if (err.name !== 'ConstraintError') throw err;
     }
   }
 
@@ -1730,6 +1757,9 @@ class TinodeWeb extends React.Component {
   handleLogout() {
     this.composer?.close();
     this.composer = null;
+    this.transfers?.close();
+    this.transfers = null;
+    this.setState({transfers: []});
     this.outbox?.close();
     updateFavicon(0);
 
@@ -2351,7 +2381,7 @@ class TinodeWeb extends React.Component {
             errorActionText={this.state.errorActionText}
 
             topicSelected={this.state.topicSelected}
-            uploadFailures={this.state.uploadFailures}
+            uploadFailures={failedUploads(this.state.uploadFailures, this.state.transfers)}
             chatList={this.state.chatList}
             credMethod={this.state.credMethod}
             credCode={this.state.credCode}
@@ -2479,6 +2509,8 @@ class TinodeWeb extends React.Component {
               }}
               composer={this.composer}
               uploadFailures={this.state.uploadFailures}
+              transfers={this.transfers}
+              transferList={this.state.transfers}
               sendMessage={this.handleSendMessage}
               onVideoCallClosed={this.handleCallClose} />
             </Suspense>

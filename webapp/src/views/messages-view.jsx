@@ -24,15 +24,17 @@ import LogoView from './logo-view.jsx';
 import MetaMessage from '../widgets/meta-message.jsx';
 import PinnedMessages from '../widgets/pinned-messages.jsx';
 import SendMessage from '../widgets/send-message.jsx';
+import TransferList from '../widgets/transfer-list.jsx';
 const TheCardPreview = React.lazy(_ => import('../widgets/the-card-preview.jsx'));
 const VideoPreview = React.lazy(_ => import('../widgets/video-preview.jsx'));
 
 import { DEFAULT_P2P_ACCESS_MODE, EDIT_PREVIEW_LENGTH, IMAGE_PREVIEW_DIM,
-  DRAFTY_FR_MIME_TYPE_LEGACY, KEYPRESS_DELAY, MESSAGES_PAGE, MAX_EXTERN_ATTACHMENT_SIZE, MAX_IMAGE_DIM,
+  KEYPRESS_DELAY, MESSAGES_PAGE, MAX_EXTERN_ATTACHMENT_SIZE, MAX_IMAGE_DIM,
   MAX_INBAND_ATTACHMENT_SIZE, READ_DELAY, QUOTED_REPLY_LENGTH, VIDEO_PREVIEW_DIM } from '../config.js';
 import { CALL_STATE_OUTGOING_INITATED, CALL_STATE_IN_PROGRESS } from '../constants.js';
-import { blobToBase64, fileToBase64, imageScaled, importVCard, makeImageUrl } from '../lib/blob-helpers.js';
+import { attachmentMime, blobToBase64, fileToBase64, imageScaled, importVCard, makeImageUrl } from '../lib/blob-helpers.js';
 import HashNavigation from '../lib/navigation.js';
+import { CHUNKED_MIN_SIZE } from '../lib/transfers.js';
 import { bytesToHumanSize, relativeDateFormat, shortDateFormat } from '../lib/strformat.js';
 
 // Start loading older messages within this distance from the top.
@@ -1020,12 +1022,9 @@ class MessagesView extends React.Component {
       // Sending as TheCard failed, fall through to sending as generic file attachment.
     }
 
-    // If the attachment is a JSON file, then use 'application/octet-stream' instead of 'application/json'.
-    // This is a temporary workaround for the collision with the 'application/json' MIME type of form responses.
-    // Remove this code in 2026 or so.
-    const jsonMimeConverter = (fileType) => fileType === DRAFTY_FR_MIME_TYPE_LEGACY ? 'application/octet-stream' : fileType;
-
-    if (file.size > maxInbandAttachmentSize) {
+    if (file.size > CHUNKED_MIN_SIZE && file.size <= this.props.tinode.getServerParam('maxChunkedFileSize', 0)) {
+      this.transferFile(file, context);
+    } else if (file.size > maxInbandAttachmentSize) {
       // Too large to send inband - uploading out of band and sending as a link.
       const uploader = this.props.tinode.getLargeFileHelper();
       if (!uploader) {
@@ -1036,7 +1035,7 @@ class MessagesView extends React.Component {
         (view, next) => view.sendFileAttachment(file, next))) return;
       const uploadCompletionPromise = uploadBlob(uploader, file);
       const msg = Drafty.attachFile(null, {
-        mime: jsonMimeConverter(file.type),
+        mime: attachmentMime(file.type),
         filename: file.name,
         size: file.size,
         urlPromise: uploadCompletionPromise
@@ -1047,12 +1046,31 @@ class MessagesView extends React.Component {
       // Small enough to send inband.
       fileToBase64(file)
         .then(b64 => this.sendMessage(Drafty.attachFile(null, {
-          mime: jsonMimeConverter(b64.mime),
+          mime: attachmentMime(b64.mime),
           data: b64.bits,
           filename: b64.name,
           size: file.size
         }), null, null, context))
         .catch(err => this.props.onError(err.message, 'err'));
+    }
+  }
+
+  // Upload a large file in chunks. The message is sent when the upload is complete.
+  async transferFile(file, {topic, reply}) {
+    const manager = this.props.transfers;
+    if (!manager || !topic || topic._deleted || topic._revoked) return;
+    if (topic._new) {
+      // The server accepts files for existing chats only.
+      try {
+        await topic.subscribe();
+      } catch (err) {
+        this.props.onError(err.message, 'err');
+        return;
+      }
+    }
+    manager.add(topic.name, file, reply?.content ? {seq: reply.seq, content: reply.content} : null);
+    if (reply && this.state.reply === reply) {
+      this.handleCancelReply();
     }
   }
 
@@ -1081,7 +1099,8 @@ class MessagesView extends React.Component {
 
   // handleAttachFile method is called when [Attach file] button is clicked: launch attachment preview.
   handleAttachFile(file) {
-    const maxExternAttachmentSize = this.props.tinode.getServerParam('maxFileUploadSize', MAX_EXTERN_ATTACHMENT_SIZE);
+    const maxExternAttachmentSize = Math.max(this.props.tinode.getServerParam('maxChunkedFileSize', 0),
+      this.props.tinode.getServerParam('maxFileUploadSize', MAX_EXTERN_ATTACHMENT_SIZE));
 
     if (file.size > maxExternAttachmentSize) {
       // Too large.
@@ -1892,6 +1911,8 @@ class MessagesView extends React.Component {
                   <FormattedMessage id="button_cancel" defaultMessage="Cancel" description="Button [Cancel]" />
                 </button>
               </div>)}
+            {!topic._revoked && this.props.transfers ?
+              <TransferList manager={this.props.transfers} entries={this.props.transferList} topic={topic.name} /> : null}
             {this.state.unconfirmed ?
               <Invitation onAction={this.handleNewChatAcceptance} />
               :

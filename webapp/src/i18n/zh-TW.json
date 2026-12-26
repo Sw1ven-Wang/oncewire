@@ -2154,5 +2154,119 @@
     "defaultMessage": "Sending too fast, will be sent automatically",
     "missing": false,
     "obsolete": false
+  },
+  "transfer_busy": {
+    "translation": "未完成的上傳過多，請先完成或取消一些，再重試。",
+    "defaultMessage": "Too many unfinished uploads. Finish or cancel some of them, then retry.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_conflict": {
+    "translation": "伺服器上的上傳記錄與此檔案不一致，請重試以重新上傳。",
+    "defaultMessage": "The server has a different copy of this upload. Retry to start it again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_corrupt": {
+    "translation": "檔案在傳輸中損壞，請重試以重新上傳。",
+    "defaultMessage": "The file was damaged on the way. Retry to upload it again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_denied": {
+    "translation": "你已無法向此聊天傳送檔案。",
+    "defaultMessage": "You cannot send files to this chat any more.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_different": {
+    "translation": "選擇的不是同一個檔案，請選擇同一檔案繼續上傳。",
+    "defaultMessage": "This is a different file. Select the same file to continue.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_expired": {
+    "translation": "上傳已過期，請重試以重新上傳。",
+    "defaultMessage": "The upload has expired. Retry to start it again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_file": {
+    "translation": "無法讀取檔案，可能已被修改或移動，請重新選擇。",
+    "defaultMessage": "The file cannot be read. It may have been changed or moved. Select it again.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_finishing": {
+    "translation": "正在完成",
+    "defaultMessage": "Finishing",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_hashing": {
+    "translation": "正在檢查檔案",
+    "defaultMessage": "Checking the file",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_large": {
+    "translation": "檔案超過伺服器允許的大小。",
+    "defaultMessage": "The file is larger than the server allows.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_network": {
+    "translation": "無法連線到伺服器，已上傳的部分已保留。",
+    "defaultMessage": "No connection to the server. The uploaded part is kept.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_pause": {
+    "translation": "暫停",
+    "defaultMessage": "Pause",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_paused": {
+    "translation": "已暫停",
+    "defaultMessage": "Paused",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_resume": {
+    "translation": "繼續",
+    "defaultMessage": "Continue",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_select": {
+    "translation": "上傳已中斷，請重新選擇同一檔案以繼續。",
+    "defaultMessage": "Upload interrupted. Select the same file again to continue.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_select_file": {
+    "translation": "選擇檔案",
+    "defaultMessage": "Select the file",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_send": {
+    "translation": "檔案已上傳，但訊息尚未送出。",
+    "defaultMessage": "The file is uploaded but the message is not sent.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_server": {
+    "translation": "伺服器暫時無法接收檔案，請稍後再試。",
+    "defaultMessage": "The server could not take the file. Try again later.",
+    "missing": false,
+    "obsolete": false
+  },
+  "transfer_uploading": {
+    "translation": "正在上傳",
+    "defaultMessage": "Uploading",
+    "missing": false,
+    "obsolete": false
   }
 }

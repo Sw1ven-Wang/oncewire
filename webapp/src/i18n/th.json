@@ -2154,5 +2154,119 @@
     "defaultMessage": "Sending too fast, will be sent automatically",
     "missing": true,
     "obsolete": false
+  },
+  "transfer_busy": {
+    "translation": "",
+    "defaultMessage": "Too many unfinished uploads. Finish or cancel some of them, then retry.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_conflict": {
+    "translation": "",
+    "defaultMessage": "The server has a different copy of this upload. Retry to start it again.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_corrupt": {
+    "translation": "",
+    "defaultMessage": "The file was damaged on the way. Retry to upload it again.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_denied": {
+    "translation": "",
+    "defaultMessage": "You cannot send files to this chat any more.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_different": {
+    "translation": "",
+    "defaultMessage": "This is a different file. Select the same file to continue.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_expired": {
+    "translation": "",
+    "defaultMessage": "The upload has expired. Retry to start it again.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_file": {
+    "translation": "",
+    "defaultMessage": "The file cannot be read. It may have been changed or moved. Select it again.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_finishing": {
+    "translation": "",
+    "defaultMessage": "Finishing",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_hashing": {
+    "translation": "",
+    "defaultMessage": "Checking the file",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_large": {
+    "translation": "",
+    "defaultMessage": "The file is larger than the server allows.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_network": {
+    "translation": "",
+    "defaultMessage": "No connection to the server. The uploaded part is kept.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_pause": {
+    "translation": "",
+    "defaultMessage": "Pause",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_paused": {
+    "translation": "",
+    "defaultMessage": "Paused",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_resume": {
+    "translation": "",
+    "defaultMessage": "Continue",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_select": {
+    "translation": "",
+    "defaultMessage": "Upload interrupted. Select the same file again to continue.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_select_file": {
+    "translation": "",
+    "defaultMessage": "Select the file",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_send": {
+    "translation": "",
+    "defaultMessage": "The file is uploaded but the message is not sent.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_server": {
+    "translation": "",
+    "defaultMessage": "The server could not take the file. Try again later.",
+    "missing": true,
+    "obsolete": false
+  },
+  "transfer_uploading": {
+    "translation": "",
+    "defaultMessage": "Uploading",
+    "missing": true,
+    "obsolete": false
   }
 }

@@ -1855,6 +1855,65 @@ img.channel {
   margin-inline-start: 1rem;
 }
 
+.transfers {
+  max-height: 30vh;
+  overflow-y: auto;
+  background: var(--clr-bright);
+}
+
+.transfer {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  color: var(--clr-text-primary);
+}
+
+.transfer-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.transfer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer-state,
+.transfer-problem {
+  font-size: 90%;
+  overflow-wrap: anywhere;
+}
+
+.transfer-problem {
+  color: var(--clr-error-text-dark);
+}
+
+.transfer progress {
+  width: 100%;
+  height: 0.4rem;
+  accent-color: var(--clr-primary-action);
+}
+
+.transfer-select {
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.transfer-select:focus-within {
+  outline: 2px solid var(--clr-primary-action);
+}
+
+.transfer-select input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
 #messages-container {
   position: relative;
   overflow-y: hidden;
