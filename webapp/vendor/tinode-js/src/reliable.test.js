@@ -142,3 +142,75 @@ test('delivery and read receipts upgrade an accepted message', () => {
   topic._users.usrOther.read = 7;
   expect(topic.msgStatus(msg)).toBe(Tinode.MESSAGE_STATUS_READ);
 });
+
+test('term on me only invalidates the named attachment', () => {
+  const me = client.getMeTopic();
+  me._attached = true;
+  me._routePres({what: 'term', src: topic.name});
+  expect(topic.isSubscribed()).toBe(false);
+  expect(me.isSubscribed()).toBe(true);
+  me._routePres({what: 'term', src: 'grpMissing'});
+  expect(me.isSubscribed()).toBe(true);
+  for (const src of ['me', '']) {
+    me._attached = true;
+    me._routePres({what: 'term', src});
+    expect(me.isSubscribed()).toBe(false);
+  }
+});
+
+test('late subscribe acknowledgement cannot undo a term', async () => {
+  topic._resetSub();
+  client.subscribe = jest.fn().mockResolvedValue({code: 200, topic: topic.name});
+  const pending = topic.subscribe();
+  topic._resetSub();
+  await pending.catch(() => {});
+  expect(topic.isSubscribed()).toBe(false);
+});
+
+test('history after an early count tracks real gaps and ignores local drafts', async () => {
+  const receive = pkt => client._connection.onMessage(JSON.stringify(pkt));
+  topic.seq = 4;
+  queue();
+  receive({ctrl: {code: 208, topic: topic.name, params: {what: 'data', count: 4}}});
+  for (const seq of [4, 1, 3, 4]) {
+    receive({data: {topic: topic.name, from: 'usrOther', content: 'text', seq, ts}});
+  }
+  await jest.advanceTimersByTimeAsync(1);
+  expect(topic.msgHasMoreMessages(0, 5, false)).toEqual([{low: 2, hi: 3}]);
+  receive({data: {topic: topic.name, from: 'usrOther', content: 'text', seq: 2, ts}});
+  await jest.advanceTimersByTimeAsync(1);
+  expect(messages().slice(0, 4).map(m => m.seq)).toEqual([1, 2, 3, 4]);
+  expect(topic.msgHasMoreMessages(0, 5, false)).toEqual([]);
+});
+
+test('newest history arriving first does not create an overlapping trailing gap', () => {
+  topic.seq = 4;
+  for (const seq of [4, 1]) {
+    topic._routeData({...data, from: 'usrOther', seq});
+  }
+  expect(topic.msgHasMoreMessages(0, 5, true)).toEqual([{low: 2, hi: 4}]);
+  queue();
+  expect(topic.msgHasMoreMessages(0, 5, true)).toEqual([{low: 2, hi: 4}]);
+});
+
+test('a retained attachment needs a separate history request on 304', async () => {
+  topic._resetSub();
+  client.subscribe = jest.fn().mockResolvedValue({code: 304, topic: topic.name});
+  client.getMeta = jest.fn().mockResolvedValue({code: 208});
+  const query = topic.startMetaQuery().withLaterData(100).build();
+  await topic.subscribe(query);
+  expect(topic.isSubscribed()).toBe(true);
+  expect(client.getMeta).toHaveBeenCalledWith(topic.name, query);
+});
+
+test('if catch-up fails after a retained join, recovery must retry the query', async () => {
+  topic._resetSub();
+  client.subscribe = jest.fn().mockResolvedValue({code: 304, topic: topic.name});
+  client.getMeta = jest.fn().mockRejectedValueOnce(new CommError('retry', 503))
+    .mockResolvedValueOnce({code: 208});
+  const query = topic.startMetaQuery().withLaterData(100).build();
+  await expect(topic.subscribe(query)).rejects.toMatchObject({code: 503});
+  await topic.subscribe(query);
+  expect(client.getMeta).toHaveBeenCalledTimes(2);
+  expect(topic.isSubscribed()).toBe(true);
+});

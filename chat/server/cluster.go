@@ -32,8 +32,6 @@ const (
 	clusterProxyToMasterBufferPerNode = 16
 	// Timeout for attempting to enqueue a proxy-to-master request when the buffer is full.
 	clusterP2MTimeout = 20 * time.Millisecond
-	// Buffer size for receiving responses from other nodes, per node.
-	clusterRpcCompletionBuffer = 64
 )
 
 // ProxyReqType is the type of proxy requests.
@@ -93,18 +91,8 @@ type ClusterNode struct {
 	// IDs of multiplexing sessions belonging to this node.
 	msess map[string]struct{}
 
-	// Default channel for receiving responses to RPC calls issued by this node.
-	// Buffered, clusterRpcCompletionBuffer * number_of_nodes.
-	rpcDone chan *rpc.Call
-
 	// Channel for sending proxy to master requests; buffered, clusterProxyToMasterBuffer.
 	p2mSender chan *ClusterReq
-}
-
-func (n *ClusterNode) asyncRpcLoop() {
-	for call := range n.rpcDone {
-		n.handleRpcResponse(call)
-	}
 }
 
 func (n *ClusterNode) p2mSenderLoop() {
@@ -116,6 +104,14 @@ func (n *ClusterNode) p2mSenderLoop() {
 
 		if err := n.proxyToMaster(req); err != nil {
 			logs.Warn.Println("p2mSenderLoop: call failed", n.name, err)
+			// Enqueue succeeded, so the originating proxy is no longer
+			// waiting for the forwarding result. Only report failed RPCs.
+			if msg := req.CliMsg; msg != nil && msg.sess != nil && msg.Id != "" {
+				switch req.ReqType {
+				case ProxyReqJoin, ProxyReqMeta, ProxyReqBroadcast, ProxyReqLeave:
+					msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+				}
+			}
 		}
 	}
 }
@@ -219,6 +215,8 @@ type ClusterRoute struct {
 
 // ClusterResp is a Master to Proxy response message.
 type ClusterResp struct {
+	// Local-only invalidation, handled by the proxy topic goroutine.
+	restarted, movedTo string
 	// Server message with the response.
 	SrvMsg *ServerComMessage
 	// Originating session ID to forward response to, if any.
@@ -242,15 +240,12 @@ type ClusterPing struct {
 	Fingerprint int64
 }
 
-// Handle outbound node communication: read messages from the channel, forward to remote nodes.
-// FIXME(gene): this will drain the outbound queue in case of a failure: all unprocessed messages will be dropped.
-// Maybe it's a good thing, maybe not.
 func (n *ClusterNode) reconnect() {
 	var reconnTicker *time.Ticker
 
 	// Avoid parallel reconnection threads.
 	n.lock.Lock()
-	if n.reconnecting {
+	if n.reconnecting || n.connected {
 		n.lock.Unlock()
 		return
 	}
@@ -293,9 +288,6 @@ func (n *ClusterNode) reconnect() {
 			// Shutting down
 			logs.Info.Println("cluster: shutdown started at node", n.name)
 			reconnTicker.Stop()
-			if n.endpoint != nil {
-				n.endpoint.Close()
-			}
 			n.lock.Lock()
 			n.connected = false
 			n.reconnecting = false
@@ -306,89 +298,49 @@ func (n *ClusterNode) reconnect() {
 	}
 }
 
+// Failed calls may complete after a newer connection has already taken over.
+func (n *ClusterNode) disconnect(endpoint *rpc.Client) {
+	n.lock.Lock()
+	if !n.connected || n.endpoint != endpoint {
+		n.lock.Unlock()
+		return
+	}
+	n.connected = false
+	n.endpoint = nil
+	n.lock.Unlock()
+	statsInc("LiveClusterNodes", -1)
+	go n.reconnect()
+	endpoint.Close()
+}
+
 func (n *ClusterNode) call(proc string, req, resp any) error {
-	if !n.connected {
+	n.lock.Lock()
+	endpoint, connected := n.endpoint, n.connected
+	n.lock.Unlock()
+	if !connected || endpoint == nil {
 		return errors.New("cluster: node '" + n.name + "' not connected")
 	}
-
-	if err := n.endpoint.Call(proc, req, resp); err != nil {
-		logs.Warn.Println("cluster: call failed", n.name, err)
-
-		n.lock.Lock()
-		if n.connected {
-			n.endpoint.Close()
-			n.connected = false
-			statsInc("LiveClusterNodes", -1)
-			go n.reconnect()
-		}
-		n.lock.Unlock()
-		return err
+	err := endpoint.Call(proc, req, resp)
+	if err != nil {
+		n.disconnect(endpoint)
 	}
-
-	return nil
+	return err
 }
 
-func (n *ClusterNode) handleRpcResponse(call *rpc.Call) {
-	if call.Error != nil {
-		logs.Warn.Printf("cluster: %s call failed: %s", call.ServiceMethod, call.Error)
-		n.lock.Lock()
-		if n.connected {
-			n.endpoint.Close()
-			n.connected = false
-			statsInc("LiveClusterNodes", -1)
-			go n.reconnect()
-		}
-		n.lock.Unlock()
-	}
-}
-
-func (n *ClusterNode) callAsync(proc string, req, resp any, done chan *rpc.Call) *rpc.Call {
-	if done != nil && cap(done) == 0 {
-		logs.Err.Panic("cluster: RPC done channel is unbuffered")
-	}
-
-	if !n.connected {
-		call := &rpc.Call{
-			ServiceMethod: proc,
-			Args:          req,
-			Reply:         resp,
-			Error:         errors.New("cluster: node '" + n.name + "' not connected"),
-			Done:          done,
-		}
-		if done != nil {
-			done <- call
-		}
-		return call
-	}
-
-	var responseChan chan *rpc.Call
-	if done != nil {
-		// Make a separate response callback if we need to notify the caller.
-		myDone := make(chan *rpc.Call, 1)
-		go func() {
-			call := <-myDone
-			n.handleRpcResponse(call)
-			if done != nil {
-				done <- call
-			}
-		}()
-		responseChan = myDone
-	} else {
-		responseChan = n.rpcDone
-	}
-
-	call := n.endpoint.Go(proc, req, resp, responseChan)
-
-	return call
+// Elections run one independent call per peer and collect their results.
+func (n *ClusterNode) callAsync(proc string, req, resp any, done chan *rpc.Call) {
+	go func() {
+		err := n.call(proc, req, resp)
+		done <- &rpc.Call{ServiceMethod: proc, Args: req, Reply: resp, Error: err, Done: done}
+	}()
 }
 
 // proxyToMaster forwards request from topic proxy to topic master.
 func (n *ClusterNode) proxyToMaster(msg *ClusterReq) error {
-	msg.Node = globals.cluster.thisNodeName
 	var rejected bool
 	err := n.call("Cluster.TopicMaster", msg, &rejected)
 	if err == nil && rejected {
-		err = errors.New("cluster: topic master node out of sync")
+		err = errors.New("cluster: topic master rejected forwarding")
 	}
 	return err
 }
@@ -409,16 +361,6 @@ func (n *ClusterNode) proxyToMasterAsync(msg *ClusterReq) error {
 	case <-timer.C:
 		return errors.New("cluster: load exceeded")
 	}
-}
-
-// masterToProxyAsync forwards response from topic master to topic proxy
-// in a fire-and-forget manner.
-func (n *ClusterNode) masterToProxyAsync(msg *ClusterResp) error {
-	var unused bool
-	if c := n.callAsync("Cluster.TopicProxy", msg, &unused, nil); c.Error != nil {
-		return c.Error
-	}
-	return nil
 }
 
 // route routes server message within the cluster.
@@ -442,7 +384,7 @@ type Cluster struct {
 	// Socket for inbound connections
 	inbound *net.TCPListener
 	// Ring hash for mapping topic names to nodes
-	ring *rh.Ring
+	ring atomic.Pointer[rh.Ring]
 
 	// Failover parameters. Could be nil if failover is not enabled
 	fo *clusterFailover
@@ -471,6 +413,7 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 
 	node := c.nodes[msg.Node]
 	if node == nil {
+		*rejected = true
 		logs.Warn.Println("cluster TopicMaster: request from an unknown node", msg.Node)
 		return nil
 	}
@@ -504,7 +447,7 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 		return nil
 	}
 
-	if msg.Signature != c.ring.Signature() {
+	if msg.Signature != c.ring.Load().Signature() {
 		logs.Warn.Println("cluster TopicMaster: session signature mismatch", msg.RcptTo)
 		*rejected = true
 		return nil
@@ -554,16 +497,20 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 		select {
 		case globals.hub.join <- msg.CliMsg:
 		default:
-			// Reply with a 500 to the user.
-			sess.queueOut(ErrUnknownReply(msg.CliMsg, msg.CliMsg.Timestamp))
+			*rejected = true
 			logs.Warn.Println("cluster: join req failed - hub.join queue full, topic ", msg.CliMsg.RcptTo,
 				"; orig sid ", sess.sid)
 		}
 
 	case ProxyReqLeave:
 		if t := globals.hub.topicGet(msg.RcptTo); t != nil {
-			t.unreg <- msg.CliMsg
+			select {
+			case t.unreg <- msg.CliMsg:
+			default:
+				*rejected = true
+			}
 		} else {
+			*rejected = true
 			logs.Warn.Println("cluster: leave request for unknown topic", msg.RcptTo)
 		}
 
@@ -572,11 +519,12 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 			select {
 			case t.meta <- msg.CliMsg:
 			default:
-				sess.queueOut(ErrUnknownReply(msg.CliMsg, msg.CliMsg.Timestamp))
+				*rejected = true
 				logs.Warn.Println("cluster: meta req failed - topic.meta queue full, topic ", msg.CliMsg.RcptTo,
 					"; orig sid ", sess.sid)
 			}
 		} else {
+			*rejected = true
 			logs.Warn.Println("cluster: meta request for unknown topic", msg.RcptTo)
 		}
 
@@ -584,6 +532,7 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 		select {
 		case globals.hub.routeCli <- msg.CliMsg:
 		default:
+			*rejected = true
 			logs.Err.Println("cluster: route req failed - hub.route queue full")
 		}
 
@@ -613,7 +562,7 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 }
 
 // TopicProxy is a gRPC endpoint at topic proxy which receives topic master responses.
-func (Cluster) TopicProxy(msg *ClusterResp, unused *bool) error {
+func (*Cluster) TopicProxy(msg *ClusterResp, unused *bool) error {
 	// This cluster member received a response from the topic master to be forwarded to the topic.
 	// Find appropriate topic, send the message to it.
 	if t := globals.hub.topicGet(msg.RcptTo); t != nil {
@@ -643,7 +592,7 @@ func (c *Cluster) Route(msg *ClusterRoute, rejected *bool) error {
 	}
 
 	*rejected = false
-	if msg.Signature != c.ring.Signature() {
+	if msg.Signature != c.ring.Load().Signature() {
 		logError("cluster Route: session signature mismatch")
 		return nil
 	}
@@ -689,12 +638,17 @@ func (c *Cluster) Ping(ping *ClusterPing, unused *bool) error {
 		return nil
 	}
 
-	if node.fingerprint == 0 {
-		// This is the first connection to remote node.
-		node.fingerprint = ping.Fingerprint
-	} else if node.fingerprint != ping.Fingerprint {
-		// Remote node restarted.
-		node.fingerprint = ping.Fingerprint
+	node.lock.Lock()
+	restarted := node.fingerprint != 0 && node.fingerprint != ping.Fingerprint
+	node.fingerprint = ping.Fingerprint
+	endpoint := node.endpoint
+	node.lock.Unlock()
+	if restarted {
+		if endpoint != nil {
+			node.disconnect(endpoint)
+		} else {
+			go node.reconnect()
+		}
 		c.invalidateProxySubs(ping.Node)
 		c.gcProxySessionsForNode(ping.Node)
 	}
@@ -781,7 +735,7 @@ func (c *Cluster) routeUserReq(req *UserCacheReq) error {
 
 // Given topic name, find appropriate cluster node to route message to.
 func (c *Cluster) nodeForTopic(topic string) *ClusterNode {
-	key := c.ring.Get(topic)
+	key := c.ring.Load().Get(topic)
 	if key == c.thisNodeName {
 		logs.Err.Println("cluster: request to route to self")
 		// Do not route to self
@@ -801,7 +755,7 @@ func (c *Cluster) isRemoteTopic(topic string) bool {
 		// Cluster not initialized, all topics are local
 		return false
 	}
-	return c.ring.Get(topic) != c.thisNodeName
+	return c.ring.Load().Get(topic) != c.thisNodeName
 }
 
 // genLocalTopicName is just like genTopicName(), but the generated name belongs to the current cluster node.
@@ -813,7 +767,7 @@ func (c *Cluster) genLocalTopicName() string {
 	}
 
 	// TODO: if cluster is large it may become too inefficient.
-	for c.ring.Get(topic) != c.thisNodeName {
+	for c.ring.Load().Get(topic) != c.thisNodeName {
 		topic = genTopicName()
 	}
 	return topic
@@ -837,7 +791,7 @@ func (c *Cluster) isPartitioned() bool {
 func (c *Cluster) makeClusterReq(reqType ProxyReqType, msg *ClientComMessage, topic string, sess *Session) *ClusterReq {
 	req := &ClusterReq{
 		Node:        c.thisNodeName,
-		Signature:   c.ring.Signature(),
+		Signature:   c.ring.Load().Signature(),
 		Fingerprint: c.fingerprint,
 		ReqType:     reqType,
 		RcptTo:      topic,
@@ -911,7 +865,7 @@ func (c *Cluster) routeToTopicIntraCluster(topic string, msg *ServerComMessage, 
 
 	route := &ClusterRoute{
 		Node:        c.thisNodeName,
-		Signature:   c.ring.Signature(),
+		Signature:   c.ring.Load().Signature(),
 		Fingerprint: c.fingerprint,
 		SrvMsg:      msg,
 	}
@@ -990,7 +944,7 @@ func clusterInit(configString json.RawMessage, self *string) int {
 
 	globals.cluster = &Cluster{
 		thisNodeName:    thisName,
-		fingerprint:     time.Now().Unix(),
+		fingerprint:     time.Now().UnixNano(),
 		nodes:           make(map[string]*ClusterNode),
 		proxyEventQueue: concurrency.NewGoRoutinePool(len(config.Nodes) * 5),
 	}
@@ -1062,9 +1016,7 @@ func (c *Cluster) start() {
 	}
 	for _, n := range c.nodes {
 		go n.reconnect()
-		n.rpcDone = make(chan *rpc.Call, len(c.nodes)*clusterRpcCompletionBuffer)
 		n.p2mSender = make(chan *ClusterReq, bufferSize)
-		go n.asyncRpcLoop()
 		go n.p2mSenderLoop()
 	}
 
@@ -1088,7 +1040,6 @@ func (c *Cluster) shutdown() {
 		return
 	}
 	for _, n := range c.nodes {
-		close(n.rpcDone)
 		close(n.p2mSender)
 	}
 
@@ -1125,7 +1076,7 @@ func (c *Cluster) rehash(nodes []string) []string {
 	}
 	ring.Add(ringKeys...)
 
-	c.ring = ring
+	c.ring.Store(ring)
 
 	return ringKeys
 }
@@ -1136,33 +1087,23 @@ func (c *Cluster) rehash(nodes []string) []string {
 // - Called for topics hosted at a specific node when a node restart is detected.
 // TODO: consider resubscribing to topics instead of forcing sessions to resubscribe.
 func (c *Cluster) invalidateProxySubs(forNode string) {
-	sessions := make(map[*Session][]string)
 	globals.hub.topics.Range(func(_, v any) bool {
 		topic := v.(*Topic)
-		if !topic.isProxy {
-			// Topic isn't a proxy.
+		if !topic.isProxy || topic.proxy == nil {
 			return true
 		}
+		event := &ClusterResp{restarted: forNode}
 		if forNode == "" {
-			if topic.masterNode == c.ring.Get(topic.name) {
-				// The topic hasn't moved. Continue.
-				return true
-			}
-		} else if topic.masterNode != forNode {
-			// The topic is hosted at a different node than the restarted node.
-			return true
+			event.movedTo = c.ring.Load().Get(topic.name)
 		}
-
-		for s, psd := range topic.sessions {
-			// FIXME: 'me' topic must be the last one in the list for each topic.
-			sessions[s] = append(sessions[s], topicNameForUser(topic.name, psd.uid, psd.isChanSub))
+		// Session membership belongs to runProxy. Never iterate its map
+		// from an RPC or election goroutine.
+		select {
+		case topic.proxy <- event:
+		case <-topic.done:
 		}
 		return true
 	})
-
-	for s, topicsToTerminate := range sessions {
-		s.presTermDirect(topicsToTerminate)
-	}
 }
 
 // gcProxySessions terminates orphaned proxy sessions at a master node for all lost nodes (allNodes minus activeNodes).
@@ -1189,7 +1130,7 @@ func (c *Cluster) gcProxySessionsForNode(node string) {
 	n.lock.Unlock()
 	for sid := range msess {
 		if sess := globals.sessionStore.Get(sid); sess != nil {
-			sess.stop <- nil
+			sess.stopSession(nil)
 		}
 	}
 }
@@ -1210,7 +1151,7 @@ func (sess *Session) clusterWriteLoop(forTopic string) {
 	for {
 		select {
 		case msg, ok := <-sess.send:
-			if !ok || sess.clnode.endpoint == nil {
+			if !ok {
 				// channel closed
 				return
 			}
@@ -1241,7 +1182,10 @@ func (sess *Session) clusterWriteLoop(forTopic string) {
 			srvMsg.RcptTo = forTopic
 			response.RcptTo = forTopic
 
-			if err := sess.clnode.masterToProxyAsync(response); err != nil {
+			// Wait for acceptance into the proxy FIFO before sending the
+			// next packet. net/rpc otherwise dispatches handlers concurrently.
+			var unused bool
+			if err := sess.clnode.call("Cluster.TopicProxy", response, &unused); err != nil {
 				logs.Warn.Printf("cluster: response to proxy failed \"%s\": %s", sess.sid, err.Error())
 				return
 			}
@@ -1258,6 +1202,12 @@ func (sess *Session) clusterWriteLoop(forTopic string) {
 		case <-sess.detach:
 			return
 		default:
+			// Release ownership, then recheck for work queued between the
+			// empty select and the store. A concurrent scheduler may win.
+			sess.clusterWriting.Store(false)
+			if (len(sess.send) > 0 || len(sess.stop) > 0 || len(sess.detach) > 0) && sess.clusterWriting.CompareAndSwap(false, true) {
+				continue
+			}
 			terminate = false
 			return
 		}

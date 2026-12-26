@@ -206,3 +206,83 @@ test.each([[404, false], [422, true]])('%i is terminal and preserves attachment 
     expect(pub._reupload).toBe(reupload);
     expect(first(next.box).timer).toBeFalsy();
   });
+
+test('term reattaches only me, the open topic and pending topics with backoff', async () => {
+  const {box, client, topic} = setup();
+  const opened = client.getTopic('grpOpen');
+  box.selectedTopic = () => opened.name;
+  await box.enqueue(topic, msg, id);
+  await first(box).flight;
+  client.subscribe = jest.fn().mockRejectedValueOnce({code: 503})
+    .mockImplementation(name => Promise.resolve({code: 200, topic: name}));
+  for (const name of [topic.name, opened.name, 'grpIdle', 'me']) {
+    client.getTopic(name)._resetSub();
+    box.onTerm(name);
+    box.onTerm(name);
+  }
+  expect(client.subscribe).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(4000);
+  expect(client.subscribe.mock.calls.map(c => c[0]).sort()).toEqual(
+    [topic.name, opened.name, 'me', client.subscribe.mock.calls[0][0]].sort());
+  expect(client.subscribe.mock.calls.find(c => c[0] === opened.name)[1].data).toBeTruthy();
+  expect(client.getMeTopic().isSubscribed()).toBe(true);
+  expect(topic.isSubscribed()).toBe(true);
+  expect(opened.isSubscribed()).toBe(true);
+  await first(box).flight;
+});
+
+test.each(['reconnect', 'term'])('%s gives exhausted pending messages just one new retry round', async event => {
+  const {box, client, topic} = setup();
+  box.retries = 1;
+  await box.enqueue(topic, msg, id);
+  const entry = first(box);
+  await entry.flight;
+  await jest.advanceTimersToNextTimerAsync();
+  await entry.flight;
+  expect(client.publishMessage).toHaveBeenCalledTimes(2);
+  if (event === 'term') {
+    topic._resetSub();
+    client.subscribe = jest.fn().mockResolvedValue({code: 200, topic: topic.name});
+    box.onTerm(topic.name);
+    const task = box.recoveries.get(topic.name);
+    await jest.advanceTimersToNextTimerAsync();
+    await task.flight;
+  } else {
+    await box.restore(true);
+  }
+  for (let i = 0; i < 4; i++) {
+    await jest.advanceTimersToNextTimerAsync();
+    await entry.flight;
+  }
+  expect(client.publishMessage).toHaveBeenCalledTimes(4);
+  expect(entry.timer).toBeFalsy();
+  expect(entry.row.id).toBe(id);
+});
+
+test('term keeps pre-failover history cursor and stops retrying when the topic is closed', async () => {
+  const {box, client, topic} = setup();
+  box.selectedTopic = () => topic.name;
+  topic._routeData({seq: 3, content: 'before', from: 'usrOther', ts: new Date()});
+  topic._resetSub();
+  client.subscribe = jest.fn().mockRejectedValue({code: 503});
+  box.onTerm(topic.name);
+  topic._routeData({seq: 6, content: 'late', from: 'usrOther', ts: new Date()});
+  await jest.advanceTimersByTimeAsync(400);
+  expect(client.subscribe.mock.calls[0][1].data.since).toBe(4);
+  box.selectedTopic = () => null;
+  await jest.advanceTimersByTimeAsync(30000);
+  expect(client.subscribe).toHaveBeenCalledTimes(1);
+  expect(box.recoveries.size).toBe(0);
+});
+
+test('reattachment retries are bounded and logout cancels delayed attempts', async () => {
+  const {client, box} = setup();
+  client.subscribe = jest.fn().mockRejectedValue({code: 503});
+  box.onTerm('me');
+  await jest.advanceTimersByTimeAsync(60000);
+  expect(client.subscribe).toHaveBeenCalledTimes(7);
+  box.onTerm('me');
+  box.close();
+  await jest.advanceTimersByTimeAsync(60000);
+  expect(client.subscribe).toHaveBeenCalledTimes(7);
+});

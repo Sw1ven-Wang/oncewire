@@ -766,6 +766,7 @@ class TinodeWeb extends React.Component {
 
   // Connection lost
   handleDisconnect(err) {
+    this.outbox?.cancelRecovery();
     this.setState({
       connected: false,
       ready: false,
@@ -850,13 +851,20 @@ class TinodeWeb extends React.Component {
   }
 
   handleLoginSuccessful() {
-    if (!this.outbox?.active()) {
+    const reconnected = !!this.outbox?.active();
+    if (!reconnected) {
       this.outbox?.close();
       const server = (this.state.secureConnection ? 'https://' : 'http://') + this.state.serverAddress;
       this.outbox = new Outbox(this.tinode, server, () =>
-        this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err'));
+        this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err'),
+        {selectedTopic: () => this.state.topicSelected});
     }
     const outbox = this.outbox;
+    this.tinode.onPresMessage = pres => {
+      if (pres.what === 'term') {
+        outbox.onTerm(pres.topic === 'me' ? (pres.src || 'me') : pres.topic);
+      }
+    };
     this.handleError();
 
     // Refresh authentication token.
@@ -889,7 +897,12 @@ class TinodeWeb extends React.Component {
         withTags().
         withCred().
         build()
-      ).then(() => outbox.restore().catch(outbox.report)).catch(err => {
+      ).then(() => outbox.restore(reconnected).catch(outbox.report)).catch(err => {
+        if (err.code >= 500 && outbox.active() && this.tinode.isAuthenticated()) {
+          // Login succeeded. A failed proxy join must not erase the auth token.
+          outbox.onTerm('me');
+          return outbox.restore(reconnected).catch(outbox.report);
+        }
         this.tinode.disconnect();
         localStorage.removeItem('auth-token');
         this.handleError(err.message, 'err');
@@ -1513,6 +1526,9 @@ class TinodeWeb extends React.Component {
 
   // New topic was created, here is the new topic name.
   handleNewTopicCreated(oldName, newName) {
+    if (oldName === newName && this.outbox?.active()) {
+      this.outbox.resume(newName).catch(this.outbox.report);
+    }
     let nextState = {};
     if (this.state.callShouldStart) {
       nextState = {callState: CALL_STATE_IN_PROGRESS, callShouldStart: false};
@@ -2323,6 +2339,7 @@ class TinodeWeb extends React.Component {
               onHideMessagesView={this.handleHideMessagesView}
               onError={this.handleError}
               onNewTopicCreated={this.handleNewTopicCreated}
+              onTopicUnavailable={name => this.outbox?.onTerm(name)}
               showContextMenu={this.handleShowContextMenu}
               onChangePermissions={this.handleChangePermissions}
               onNewChat={this.handleNewChatInvitation}

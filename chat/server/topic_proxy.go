@@ -29,7 +29,7 @@ func (t *Topic) runProxy(hub *Hub) {
 			} else if err := globals.cluster.routeToTopicMaster(ProxyReqJoin, msg, t.name, msg.sess); err != nil {
 				// Response (ctrl message) will be handled when it's received via the proxy channel.
 				logs.Warn.Printf("proxy topic[%s]: route join request from proxy to master failed - %s", t.name, err)
-				msg.sess.queueOut(ErrClusterUnreachableReply(msg, types.TimeNow()))
+				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
 			}
 			if msg.sess.inflightReqs != nil {
 				msg.sess.inflightReqs.Done()
@@ -42,7 +42,7 @@ func (t *Topic) runProxy(hub *Hub) {
 					sid = msg.sess.sid
 				}
 				logs.Warn.Printf("proxy topic[%s]: failed to update proxy topic state for leave request - sid %s", t.name, sid)
-				msg.sess.queueOut(ErrClusterUnreachableReply(msg, types.TimeNow()))
+				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
 			}
 			if msg.init && msg.sess.inflightReqs != nil {
 				// If it's a client initiated request.
@@ -53,7 +53,7 @@ func (t *Topic) runProxy(hub *Hub) {
 			// Content message intended for broadcasting to recipients
 			if err := globals.cluster.routeToTopicMaster(ProxyReqBroadcast, msg, t.name, msg.sess); err != nil {
 				logs.Warn.Printf("topic proxy[%s]: route broadcast request from proxy to master failed - %s", t.name, err)
-				msg.sess.queueOut(ErrClusterUnreachableReply(msg, types.TimeNow()))
+				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
 			}
 
 		case msg := <-t.serverMsg:
@@ -68,7 +68,7 @@ func (t *Topic) runProxy(hub *Hub) {
 			// Request to get/set topic metadata
 			if err := globals.cluster.routeToTopicMaster(ProxyReqMeta, msg, t.name, msg.sess); err != nil {
 				logs.Warn.Printf("proxy topic[%s]: route meta request from proxy to master failed - %s", t.name, err)
-				msg.sess.queueOut(ErrClusterUnreachableReply(msg, types.TimeNow()))
+				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
 			}
 
 		case upd := <-t.supd:
@@ -115,6 +115,9 @@ func (t *Topic) runProxy(hub *Hub) {
 			t.proxyMasterResponse(msg, killTimer)
 
 		case sd := <-t.exit:
+			if sd.reason == StopRehashing {
+				t.invalidateProxySessions()
+			}
 			// Tell sessions to remove the topic
 			for s := range t.sessions {
 				s.detachSession(t.name)
@@ -183,20 +186,44 @@ func (t *Topic) handleProxyLeaveRequest(msg *ClientComMessage, killTimer *time.T
 		}
 	}
 
-	if err := globals.cluster.routeToTopicMaster(ProxyReqLeave, msg, t.name, msg.sess); err != nil {
+	err := globals.cluster.routeToTopicMaster(ProxyReqLeave, msg, t.name, msg.sess)
+	if err != nil {
 		logs.Warn.Printf("proxy topic[%s]: route leave request from proxy to master failed - %s", t.name, err)
 	}
 	if len(t.sessions) == 0 {
 		// No more sessions attached. Start the countdown.
 		killTimer.Reset(idleProxyTopicTimeout)
 	}
-	return result
+	return err == nil
+}
+
+// Called exclusively by the proxy loop, including when rehash shutdown
+// overtakes a queued invalidation.
+func (t *Topic) invalidateProxySessions() {
+	for sess, psd := range t.sessions {
+		// Clear both sides before notifying: otherwise subscribe()
+		// answers "already subscribed" without contacting the master.
+		delete(t.sessions, sess)
+		sess.delSub(t.name)
+		sess.presTermDirect([]string{topicNameForUser(t.name, psd.uid, psd.isChanSub)})
+	}
 }
 
 // proxyMasterResponse at proxy topic processes a master topic response to an earlier request.
 func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 	// Kills topic after a period of inactivity.
 	keepAlive := idleProxyTopicTimeout
+	if msg.restarted != "" || msg.movedTo != "" {
+		if msg.restarted != "" && msg.restarted != t.masterNode || msg.movedTo == t.masterNode {
+			return
+		}
+		if msg.movedTo != "" {
+			t.masterNode = msg.movedTo
+		}
+		t.invalidateProxySessions()
+		killTimer.Reset(keepAlive)
+		return
+	}
 
 	if msg.SrvMsg.Pres != nil && msg.SrvMsg.Pres.What == "acs" && msg.SrvMsg.Pres.Acs != nil {
 		// If the server changed acs on this topic, update the internal state.

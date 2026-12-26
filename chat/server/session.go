@@ -76,7 +76,8 @@ type Session struct {
 	grpcnode pbx.Node_MessageLoopServer
 
 	// Reference to the cluster node where the session has originated. Set only for cluster RPC sessions.
-	clnode *ClusterNode
+	clnode         *ClusterNode
+	clusterWriting atomic.Bool
 
 	// Reference to multiplexing session. Set only for proxy sessions.
 	multi        *Session
@@ -250,7 +251,7 @@ func (s *Session) isCluster() bool {
 }
 
 func (s *Session) scheduleClusterWriteLoop() {
-	if globals.cluster != nil && globals.cluster.proxyEventQueue != nil {
+	if globals.cluster != nil && globals.cluster.proxyEventQueue != nil && s.clusterWriting.CompareAndSwap(false, true) {
 		globals.cluster.proxyEventQueue.Schedule(
 			func() { s.clusterWriteLoop(s.proxiedTopic) })
 	}

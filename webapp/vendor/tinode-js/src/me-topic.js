@@ -172,8 +172,10 @@ export default class TopicMe extends Topic {
   // Process presence change message
   _routePres(pres) {
     if (pres.what == 'term') {
-      // The 'me' topic itself is detached. Mark as unsubscribed.
-      this._resetSub();
+      // The server also routes invalidations for other topics via 'me'.
+      const target = !pres.src || pres.src === Const.TOPIC_ME ? this : this._tinode.cacheGetTopic(pres.src);
+      target?._resetSub();
+      this.onPres?.(pres);
       return;
     }
 

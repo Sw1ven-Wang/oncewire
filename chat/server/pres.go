@@ -428,12 +428,8 @@ func (t *Topic) presSubsOnlineDirect(what string, params *presParams, filter *pr
 // Communicates "topic unaccessible (cluster rehashing or node connection lost)" event
 // to a list of topics promting the client to resubscribe to the topics.
 func (s *Session) presTermDirect(subs []string) {
-	msg := &ServerComMessage{
-		Pres: &MsgServerPres{Topic: "me", What: "term"},
-	}
 	for _, topic := range subs {
-		msg.Pres.Src = topic
-		s.queueOut(msg)
+		s.queueOut(&ServerComMessage{Pres: &MsgServerPres{Topic: "me", What: "term", Src: topic}})
 	}
 }
 
