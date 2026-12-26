@@ -18,10 +18,14 @@ fd.set('id', '1'); fd.set('topic', g); fd.set('file', new Blob([body]), 'a.bin')
 const H = u => ({ 'X-Tinode-APIKey': API_KEY, 'X-Tinode-Auth': 'Token ' + u.token });
 const up = await (await fetch(B + '/v0/file/u/', { method: 'POST', headers: H(alice), body: fd })).json();
 ok('upload', up.ctrl?.code === 200, JSON.stringify(up.ctrl)); const url = up.ctrl.params.url;
-await alice.req('pub', { topic: g, content: { txt: ' ', fmt: [{ at: -1, len: 0, key: 0 }], ent: [{ tp: 'EX', data: { mime: 'application/octet-stream', name: 'a.bin', ref: url, size: body.length } }] } , extra: undefined });
-await alice.pub(g, '三');
 const get = async u => { const r = await fetch(B2 + url, { headers: H(u) }); return [r.status, sha(Buffer.from(await r.arrayBuffer()))]; };
+// STRICT=0 用于上游基线：只记录现状，不判定权限。
+const strict = process.env.STRICT !== '0', deny = (n, r) => strict ? ok(n, r[0] === 404 && r[1] !== sha(body), r[0]) : console.log('OBSERVE', n, r[0]);
+deny('member denied before any message references the file', await get(bob));
+const p = await alice.req('pub', { topic: g, content: { txt: ' ', fmt: [{ at: -1, len: 0, key: 0 }], ent: [{ tp: 'EX', data: { mime: 'application/octet-stream', name: 'a.bin', ref: url, size: body.length } }] } }, 5000, { attachments: [url] });
+ok('attachment message accepted', p.code === 202 && p.params?.seq === 2, p.code);
+await alice.pub(g, '三');
 const [s, h] = await get(bob); ok('member download identical', s === 200 && h === sha(body), s);
-const [s2, h2] = await get(dave); console.log('OBSERVE non-member download status', s2, 'got file:', h2 === sha(body));
+deny('non-member denied', await get(dave));
 bob.close(); await sleep(100); const bob2 = await user('bob', B2); await bob2.sub(g); ok('relogin history', (await bob2.history(g)).length === 3);
 process.exit(bad);

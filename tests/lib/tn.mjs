@@ -42,12 +42,12 @@ export class Client {
     else if (m.meta) { this.meta.push(m.meta); const p = this.pending.get(m.meta.id); if (p) { this.pending.delete(m.meta.id); p.ok(m.meta); } }
   }
   // 返回原始 ctrl（含错误码），不因 4xx/5xx 抛错；超时才抛错。
-  req(kind, body = {}, timeout = 5000) {
+  req(kind, body = {}, timeout = 5000, extra) {
     const id = `${this.name}-${++this.n}`;
     return new Promise((ok, no) => {
       const t = setTimeout(() => { this.pending.delete(id); no(new Error('ack timeout ' + id)); }, timeout);
       this.pending.set(id, { ok: v => { clearTimeout(t); ok(v); }, rej: e => { clearTimeout(t); no(e); } });
-      this.ws.send(JSON.stringify({ [kind]: { id, ...body } }));
+      this.ws.send(JSON.stringify({ [kind]: { id, ...body }, ...(extra && { extra }) }));
     });
   }
   async login(user, pass = user + '123') {
