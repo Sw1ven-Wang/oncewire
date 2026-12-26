@@ -3983,3 +3983,46 @@ div.toast.show {
     border-radius: unset;
   }
 }
+
+#messages-panel {
+  overflow-anchor: none;
+}
+
+#scroller.virtual {
+  display: flex;
+  flex-direction: column;
+}
+#scroller.virtual > li {
+  flex: none;
+}
+
+#go-to-latest .new-count {
+  position: absolute;
+  top: -0.65rem;
+  right: -0.45rem;
+  border-radius: 1rem;
+  padding: 0.1rem 0.4rem;
+  background: var(--clr-secondary-accent);
+  color: var(--clr-bright);
+  font-size: .8rem;
+}
+
+.chat-box .message-selected {
+  background-color: var(--clr-primary-accent-transparent-medium);
+}
+
+.message-find {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.message-find > * {
+  background: var(--clr-bright);
+  color: var(--clr-text-primary);
+  padding: 0.5rem;
+}

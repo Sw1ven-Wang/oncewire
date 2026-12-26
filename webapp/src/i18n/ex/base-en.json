@@ -960,6 +960,9 @@
     "defaultMessage": "Use search to find contacts",
     "description": "Text shown in contacts view when user entered no search query."
   },
+  "search_loaded_messages": {
+    "defaultMessage": "Search loaded messages"
+  },
   "search_no_results": {
     "defaultMessage": "Search returned no results",
     "description": "Text shown in contacts view when query returned no results."
