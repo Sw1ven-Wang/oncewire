@@ -63,9 +63,10 @@ export const TAG_EMAIL = 'email:';
 export const TAG_PHONE = 'tel:';
 
 // Parameters of exponential backoff for reconnect attempts.
-// 2000 milliseconds, minimum delay between reconnects.
+// The average delay before the first attempt, milliseconds. It doubles every time.
 export const BACKOFF_BASE = 2_000;
-// Maximum delay between reconnects 2^10 * 2000 ~ 34 minutes.
-export const BACKOFF_MAX_ITER = 10;
-// Random jitter between reconnection attempts, 0.3 -> 30% jitter.
-export const BACKOFF_JITTER = 0.3;
+// The average delay stops growing at 2^4 * 2000 = 32 seconds.
+export const BACKOFF_MAX_ITER = 4;
+// The delay is spread evenly between 0.5 and 1.5 of the average: all clients of
+// a failed node start at the same time and must not come back at the same time.
+export const BACKOFF_JITTER = 0.5;

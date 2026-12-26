@@ -332,3 +332,103 @@ test('N3 term cannot subscribe a contact preview with no pending message', () =>
   box.onTerm(topic.name);
   expect(box.recoveries.size).toBe(0);
 });
+
+const busy = (code, what, wait) => ({code, params: {what, retry_after: wait}});
+const contents = client => client.publishMessage.mock.calls.map(call => call[0].content);
+async function advance(box, ms) {
+  for (let i = 0; i < ms; i += 100) {
+    await jest.advanceTimersByTimeAsync(100);
+    await Promise.all([...box.entries.values()].map(e => e.flight));
+  }
+}
+
+test('messages refused by the rate limit are sent later in order with the same ID', async () => {
+  const {box, client, topic} = setup();
+  let allowed = 0, seq = 0;
+  client.publishMessage = jest.fn(async pub => {
+    if (!allowed) throw busy(429, 'rate', 2000);
+    allowed--;
+    return {code: 202, params: {seq: ++seq}};
+  });
+  await box.enqueue(topic, {content: 'first'}, 'id-1');
+  await first(box).flight;
+  jest.advanceTimersByTime(1);
+  await box.enqueue(topic, {content: 'second'}, 'id-2');
+  jest.advanceTimersByTime(1);
+  await box.enqueue(topic, {content: 'third'}, 'id-3');
+  expect(contents(client)).toEqual(['first']);
+  for (const entry of box.entries.values()) {
+    expect(entry.draft).toMatchObject({_throttled: 'rate', _failed: false});
+    expect(topic.msgStatus(entry.draft)).not.toBe(Tinode.MESSAGE_STATUS_FAILED);
+  }
+  await advance(box, 1900);
+  expect(client.publishMessage).toHaveBeenCalledTimes(1);
+  // Many more refusals than the usual retry limit.
+  await advance(box, 12000);
+  expect(new Set(contents(client))).toEqual(new Set(['first']));
+  expect(client.publishMessage.mock.calls.length).toBeGreaterThan(5);
+  client.publishMessage.mockClear();
+  allowed = 2;
+  await advance(box, 2200);
+  expect(contents(client)).toEqual(['first', 'second', 'third']);
+  expect(client.publishMessage.mock.calls.map(c => c[0].head['x-im-cmid'])).toEqual(['id-1', 'id-2', 'id-3']);
+  allowed = 1;
+  await advance(box, 2200);
+  expect(box.entries.size).toBe(0);
+  expect(topic.getClientMessage('id-3').seq).toBe(3);
+});
+
+test('an overload is waited out for a limited time, then a manual retry works', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage = jest.fn().mockRejectedValue(busy(503, 'overload', 5000));
+  await box.enqueue(topic, msg, id);
+  const entry = first(box);
+  await advance(box, 119000);
+  expect(entry.draft).toMatchObject({_throttled: 'overload', _failed: false});
+  await advance(box, 10000);
+  expect(entry.draft._failed).toBe(true);
+  expect(entry.draft._throttled).toBeUndefined();
+  const calls = client.publishMessage.mock.calls.length;
+  await advance(box, 30000);
+  expect(client.publishMessage).toHaveBeenCalledTimes(calls);
+  client.publishMessage.mockResolvedValue({code: 202, params: {seq: 4}});
+  await entry.draft._retry();
+  expect(topic.getClientMessage(id).seq).toBe(4);
+});
+
+test('a plain 503 is still an unconfirmed attempt', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage = jest.fn().mockRejectedValue({code: 503});
+  await box.enqueue(topic, msg, id);
+  await first(box).flight;
+  expect(first(box).draft).toMatchObject({_failed: true});
+  expect(box.throttled.size).toBe(0);
+});
+
+test('waiting messages survive a reconnect, a discard and a revoked chat', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage = jest.fn().mockRejectedValue(busy(429, 'rate', 1000));
+  await box.enqueue(topic, {content: 'a'}, 'a');
+  await first(box).flight;
+  jest.advanceTimersByTime(1);
+  await box.enqueue(topic, {content: 'b'}, 'b');
+  client._authenticated = false;
+  await advance(box, 3000);
+  expect(client.publishMessage).toHaveBeenCalledTimes(1);
+  client._authenticated = true;
+  await first(box).draft._discard();
+  client.publishMessage.mockResolvedValue({code: 202, params: {seq: 1}});
+  await box.resume(topic.name);
+  await advance(box, 200);
+  expect(contents(client)).toEqual(['a', 'b']);
+  expect(box.entries.size).toBe(0);
+
+  client.publishMessage.mockRejectedValue(busy(429, 'rate', 1000));
+  await box.enqueue(topic, {content: 'c'}, 'c');
+  await first(box).flight;
+  await box.revoke(topic.name);
+  client.publishMessage.mockClear();
+  await advance(box, 3000);
+  expect(client.publishMessage).not.toHaveBeenCalled();
+  expect(first(box).draft).toMatchObject({_fatal: true, _throttled: undefined});
+});

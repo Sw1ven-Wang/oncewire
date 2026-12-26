@@ -1724,6 +1724,7 @@ class MessagesView extends React.Component {
               received={deliveryStatus}
               cmid={msg.head?.['x-im-cmid']}
               reupload={msg._reupload}
+              throttled={msg._throttled}
               retry={msg._retry}
               discard={msg._discard}
               uploader={msg._uploader}

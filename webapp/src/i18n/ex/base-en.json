@@ -800,6 +800,12 @@
   "outbox_failed": {
     "defaultMessage": "Failed"
   },
+  "outbox_overload": {
+    "defaultMessage": "The server is busy, will be sent automatically"
+  },
+  "outbox_rate": {
+    "defaultMessage": "Sending too fast, will be sent automatically"
+  },
   "outbox_read": {
     "defaultMessage": "Read"
   },

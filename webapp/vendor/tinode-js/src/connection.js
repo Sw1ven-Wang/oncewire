@@ -205,7 +205,7 @@ export default class Connection {
     // Clear timer
     clearTimeout(this.#boffTimer);
     // Calculate when to fire the reconnect attempt
-    const timeout = BACKOFF_BASE * (Math.pow(2, this.#boffIteration) * (1.0 + BACKOFF_JITTER * Math.random()));
+    const timeout = BACKOFF_BASE * (Math.pow(2, this.#boffIteration) * (1.0 + BACKOFF_JITTER * (2 * Math.random() - 1)));
     // Update iteration counter for future use
     this.#boffIteration = (this.#boffIteration >= BACKOFF_MAX_ITER ? this.#boffIteration : this.#boffIteration + 1);
     if (this.onAutoreconnectIteration) {

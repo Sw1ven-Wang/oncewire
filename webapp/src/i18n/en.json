@@ -2142,5 +2142,17 @@
     "defaultMessage": "The group may or may not have been created. Check the chat list before trying again.",
     "missing": false,
     "obsolete": false
+  },
+  "outbox_overload": {
+    "translation": "The server is busy, will be sent automatically",
+    "defaultMessage": "The server is busy, will be sent automatically",
+    "missing": false,
+    "obsolete": false
+  },
+  "outbox_rate": {
+    "translation": "Sending too fast, will be sent automatically",
+    "defaultMessage": "Sending too fast, will be sent automatically",
+    "missing": false,
+    "obsolete": false
   }
 }

@@ -9,6 +9,12 @@ export function clientId(random = crypto) {
 
 export const definiteFailure = CommError.isDefiniteFailure;
 
+// The server has refused to take the message for now. It's certainly not saved.
+const throttleReason = err => err.transport ? null : err.code === 429 ? 'rate' :
+  err.code === 503 && err.params?.what === 'overload' ? 'overload' : null;
+// Give up waiting for a turn after this long and let the user decide.
+const THROTTLE_LIMIT = 120000;
+
 // Resolve only after commit, including the initial insert. Read-modify-write in one
 // transaction serializes claims from concurrent tabs, even without Web Locks.
 function transaction(mode, operation) {
@@ -60,6 +66,10 @@ export default class Outbox {
     this.selectedTopic = selectedTopic;
     this.recoveries = new Map();
     this.revoked = new Set();
+    // Messages refused because of the rate or overload. They are sent one by
+    // one in the original order; newer messages wait behind them.
+    this.throttled = new Set();
+    this.throttledUntil = 0;
   }
 
   active() {
@@ -72,6 +82,8 @@ export default class Outbox {
     this.cancelRecovery();
     this.entries.forEach(entry => clearTimeout(entry.timer));
     this.entries.clear();
+    clearTimeout(this.paceTimer);
+    this.throttled.clear();
   }
 
   async enqueue(topic, pub, id = clientId()) {
@@ -125,6 +137,35 @@ export default class Outbox {
         this.schedule(entry);
       }
     }));
+    this.pace();
+  }
+
+  hold(entry, reason) {
+    entry.draft._throttled = reason;
+    entry.draft._failed = false;
+    this.throttled.add(entry);
+    entry.topic.onData?.();
+    this.pace();
+  }
+
+  release(entry) {
+    this.throttled.delete(entry);
+    entry.draft._throttled = undefined;
+  }
+
+  pace() {
+    clearTimeout(this.paceTimer);
+    if (!this.throttled.size || !this.active()) return;
+    this.paceTimer = setTimeout(async () => {
+      // Continued by resume() if the connection or all of the topics are lost.
+      if (!this.active() || !this.client.isAuthenticated()) return;
+      const next = [...this.throttled].filter(e => !this.recoveries.has(e.row.topic))
+        .sort((a, b) => a.row.created - b.row.created)[0];
+      if (!next) return;
+      this.release(next);
+      await this.run(next);
+      this.pace();
+    }, Math.max(0, this.throttledUntil - Date.now()));
   }
 
   onTerm(name) {
@@ -202,6 +243,7 @@ export default class Outbox {
   }
 
   failRevoked(entry) {
+    this.release(entry);
     clearTimeout(entry.timer);
     entry.timer = null;
     entry.row.revoked = entry.row.failed = entry.draft._failed = entry.draft._fatal = true;
@@ -241,7 +283,9 @@ export default class Outbox {
       return this.failRevoked(entry);
     }
     if (!entry.flight && !entry.timer && !row.failed && row.attempts <= this.retries) {
-      if (initial) {
+      if (initial && this.throttled.size) {
+        this.hold(entry, [...this.throttled][0].draft._throttled);
+      } else if (initial) {
         this.run(entry);
       } else {
         this.schedule(entry);
@@ -275,6 +319,7 @@ export default class Outbox {
       this.report(err);
     });
     if (entry) {
+      this.release(entry);
       clearTimeout(entry.timer);
       entry.removed = removal;
     }
@@ -283,7 +328,7 @@ export default class Outbox {
 
   schedule(entry) {
     const {row} = entry;
-    if (!this.active() || entry.removed || row.failed || this.recoveries.has(row.topic) || row.attempts > this.retries ||
+    if (!this.active() || entry.removed || row.failed || this.throttled.has(entry) || this.recoveries.has(row.topic) || row.attempts > this.retries ||
         !this.client.isAuthenticated()) {
       return;
     }
@@ -300,6 +345,7 @@ export default class Outbox {
     }
     clearTimeout(entry.timer);
     entry.timer = null;
+    this.release(entry);
     // A Web Lock also covers suspended tabs. In insecure contexts use the IDB
     // claim alone, with a bounded expiry so a crashed page cannot strand a draft.
     const locks = globalThis.navigator?.locks;
@@ -336,6 +382,7 @@ export default class Outbox {
       }
       current.attempts++;
       current.failed = false;
+      if (manual) current.throttled = 0;
       // Allow time for the SDK subscribe timeout as well as the publish timeout.
       current.until = Date.now() + this.timeout + (topic.isSubscribed() ? 1000 : 7000);
       claimed = true;
@@ -405,6 +452,28 @@ export default class Outbox {
 
   async recordFailure(entry, err) {
     const {draft, row, topic} = entry;
+    const reason = throttleReason(err);
+    if (reason) {
+      const since = row.throttled || Date.now();
+      const waiting = Date.now() - since < THROTTLE_LIMIT;
+      await update(row, current => {
+        if (current.attempts !== row.attempts) return false;
+        // Does not count as an attempt: the outcome is known.
+        current.attempts = row.attempts = waiting ? Math.max(0, row.attempts - 1) : this.retries + 1;
+        current.throttled = row.throttled = waiting ? since : 0;
+        current.until = row.until = 0;
+        return true;
+      });
+      const wait = Math.min(60000, Math.max(250, +err.params?.retry_after || 1000));
+      this.throttledUntil = Math.max(this.throttledUntil, Date.now() + wait);
+      if (waiting && !entry.removed && !row.revoked) {
+        this.hold(entry, reason);
+      } else {
+        draft._failed = true;
+        topic.onData?.();
+      }
+      return;
+    }
     draft._failed = true;
     draft._fatal = definiteFailure(err);
     draft._reupload = err.code === 422 && err.params?.what === 'attachment';

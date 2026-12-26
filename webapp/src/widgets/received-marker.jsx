@@ -12,6 +12,8 @@ const labels = defineMessages({
   read: {id: 'outbox_read', defaultMessage: 'Read'},
   retry: {id: 'outbox_retry', defaultMessage: 'Retry'},
   reupload: {id: 'outbox_reupload', defaultMessage: 'Attachment missing. Please upload it again.'},
+  rate: {id: 'outbox_rate', defaultMessage: 'Sending too fast, will be sent automatically'},
+  overload: {id: 'outbox_overload', defaultMessage: 'The server is busy, will be sent automatically'},
   discard: {id: 'outbox_discard', defaultMessage: 'Delete draft'},
   edited: {
     id: 'message_edited_marker',
@@ -30,7 +32,7 @@ const statuses = {
   [Tinode.MESSAGE_STATUS_READ]: 'read'
 };
 
-function ReceivedMarker({intl, received, retry, discard, reupload, timestamp, edited}) {
+function ReceivedMarker({intl, received, retry, discard, reupload, throttled, timestamp, edited}) {
   const status = statuses[received];
   const pending = status === 'unconfirmed' || status === 'failed';
   const icon = status === 'unconfirmed' ? {name: 'schedule'} : deliveryMarker(received) || {name: 'access_time'};
@@ -40,7 +42,7 @@ function ReceivedMarker({intl, received, retry, discard, reupload, timestamp, ed
       {edited && intl.formatMessage(labels.edited)}
       {status && <span data-testid="msg-status" data-status={status}>
         {' '}<i className={'material-icons small ' + (icon.color || '')}>{icon.name}</i>
-        {' '}{intl.formatMessage(labels[status])}
+        {' '}{intl.formatMessage(status === 'sending' && labels[throttled] || labels[status])}
       </span>}
       {status === 'failed' && reupload && <span className="reupload">{intl.formatMessage(labels.reupload)}</span>}
       {pending && retry && <button type="button" data-testid="msg-retry" onClick={retry}>

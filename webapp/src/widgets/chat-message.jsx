@@ -259,6 +259,7 @@ class BaseChatMessage extends React.PureComponent {
                   edited={this.props.edited}
                   timestamp={this.props.timestamp}
                   reupload={this.props.reupload}
+                  throttled={this.props.throttled}
                   retry={this.props.retry}
                   discard={this.props.discard}
                   received={this.props.received} />
