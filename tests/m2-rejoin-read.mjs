@@ -97,6 +97,24 @@ try {
   await b.getByTestId('topic-rejoin').click();
   await b.getByTestId('topic-revoked').waitFor({state: 'detached'});
   await b.waitForSelector('[data-synced-to="300"][data-sync-state=idle]');
+  // 逐帧记录真正进入可视区的行与滚动位置，作为“展示过”的独立依据。
+  const base0 = reads.get(name) || 0;
+  await b.evaluate(() => {
+    window.shown = new Set(); window.trace = [];
+    const sample = () => {
+      const p = document.querySelector('[data-testid="msg-list"]');
+      if (p) {
+        const box = p.getBoundingClientRect(); let first;
+        for (const el of p.querySelectorAll('[data-testid="msg"]')) {
+          const r = el.getBoundingClientRect();
+          if (r.bottom > box.top && r.top < box.bottom) { window.shown.add(+el.dataset.seq); first ??= +el.dataset.seq; }
+        }
+        if (window.trace.at(-1) !== first) window.trace.push(first);
+      }
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
   await b.waitForTimeout(4000);
   // 只看最近 100 条（201–300）：从 201 连续滚到底。15–200 从未展示，已读不得越过它们。
   await b.locator('[data-seq="201"]').evaluate(el => el.scrollIntoView({block: 'start'}));
@@ -106,6 +124,10 @@ try {
   await b.waitForTimeout(2200);
   const rows = await b.getByTestId('msg').evaluateAll(l => l.map(e => +e.dataset.seq));
   const after = reads.get(name) || 0;
+  const {shown, trace} = await b.evaluate(() => ({shown: [...window.shown], trace: window.trace}));
+  const seen = new Set(shown); let never = 0;
+  for (let n = base0 + 1; n <= after; n++) if (!seen.has(n)) never++;
+  console.log('OBSERVE 首行轨迹', trace.slice(0, 14).join(','), '... 展示过', seen.size, '已读范围内从未展示', never);
   console.log('OBSERVE', mode, 'read', before, '->', after, 'rows', rows[0] + '-' + rows.at(-1), 'divider', await b.getByTestId('unread-divider').count());
   const okRead = after <= 200;
   console.log(okRead ? 'PASS' : 'FAIL', mode, 'rejoin must not report undisplayed messages as read');

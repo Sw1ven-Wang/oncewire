@@ -33,6 +33,15 @@ export default class MessageWindow extends React.Component {
     this.commit();
   }
 
+  // A render can land after the panel has scrolled but before its scroll event.
+  // Adopt the new position first, or commit() would pull the reader back.
+  getSnapshotBeforeUpdate() {
+    if (this.panel && !this.target && this.panel.scrollTop !== this.top) {
+      this.track();
+    }
+    return null;
+  }
+
   componentDidUpdate() {
     this.commit();
   }
@@ -113,6 +122,7 @@ export default class MessageWindow extends React.Component {
   // Find the first intersecting message, excluding date and gap separators.
   capture() {
     const {panel} = this;
+    this.top = panel.scrollTop;
     const box = panel.getBoundingClientRect();
     const nodes = this.root.current.querySelectorAll('[data-testid="msg"]');
     let low = 0, high = nodes.length;
@@ -130,10 +140,15 @@ export default class MessageWindow extends React.Component {
     return false;
   }
 
+  track() {
+    const {panel} = this;
+    this.following = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= FOLLOW_DISTANCE;
+    return this.capture();
+  }
+
   scroll = () => {
     const {panel, layout, range} = this;
-    this.following = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= FOLLOW_DISTANCE;
-    const found = this.capture();
+    const found = this.track();
     if (!layout || this.target) return;
     const index = found ? layout.index.get(this.anchor.key) : layout.at(panel.scrollTop);
     if (!found) {
