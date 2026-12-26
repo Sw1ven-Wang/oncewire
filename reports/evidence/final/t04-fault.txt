@@ -1,10 +1,10 @@
-# t04-fault  构建 im-c20b562-dirty-fault
-=== M1 T04 Fault Injection (r3) | BASE=http://127.0.0.1:6065 PROJECT=tinode-lab-fault BUILD=im-c20b562-dirty-fault ===
-[PASS] T04a_precommit_fail T04 提交前失败无部分写入，重试后序号连续无空洞 (915ms) topic=grp5nWdV5KX4XU precommit=500(noPartialWrite) retry=202(seq=1,noGap)
-[PASS] T04b_postcommit_exit T04 提交后进程退出重启，重试找回原序号且后续序号连续 (2020ms) topic=grpI3GM_Or1CF0 exitErr="closed" restarted=im-c20b562-dirty-fault retry=202(seq=1,dup=true) nextSeq=2
-[PASS] T04d_r3_exit_history_recovery T04d (r3) FAULTexit 后 Bob 重连拉历史恰得 1 份，Alice 重试得 dup 且库中仅 1 行 (1587ms) topic=grpR_-DpKpwNbc bobHistory=1(seq=1) aliceRetry=202(dup=true) dbRows=1
-[PASS] T04c_postcommit_commiterr T04 提交结果不明（commiterr）：持久化核实恢复、无重复写入、后续序号连续 (1252ms) topic=grpTCYKBv1Lb3I firstCode=202(inlineRecover=true) retry=202(seq=1,dup=true) nextSeq=2 bobTotal=1
-[PASS] T04e_lost_interleaved_carol T04e (变体1) FAULTlost 首次500后 Carol 插话，Bob 顺序收齐两条各1份，Alice重试得dup不重广 (1301ms) topic=grpK-YWUHgKP3U first=500 carolSeq=2 bobReceivedOrder=1,2 aliceRetry=202(seq=1,dup=true,extraBroadcast=0) dbRows=2 unread=+2
-[PASS] T04e_lost_retry_only T04e (变体2) FAULTlost 无人插话，仅靠 Alice 同编号重试触发补广播给在线 Bob (1111ms) topic=grpTMmqGcL24Xo first=500 retry1=202(seq=1,dup=true,bobGot=1) retry2=202(extraBroadcast=0) dbRows=1 unread=+1
+# t04-fault  构建 im-5020fc9-dirty-fault
+=== M1 T04 Fault Injection (r3) | BASE=http://127.0.0.1:6065 PROJECT=tinode-lab-fault BUILD=im-5020fc9-dirty-fault ===
+[PASS] T04a_precommit_fail T04 提交前失败无部分写入，重试后序号连续无空洞 (905ms) topic=grp7OnbaAw85ws precommit=500(noPartialWrite) retry=202(seq=1,noGap)
+[PASS] T04b_postcommit_exit T04 提交后进程退出重启，重试找回原序号且后续序号连续 (2040ms) topic=grpuPPDyLCa83A exitErr="closed" restarted=im-5020fc9-dirty-fault retry=202(seq=1,dup=true) nextSeq=2
+[PASS] T04d_r3_exit_history_recovery T04d (r3) FAULTexit 后 Bob 重连拉历史恰得 1 份，Alice 重试得 dup 且库中仅 1 行 (1660ms) topic=grpHR1inWncejg bobHistory=1(seq=1) aliceRetry=202(dup=true) dbRows=1
+[PASS] T04c_postcommit_commiterr T04 提交结果不明（commiterr）：持久化核实恢复、无重复写入、后续序号连续 (1281ms) topic=grpiWwd8xaFiGo firstCode=202(inlineRecover=true) retry=202(seq=1,dup=true) nextSeq=2 bobTotal=1
+[PASS] T04e_lost_interleaved_carol T04e (变体1) FAULTlost 首次500后 Carol 插话，Bob 顺序收齐两条各1份，Alice重试得dup不重广 (1411ms) topic=grp-A-pH5yolO0 first=500 carolSeq=2 bobReceivedOrder=1,2 aliceRetry=202(seq=1,dup=true,extraBroadcast=0) dbRows=2 unread=+2
+[PASS] T04e_lost_retry_only T04e (变体2) FAULTlost 无人插话，仅靠 Alice 同编号重试触发补广播给在线 Bob (1139ms) topic=grpQocGQ39ukOI first=500 retry1=202(seq=1,dup=true,bobGot=1) retry2=202(extraBroadcast=0) dbRows=1 unread=+1
 --- T04 Fault Summary: PASS=6 FAIL=0 ---
 exit 0

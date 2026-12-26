@@ -1,0 +1,182 @@
+# 集群验收 im-5020fc9，干净目录构建，MSG_RATE=0
+== burst REQ=10
+OBSERVE 并发历史请求 10 应答 208,208,208,208,208,208,208,208,503,503
+PASS 无关会话没有被断开 term 0/5
+PASS 无关会话实时消息不中断 202,202,202,202,202
+exit 0
+== burst REQ=30
+OBSERVE 并发历史请求 30 应答 208,208,208,208,208,208,208,208,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503
+PASS 无关会话没有被断开 term 0/5
+PASS 无关会话实时消息不中断 202,202,202,202,202
+exit 0
+== isolated stall
+PASS 前提：隔离期间存活节点已移除 dave 并发出新消息 [[true,2],[true,2],[true,2],[true,2]]
+PASS 恢复后合法成员 bob 收到新消息或 term term,term,term,term
+PASS 恢复后被移除的 dave 不能发送 409,409,409,409
+PASS 恢复后被移除的 dave 不能拉历史 403,403,403,403
+PASS 被移除的 dave 没有得到隔离期间的消息
+exit 0
+== isolated drop
+PASS 前提：隔离期间存活节点已移除 dave 并发出新消息 [[true,2],[true,2],[true,2],[true,2]]
+PASS 恢复后合法成员 bob 收到新消息或 term term,term,term,term
+PASS 恢复后被移除的 dave 不能发送 409,409,409,409
+PASS 恢复后被移除的 dave 不能拉历史 403,403,403,403
+PASS 被移除的 dave 没有得到隔离期间的消息
+exit 0
+== partition none
+PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 25ms
+PASS 故障期间健康节点 bob 实时收到 漏 0
+PASS 故障期间健康节点 5 秒内可登录并加入会话 200 56ms
+PASS 恢复后发送全部确认 0
+PASS 受害节点上的客户端连接未断
+PASS 恢复后受害节点上的 carol 无需重连即可实时收到 收不到的会话 0/20
+PASS 恢复后 carol 可发送 失败 0
+OBSERVE carol 收到 term 0
+exit 0
+== partition stall
+PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 24ms
+PASS 故障期间健康节点 bob 实时收到 漏 0
+PASS 故障期间健康节点 5 秒内可登录并加入会话 200 1872ms
+PASS 恢复后发送全部确认 0
+PASS 受害节点上的客户端连接未断
+PASS 恢复后受害节点上的 carol 无需重连即可实时收到 收不到的会话 0/20
+PASS 恢复后 carol 可发送 失败 0
+OBSERVE carol 收到 term 20
+exit 0
+== partition drop 5
+PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 24ms
+PASS 故障期间健康节点 bob 实时收到 漏 0
+PASS 故障期间健康节点 5 秒内可登录并加入会话 200 1059ms
+PASS 恢复后发送全部确认 0
+PASS 受害节点上的客户端连接未断
+PASS 恢复后受害节点上的 carol 无需重连即可实时收到 收不到的会话 0/20
+PASS 恢复后 carol 可发送 失败 0
+OBSERVE carol 收到 term 20
+exit 0
+== partition cut 1
+PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 20ms
+PASS 故障期间健康节点 bob 实时收到 漏 0
+PASS 故障期间健康节点 5 秒内可登录并加入会话 200 1463ms
+PASS 恢复后发送全部确认 0
+PASS 受害节点上的客户端连接未断
+PASS 恢复后受害节点上的 carol 无需重连即可实时收到 收不到的会话 0/20
+PASS 恢复后 carol 可发送 失败 0
+OBSERVE carol 收到 term 20
+exit 0
+== partition cut 5
+PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 18ms
+PASS 故障期间健康节点 bob 实时收到 漏 0
+PASS 故障期间健康节点 5 秒内可登录并加入会话 200 1462ms
+PASS 恢复后发送全部确认 0
+PASS 受害节点上的客户端连接未断
+PASS 恢复后受害节点上的 carol 无需重连即可实时收到 收不到的会话 0/20
+PASS 恢复后 carol 可发送 失败 0
+OBSERVE carol 收到 term 20
+exit 0
+== m1-cluster
+====================================================================
+M1 集群独立验收 | PROJECT=im-lead | PORT0=6281 | BUILD=im-5020fc9
+====================================================================
+>>> 运行 C1_cluster_probe: node tests/cluster_probe.mjs
+master 2 client 1: ok
+master 1 client 2: ok
+master 2 client 0: ok
+master 1 client 0: ok
+master 0 client 1: ok
+master 0 client 2: ok
+[PASS] C1_cluster_probe (382ms, exit=0)
+>>> 运行 C2_cluster_failover_restart: node tests/cluster_failover.mjs restart
+restart node 2 ; clients on 0 1
+codes { '202': 24, '409': 6 } slowest send ms 215 stuck topics 0 elapsed 1738
+OBSERVE 客户端收到的重新加入通知 { term: 7 }
+PASS 已确认消息每编号恰一行 24 异常 0
+PASS 重新接入后历史与已确认集合一致，不一致会话 0
+OBSERVE 未重连的 bob 实时漏收条数 3 （需靠补拉修复）
+PASS 每条在时限内得到确认 10000ms
+[PASS] C2_cluster_failover_restart (5215ms, exit=0)
+>>> 运行 C3_cluster_failover_kill: node tests/cluster_failover.mjs kill
+kill node 2 ; clients on 0 1
+codes { '202': 24, '409': 18, '502': 6 } slowest send ms 3020 stuck topics 0 elapsed 4544
+OBSERVE 客户端收到的重新加入通知 { term: 7 }
+PASS 已确认消息每编号恰一行 24 异常 0
+PASS 重新接入后历史与已确认集合一致，不一致会话 0
+OBSERVE 未重连的 bob 实时漏收条数 0 （需靠补拉修复）
+PASS 每条在时限内得到确认 10000ms
+[PASS] C3_cluster_failover_kill (8074ms, exit=0)
+
+==================== M1 集群验收汇总 ====================
+目标: PROJECT=im-lead PORT0=6281 (build=im-5020fc9) | 总耗时: 13.7s
+  PASS | C1_cluster_probe               | 跨节点双向探针（3节点两两建群+收消息） (382ms)
+  PASS | C2_cluster_failover_restart    | 集群节点快速重启故障切换（同编号重试+历史一致） (5215ms)
+  PASS | C3_cluster_failover_kill       | 集群节点强制杀死故障切换（同编号重试+历史一致） (8074ms)
+---------------------------------------------------------
+合计: PASS=3  FAIL=0  总计=3
+=========================================================
+exit 0
+== m2-cluster
+====================================================================
+M2 独立验收总入口 | BASE=http://127.0.0.1:6281 | PROJECT=im-lead | PORT0=6281 | BUILD=im-5020fc9
+====================================================================
+
+>>> 阶段 3：运行跨节点集群套件（T08 跨节点权限 + T07 节点重启持久化）...
+  [PASS] C_T08_cross_node_eviction_and_attachments (1267ms) T08 跨节点：节点0移出节点1成员，跨节点0/1/2全拒绝（sub/pub/get/note/附件五种访问）+ 例外 + 重入恢复 — topic=grpNfzErSKCAvY kick(node0->node1/2)=403/404 uploader=200 avatar=200 carol=200 rejoin=200
+  [PASS] C_T07_read_monotonic_across_node_restart (3469ms) T07 重启验证：集群承载节点重启后已读 90 不丢失且上报 50 不回退 — topic=grpOLIYLV5YMGw restarted=im-lead-tinode-2-1 postRestartRead=90 afterStale50=90
+
+==================== M2 逐项验收结果汇总 ====================
+目标: http://127.0.0.1:6281 (im-lead, PORT0=6281, build=im-5020fc9) | 总耗时: 4.8s
+  PASS | C_T08_cross_node_eviction_and_attachments    | T08 跨节点：节点0移出节点1成员，跨节点0/1/2全拒绝（sub/pub/get/note/附件五种访问）+ 例外 + 重入恢复
+  PASS | C_T07_read_monotonic_across_node_restart     | T07 重启验证：集群承载节点重启后已读 90 不丢失且上报 50 不回退
+-------------------------------------------------------------
+合计: PASS=2  FAIL=0  总计=2
+=============================================================
+exit 0
+== rejoin300 remote
+OBSERVE remote term 300 最后一个 term 48ms 全部重新加入 1244ms 重复 term 0 加入应答 {"200":300,"502":1084,"503":49}
+PASS 300 个会话都收到 term 并重新加入 300/300
+PASS 恢复后每个会话实时收到新消息
+OBSERVE 恢复后全部实时可用 1433ms
+PASS 客户端连接未断 carol false 群主 false
+OBSERVE 恢复后 12 秒内建链 0: tinode-2 32 | 1: tinode-2 32
+PASS 每个方向最多重连一次，没有反复断链 {"0: tinode-2":1,"1: tinode-2":1}
+PASS 没有会话重复收到 term 0
+exit 0
+== rejoin300 local
+OBSERVE local term 300 最后一个 term 1121ms 全部重新加入 1395ms 重复 term 0 加入应答 {"200":300}
+PASS 300 个会话都收到 term 并重新加入 300/300
+PASS 恢复后每个会话实时收到新消息
+OBSERVE 恢复后全部实时可用 1879ms
+PASS 客户端连接未断 carol false 群主 false
+OBSERVE 恢复后 12 秒内建链 0: tinode-2 38 | 1: tinode-2 38
+PASS 每个方向最多重连一次，没有反复断链 {"0: tinode-2":1,"1: tinode-2":1}
+PASS 没有会话重复收到 term 0
+exit 0
+== memory 10
+OBSERVE 订阅成功 true 并发 10 内存峰值 MB 主节点 72 接入节点 81
+PASS 前提：慢客户端已订阅
+PASS 没有节点退出或被内存上限杀死 ["true false 2026-12-26T20:42:01.18986269Z","true false 2026-12-26T20:42:00.877177768Z","true false 2026-12-26T20:44:14.669392708Z"]
+PASS 无关会话仍实时收到消息 202
+exit 0
+== memory 40
+OBSERVE 订阅成功 true 并发 40 内存峰值 MB 主节点 75 接入节点 91
+PASS 前提：慢客户端已订阅
+PASS 没有节点退出或被内存上限杀死 ["true false 2026-12-26T20:42:01.18986269Z","true false 2026-12-26T20:42:00.877177768Z","true false 2026-12-26T20:44:14.669392708Z"]
+PASS 无关会话仍实时收到消息 202
+exit 0
+== memory 150
+OBSERVE 订阅成功 true 并发 150 内存峰值 MB 主节点 82 接入节点 84
+PASS 前提：慢客户端已订阅
+PASS 没有节点退出或被内存上限杀死 ["true false 2026-12-26T20:42:01.18986269Z","true false 2026-12-26T20:42:00.877177768Z","true false 2026-12-26T20:44:14.669392708Z"]
+PASS 无关会话仍实时收到消息 202
+exit 0
+== limits
+PASS 正常客户端同时拉两个会话，各 100 条约 128KB 208,208 189ms
+PASS 正常客户端同时拉两个会话，各 100 条约 128KB 208,208 148ms
+PASS 正常客户端同时拉两个会话，各 100 条约 128KB 208,208 193ms
+OBSERVE 应答 {"208":20,"503":27} 共请求 47
+PASS 超限请求只得到 503
+PASS 重试后全部补齐，连接未断
+PASS 前提：慢客户端已订阅
+PASS 慢客户端被断开并记录原因 10711ms W2026/12/26 20:46:46 session: disconnecting a slow client, reason=write_timeout queue=8 sid='Nf-I04SdloQ' uid='trlXN3mrpRE'
+PASS 慢客户端的连接确实已关闭
+PASS 期间同节点其他用户拉大历史全部成功 成功 21 失败 0 最慢 152ms
+exit 0

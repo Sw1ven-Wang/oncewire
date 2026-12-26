@@ -40,13 +40,13 @@ sequenceDiagram
 | 步骤 | 位置 |
 | --- | --- |
 | 写入待发箱 | [`enqueue`](../../webapp/src/lib/outbox.js#L92) |
-| 发送并等待确认 | [`attempt`](../../webapp/src/lib/outbox.js#L436) |
+| 发送并等待确认 | [`attempt`](../../webapp/src/lib/outbox.js#L438) |
 | 服务端收包 | [`readLoop`](../../chat/server/hdl_websock.go#L46) → [`dispatchRaw`](../../chat/server/session.go#L590) → [`publish`](../../chat/server/session.go#L848) |
 | 会话协程处理 | [`handlePubBroadcast`](../../chat/server/topic.go#L1544) → [`saveAndBroadcastMessage`](../../chat/server/topic.go#L1297) |
 | 事务与去重 | [`saveMessageAttempt`](../../chat/server/db/mysql/message_save.go#L94) |
 | 事务提交点 | [提交](../../chat/server/db/mysql/message_save.go#L188 "err = tx.Commit()") |
 | 推送给在线的人 | [`broadcastToSessions`](../../chat/server/topic.go#L1767) |
-| 确认后移出待发箱 | [`remove`](../../webapp/src/lib/outbox.js#L378) |
+| 确认后移出待发箱 | [`remove`](../../webapp/src/lib/outbox.js#L380) |
 
 ## 确认丢失时
 
@@ -69,7 +69,7 @@ flowchart TD
 ```
 
 - **事务提交点**是图中标 ★ 的两处。消息和去重记录在同一个事务里，不会只写入一半。
-- **恢复入口**有三个：断线重连、刷新页面、手动重试。它们都走同一段代码 [`track`](../../webapp/src/lib/outbox.js#L327) → [`run`](../../webapp/src/lib/outbox.js#L414)。
+- **恢复入口**有三个：断线重连、刷新页面、手动重试。它们都走同一段代码 [`track`](../../webapp/src/lib/outbox.js#L329) → [`run`](../../webapp/src/lib/outbox.js#L416)。
 - 自动重试最多 3 次，之后由用户决定。
 
 ## 离线的人怎样补齐
