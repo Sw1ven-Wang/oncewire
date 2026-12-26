@@ -667,6 +667,7 @@ func (subsMapper) Delete(topic string, user types.Uid) error {
 // MessagesPersistenceInterface is an interface which defines methods for persistent storage of messages.
 type MessagesPersistenceInterface interface {
 	Save(msg *types.Message, attachmentURLs []string, readBySender bool) (error, bool)
+	SaveNumbered(msg *types.Message, attachmentURLs []string, readBySender bool, key types.MessageDedupKey) (types.MessageSaveResult, error)
 	DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) error
 	GetAll(topic string, forUser types.Uid, opt *types.QueryOpt) ([]types.Message, error)
 	GetDeleted(topic string, forUser types.Uid, opt *types.QueryOpt) ([]types.Range, int, error)
@@ -680,6 +681,11 @@ var Messages MessagesPersistenceInterface
 
 // Save message
 func (messagesMapper) Save(msg *types.Message, attachmentURLs []string, readBySender bool) (error, bool) {
+	if transactional, ok := adp.(transactionalMessageSaver); ok {
+		result, err := transactional.MessageSaveTransactional(msg, messageAttachmentIDs(attachmentURLs), readBySender, types.MessageDedupKey{})
+		return err, result.MarkedRead
+	}
+
 	msg.InitTimes()
 	msg.SetUid(Store.GetUid())
 	// Increment topic's or user's SeqId
@@ -711,23 +717,41 @@ func (messagesMapper) Save(msg *types.Message, attachmentURLs []string, readBySe
 		}
 	}
 
-	if len(attachmentURLs) > 0 {
-		var attachments []string
-		for _, url := range attachmentURLs {
-			// Convert attachment URLs to file IDs.
-			if fid := mediaHandler.GetIdFromUrl(url); !fid.IsZero() {
-				attachments = append(attachments, fid.String())
-			}
-		}
-		if len(attachments) > 0 {
-			if failed, err := adp.FileLinkAttachments("", types.ZeroUid, msg.Uid(), attachments); err != nil {
-				logs.Warn.Printf("topic[%s]: failed to link message attachments (seq: %d, files: %v): %v",
-					msg.Topic, msg.SeqId, failed, err)
-			}
+	if attachments := messageAttachmentIDs(attachmentURLs); len(attachments) > 0 {
+		if failed, err := adp.FileLinkAttachments("", types.ZeroUid, msg.Uid(), attachments); err != nil {
+			logs.Warn.Printf("topic[%s]: failed to link message attachments (seq: %d, files: %v): %v",
+				msg.Topic, msg.SeqId, failed, err)
 		}
 	}
 
 	return nil, markedReadBySender
+}
+
+// Implemented by MySQL. Postgres, MongoDB and RethinkDB keep their existing
+// save behavior and treat a valid business ID like any other message header.
+type transactionalMessageSaver interface {
+	MessageSaveTransactional(*types.Message, []string, bool, types.MessageDedupKey) (types.MessageSaveResult, error)
+}
+
+func (m messagesMapper) SaveNumbered(msg *types.Message, attachmentURLs []string, readBySender bool, key types.MessageDedupKey) (types.MessageSaveResult, error) {
+	if transactional, ok := adp.(transactionalMessageSaver); ok {
+		return transactional.MessageSaveTransactional(msg, messageAttachmentIDs(attachmentURLs), readBySender, key)
+	}
+	if key.RejectNew != nil {
+		return types.MessageSaveResult{}, key.RejectNew
+	}
+	err, markedRead := m.Save(msg, attachmentURLs, readBySender)
+	return types.MessageSaveResult{Seq: msg.SeqId, CreatedAt: msg.CreatedAt, MarkedRead: markedRead}, err
+}
+
+func messageAttachmentIDs(urls []string) []string {
+	var ids []string
+	for _, url := range urls {
+		if fid := mediaHandler.GetIdFromUrl(url); !fid.IsZero() {
+			ids = append(ids, fid.String())
+		}
+	}
+	return ids
 }
 
 // DeleteList deletes multiple messages defined by a list of ranges.

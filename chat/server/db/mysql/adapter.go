@@ -41,7 +41,7 @@ type adapter struct {
 }
 
 const (
-	adpVersion  = 116
+	adpVersion  = 117
 	adapterName = "mysql"
 
 	defaultDSN      = "root:@tcp(localhost:3306)/tinode?parseTime=true"
@@ -482,6 +482,11 @@ func (a *adapter) CreateDb(reset bool) error {
 		return err
 	}
 
+	// Numbered publish requests. Hard-deleting a topic or user cascades here.
+	if _, err = tx.Exec(createMessageDedupTable); err != nil {
+		return err
+	}
+
 	// Deletion log
 	if _, err = tx.Exec(
 		`CREATE TABLE dellog(
@@ -821,6 +826,17 @@ func (a *adapter) UpgradeDb() error {
 		}
 
 		if err := bumpVersion(a, 116); err != nil {
+			return err
+		}
+	}
+
+	if a.version == 116 {
+		// MySQL commits DDL separately. A rerun after an interrupted
+		// version update must accept the already-created table.
+		if _, err := a.db.Exec(createMessageDedupTable); err != nil {
+			return err
+		}
+		if err := bumpVersion(a, 117); err != nil {
 			return err
 		}
 	}
@@ -2663,15 +2679,18 @@ func (a *adapter) MessageSave(msg *t.Message) error {
 	if cancel != nil {
 		defer cancel()
 	}
-	// store assignes message ID, but we don't use it. Message IDs are not used anywhere.
-	// Using a sequential ID provided by the database.
-	res, err := a.db.ExecContext(ctx,
+	return insertMessage(ctx, a.db, msg)
+}
+
+func insertMessage(ctx context.Context, db sqlx.ExecerContext, msg *t.Message) error {
+	res, err := db.ExecContext(ctx,
 		"INSERT INTO messages(createdAt,updatedAt,seqid,topic,`from`,head,content) VALUES(?,?,?,?,?,?,?)",
 		msg.CreatedAt, msg.UpdatedAt, msg.SeqId, msg.Topic,
 		store.DecodeUid(t.ParseUid(msg.From)), msg.Head, common.ToJSON(msg.Content))
 	if err == nil {
-		id, _ := res.LastInsertId()
-		// Replacing ID given by store by ID given by the DB.
+		var id int64
+		id, err = res.LastInsertId()
+		// Use the database row ID for attachment links.
 		msg.SetUid(t.Uid(id))
 	}
 	return err

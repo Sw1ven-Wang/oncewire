@@ -23,7 +23,7 @@ CREATE TABLE kvmeta(
 	INDEX kvmeta_createdat_key(createdat, `key`)
 );
 
-INSERT INTO kvmeta(`key`, `value`) VALUES("version", "100");
+INSERT INTO kvmeta(`key`, `value`) VALUES("version", "117");
 
 CREATE TABLE users(
 	id 			BIGINT NOT NULL,
@@ -110,7 +110,7 @@ CREATE TABLE topics(
 	UNIQUE INDEX topics_name (name),
 	INDEX topics_owner(owner),
 	INDEX topics_state_stateat(state, stateat),
-	INDEX topics_name_state_seqid ON topics(name, state, seqid)
+	INDEX topics_name_state_seqid (name, state, seqid)
 );
 
 # Indexed topic tags.
@@ -165,6 +165,19 @@ CREATE TABLE messages(
 	FOREIGN KEY(topic) REFERENCES topics(name),
 	UNIQUE INDEX messages_topic_seqid (topic, seqid)
 );
+
+# Numbered publish requests. Keep entries when individual messages are deleted.
+CREATE TABLE IF NOT EXISTS msgdedup(
+	topic     CHAR(25) NOT NULL,
+	userid    BIGINT NOT NULL,
+	cmid      VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+	seqid     INT NOT NULL,
+	hash      BINARY(32) NOT NULL,
+	createdat DATETIME(3) NOT NULL,
+	PRIMARY KEY(topic, userid, cmid),
+	FOREIGN KEY(topic) REFERENCES topics(name) ON DELETE CASCADE,
+	FOREIGN KEY(userid) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
 
 # Deletion log
 CREATE TABLE dellog(
@@ -232,6 +245,6 @@ CREATE TABLE filemsglinks(
 	PRIMARY KEY(id),
 	FOREIGN KEY(fileid) REFERENCES fileuploads(id) ON DELETE CASCADE,
 	FOREIGN KEY(msgid) REFERENCES messages(id) ON DELETE CASCADE,
-	FOREIGN KEY(topicid) REFERENCES topics(id) ON DELETE CASCADE,
+	FOREIGN KEY(topic) REFERENCES topics(name) ON DELETE CASCADE,
 	FOREIGN KEY(userid) REFERENCES users(id) ON DELETE CASCADE
 );

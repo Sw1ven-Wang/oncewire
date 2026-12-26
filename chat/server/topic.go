@@ -9,7 +9,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"maps"
+	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -1113,49 +1118,96 @@ func (t *Topic) sendSubNotifications(asUid types.Uid, sid, userAgent string) {
 	}
 }
 
-// Saves a new message (defined by head, content and attachments) in the topic
-// in response to a client request (msg, asUid) and broadcasts it to the attached sessions.
-func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, attachments []string, head map[string]any, content any) error {
+const clientMessageIDHeader = "x-im-cmid"
+
+var clientMessageIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
+var errNewCallRejected = errors.New("new call rejected")
+
+// Saves a message and reports whether a new message was committed and broadcast.
+func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, attachments []string, head map[string]any, content any, callRejection *ServerComMessage) (bool, error) {
 	pud, userFound := t.perUser[asUid]
 	// Anyone is allowed to post to 'sys' topic.
 	if t.cat != types.TopicCatSys {
 		// If it's not 'sys' check write permission.
 		if !(pud.modeWant & pud.modeGiven).IsWriter() {
 			msg.sess.queueOut(ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp))
-			return types.ErrPermissionDenied
+			return false, types.ErrPermissionDenied
 		}
 	}
 
-	if msg.sess != nil && msg.sess.uid != asUid {
+	// Session.publish already validated sender before forwarding to the master.
+	local := msg.sess == nil || !msg.sess.isCluster()
+	if local && msg.sess != nil && msg.sess.uid != asUid {
 		// The "sender" header contains ID of the user who sent the message on behalf of asUid.
 		if head == nil {
 			head = map[string]any{}
 		}
 		head["sender"] = msg.sess.uid.UserId()
-	} else if head != nil {
+	} else if local && head != nil {
 		// Make sure the received Head does not include a fake "sender" header.
 		delete(head, "sender")
 	}
 
-	markedReadBySender := false
-	if err, unreadUpdated := store.Messages.Save(
-		&types.Message{
-			ObjHeader: types.ObjHeader{CreatedAt: msg.Timestamp},
-			SeqId:     t.lastID + 1,
-			Topic:     t.name,
-			From:      asUid.String(),
-			Head:      head,
-			Content:   content,
-		}, attachments, (pud.modeGiven & pud.modeWant).IsReader()); err != nil {
+	outgoing := &types.Message{
+		ObjHeader: types.ObjHeader{CreatedAt: msg.Timestamp},
+		SeqId:     t.lastID + 1,
+		Topic:     t.name,
+		From:      asUid.String(),
+		Head:      head,
+		Content:   content,
+	}
+	readBySender := (pud.modeGiven & pud.modeWant).IsReader()
+	var err error
+	var result types.MessageSaveResult
+	if value, numbered := head[clientMessageIDHeader]; numbered {
+		cmid, ok := value.(string)
+		if !ok || !clientMessageIDPattern.MatchString(cmid) {
+			reply := ErrMalformed(msg.Id, t.original(asUid), msg.Timestamp)
+			reply.Ctrl.Params = map[string]any{"what": "cmid"}
+			msg.sess.queueOut(reply)
+			return false, types.ErrMalformed
+		}
+		key := types.MessageDedupKey{ID: cmid}
+		key.Hash, err = publishHash(head, content, attachments)
+		if err == nil {
+			if callRejection != nil {
+				key.RejectNew = errNewCallRejected
+			}
+			result, err = store.Messages.SaveNumbered(outgoing, attachments, readBySender, key)
+		}
+	} else if callRejection != nil {
+		msg.sess.queueOut(callRejection)
+		return false, nil
+	} else {
+		err, result.MarkedRead = store.Messages.Save(outgoing, attachments, readBySender)
+	}
+	switch {
+	case errors.Is(err, errNewCallRejected):
+		msg.sess.queueOut(callRejection)
+		return false, nil
+	case errors.Is(err, types.ErrMessageIDConflict):
+		reply := ErrMalformed(msg.Id, t.original(asUid), msg.Timestamp)
+		reply.Ctrl.Code = http.StatusConflict
+		reply.Ctrl.Text = types.ErrMessageIDConflict.Error()
+		reply.Ctrl.Params = map[string]any{"what": "cmid"}
+		msg.sess.queueOut(reply)
+		return false, err
+	case err != nil:
 		logs.Warn.Printf("topic[%s]: failed to save message: %v", t.name, err)
 		msg.sess.queueOut(ErrUnknown(msg.Id, t.original(asUid), msg.Timestamp))
-
-		return err
-	} else {
-		markedReadBySender = unreadUpdated
+		return false, err
+	case result.Duplicate:
+		reply := NoErrAcceptedExplicitTs(msg.Id, t.original(asUid), result.CreatedAt, msg.Timestamp)
+		params := map[string]any{"seq": result.Seq, "dup": true}
+		if result.Deleted {
+			params["deleted"] = true
+		}
+		reply.Ctrl.Params = params
+		msg.sess.queueOut(reply)
+		return false, nil
 	}
 
-	t.lastID++
+	t.lastID = outgoing.SeqId
 	t.touched = msg.Timestamp
 
 	if userFound {
@@ -1200,10 +1252,27 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 	t.broadcastToSessions(data)
 
 	// sendPush will update unread message count and send push notification.
-	if pushRcpt := t.pushForData(asUid, data.Data, markedReadBySender); pushRcpt != nil {
+	if pushRcpt := t.pushForData(asUid, data.Data, result.MarkedRead); pushRcpt != nil {
 		sendPush(pushRcpt)
 	}
-	return nil
+	return true, nil
+}
+
+func publishHash(head map[string]any, content any, attachments []string) ([32]byte, error) {
+	userHead := maps.Clone(head)
+	delete(userHead, clientMessageIDHeader)
+	delete(userHead, "sender")
+	// encoding/json sorts map keys recursively. Omit an empty head or
+	// attachment list so nil and empty inputs are equivalent.
+	payload, err := json.Marshal(struct {
+		Content     any            `json:"content"`
+		Head        map[string]any `json:"head,omitempty"`
+		Attachments []string       `json:"attachments,omitempty"`
+	}{content, userHead, attachments})
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(payload), nil
 }
 
 // handlePubBroadcast saves and fans out a {pub} message as {data} in a master topic.
@@ -1222,18 +1291,15 @@ func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
 	}
 
 	isCall := msg.Pub.Head != nil && msg.Pub.Head["webrtc"] != nil
+	var callRejection *ServerComMessage
 	if isCall {
-		if len(globals.iceServers) == 0 {
-			msg.sess.queueOut(ErrNotImplementedReply(msg, types.TimeNow()))
-			return
-		}
-		if t.cat != types.TopicCatP2P {
-			msg.sess.queueOut(ErrPermissionDeniedReply(msg, types.TimeNow()))
-			return
-		}
-		if t.currentCall != nil {
-			msg.sess.queueOut(ErrCallBusyReply(msg, types.TimeNow()))
-			return
+		switch {
+		case len(globals.iceServers) == 0:
+			callRejection = ErrNotImplementedReply(msg, types.TimeNow())
+		case t.cat != types.TopicCatP2P:
+			callRejection = ErrPermissionDeniedReply(msg, types.TimeNow())
+		case t.currentCall != nil:
+			callRejection = ErrCallBusyReply(msg, types.TimeNow())
 		}
 	}
 
@@ -1243,12 +1309,7 @@ func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
 		attachments = msg.Extra.Attachments
 	}
 
-	if err := t.saveAndBroadcastMessage(msg, asUid, msg.Pub.NoEcho, attachments, msg.Pub.Head, msg.Pub.Content); err != nil {
-		logs.Err.Printf("topic[%s]: failed to save messagge - %s", t.name, err)
-		return
-	}
-
-	if isCall {
+	if saved, _ := t.saveAndBroadcastMessage(msg, asUid, msg.Pub.NoEcho, attachments, msg.Pub.Head, msg.Pub.Content, callRejection); saved && isCall {
 		t.handleCallInvite(msg, asUid)
 	}
 }
