@@ -2270,7 +2270,9 @@ export default class Topic {
         this._clientMessageSeq.delete(key);
       }
     });
-    this._maxSeq = this._minSeq = this._maxDel = this.unread = 0;
+    this._maxSeq = this._minSeq = this._maxDel = 0;
+    // Unknown, not zero: a zero would certify undisplayed history as read after rejoining.
+    this.unread = undefined;
     this._noEarlierMsgs = false;
     this._aux = {};
     this._users = {};

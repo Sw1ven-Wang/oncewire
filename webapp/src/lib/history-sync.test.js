@@ -510,3 +510,26 @@ test('an unavailable distant reference cannot expose a duplicate or empty histor
   expect(sync.window(topic).preview).toBeFalsy();
   sync.close();
 });
+
+test.each(['missing', 'late'])('rejoin without new messages keeps the read barrier when the count is %s', async mode => {
+  Object.assign(topic, {seq: 300, read: 14, unread: 286});
+  topic.clearHistory();
+  Object.assign(topic, {_revoked: false, _attached: true});
+  topic._processMetaDesc({seq: 300, read: 14});
+  win = new HistoryWindow(topic);
+  topic.getMeta = jest.fn(async ({data: {since, before}}) => {
+    for (let seq = since; seq < before; seq++) {
+      push(seq);
+    }
+    return done(before - since);
+  });
+  await fill();
+  if (mode === 'late') {
+    topic._routeMeta({topic: topic.name, desc: {seq: 300, read: 14, unread: 286}});
+    expect(topic.unread).toBe(286);
+  }
+  expect(win.start).toBe(15);
+  expect(win.firstUnread()).toBe(15);
+  // Only the last page was displayed: 15-200 must stay unread.
+  expect(win.displayed(Array.from({length: 100}, (_, i) => 201 + i))).toBeUndefined();
+});
