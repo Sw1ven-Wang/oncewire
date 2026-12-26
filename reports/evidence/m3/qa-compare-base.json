@@ -1,0 +1,32 @@
+{
+  "project": "tinode-lab-base",
+  "base": "http://127.0.0.1:6070",
+  "buildId": "0.25.5-upstream",
+  "seededMessages": 1500,
+  "loginHeading": "登录\nperson_add settings",
+  "hasChineseLogin": true,
+  "externalCdnRequests": 23,
+  "memberCountText": "2 位成员",
+  "dateDividerTexts": [],
+  "domMetrics": {
+    "isVirtual": false,
+    "loadedAttr": null,
+    "domMsgRows": 1501,
+    "scrollerNodes": 15015,
+    "longTasks": 23,
+    "maxTaskMs": 108,
+    "totalTaskMs": 1570,
+    "heapMiB": 37
+  },
+  "midArrival": {
+    "jumpedToBottom": false,
+    "newMsgBadge": null
+  },
+  "narrow360": {
+    "overflow": 0,
+    "inputInside": true
+  },
+  "pageErrors": [
+    "Messaging: The notification permission was not granted and blocked instead. (messaging/permission-blocked)."
+  ]
+}
