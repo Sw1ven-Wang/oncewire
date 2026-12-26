@@ -420,6 +420,10 @@ func (h *Hub) loadSys(c *Cluster) {
 // can neither serve nor be replaced while a topic is stuck.
 var unloadTimeout = 30 * time.Second
 
+// unloadProbes is how many times in a row the database may be unavailable before
+// the node is terminated nevertheless.
+const unloadProbes = 10
+
 // databaseResponds tells if terminating the node can help: it would not be able
 // to start without the database.
 var databaseResponds = func() bool {
@@ -459,12 +463,19 @@ func (h *Hub) unloadMasters() {
 	go func() {
 		defer timer.Stop()
 		for _, t := range stopped {
-			for running := true; running; {
+			for running, probes := true, 1; running; probes++ {
 				select {
 				case <-t.done:
 					running = false
 				case <-timer.C:
-					if responds() {
+					// Give up in the end: it may be the connections of this node only.
+					online := responds() || probes >= unloadProbes
+					select {
+					case <-t.done:
+						continue
+					default:
+					}
+					if online {
 						stop("cluster: topic '" + t.name + "' does not stop, terminating the node")
 						return
 					}

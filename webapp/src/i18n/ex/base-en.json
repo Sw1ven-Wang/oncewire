@@ -372,6 +372,9 @@
     "defaultMessage": "No members",
     "description": "Shown in place of group members"
   },
+  "group_unconfirmed": {
+    "defaultMessage": "The group may or may not have been created. Check the chat list before trying again."
+  },
   "group_user_id_prompt": {
     "defaultMessage": "Group or User ID",
     "description": "Prompt for entering user or group ID"

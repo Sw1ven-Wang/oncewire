@@ -34,11 +34,16 @@ const (
 	historySpareBytes  = 32 << 20
 	historyMessageCost = 512
 
-	// A client which holds more than historySmallBytes and does not take even
-	// historyProgress of it in this time is disconnected if it stands in the way
-	// of other requests. Slow clients which keep receiving are left alone.
+	// A client which holds more than historySmallBytes is disconnected if it
+	// stands in the way of other requests and in this time takes less than
+	// historyProgress or 1/historyShare of what it holds: a trickle must not
+	// pin the memory. Slow clients which keep receiving are left alone.
 	historyStall    = 10 * time.Second
 	historyProgress = 128 << 10
+	historyShare    = 16
+	// Others are disconnected only if there is nobody else to blame and they
+	// have taken nothing at all for this long.
+	historyIdle = 3 * historyStall
 )
 
 var (
@@ -60,6 +65,8 @@ type historyClient struct {
 	// how much it has taken since.
 	since time.Time
 	taken int
+	// When the client last took anything, or started waiting.
+	last time.Time
 }
 
 // historyReply is the memory taken by one reply.
@@ -124,9 +131,13 @@ func (l *historyLedger) add(r *historyReply, size int) error {
 		}
 		return errHistoryBusy
 	}
+	now := time.Now()
 	if client == nil {
-		client = &historyClient{replies: make(map[*historyReply]struct{}), since: time.Now()}
+		client = &historyClient{replies: make(map[*historyReply]struct{}), since: now, last: now}
 		l.clients[r.key] = client
+	} else if client.bytes <= historySmallBytes && held > historySmallBytes {
+		// The time spent on small replies does not count.
+		client.since, client.taken = now, 0
 	}
 	client.replies[r] = struct{}{}
 	client.bytes += size
@@ -138,8 +149,9 @@ func (l *historyLedger) add(r *historyReply, size int) error {
 
 // took records that the client has received a part of its replies.
 func (c *historyClient) took(size int) {
-	if c.taken += size; c.taken >= historyProgress {
-		c.since, c.taken = time.Now(), 0
+	c.last = time.Now()
+	if c.taken += size; c.taken >= max(historyProgress, c.bytes/historyShare) {
+		c.since, c.taken = c.last, 0
 	}
 }
 
@@ -149,16 +161,22 @@ func (c *historyClient) stalled() bool {
 
 // slowest finds the client to blame for the lack of memory, if there is one.
 func (l *historyLedger) slowest() *Session {
-	var slow *Session
-	var first time.Time
+	var slow, idle *Session
+	var since, last time.Time
 	for key, client := range l.clients {
 		// The transport between nodes has its own deadline.
-		if key.sess.isMultiplex() || !client.stalled() {
+		if key.sess.isMultiplex() {
 			continue
 		}
-		if slow == nil || client.since.Before(first) {
-			slow, first = key.sess, client.since
+		if client.stalled() && (slow == nil || client.since.Before(since)) {
+			slow, since = key.sess, client.since
 		}
+		if time.Since(client.last) > historyIdle && (idle == nil || client.last.Before(last)) {
+			idle, last = key.sess, client.last
+		}
+	}
+	if slow == nil {
+		return idle
 	}
 	return slow
 }

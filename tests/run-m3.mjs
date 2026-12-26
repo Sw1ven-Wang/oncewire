@@ -80,14 +80,15 @@ console.log(`M3 独立验收总入口 | BASE=${BASE} | PROJECT=${PROJECT} | BUIL
 console.log(`====================================================================`);
 console.log(`\n>>> 并行运行：m3-longlist.mjs（10,000条 T09）+ m3-product.mjs（3上下文产品流）+ m3-qa-extra.mjs（外部补充E1-E6）...`);
 
-const [longlistItems, productItems, raceItems, extraItems] = await Promise.all([
+const [longlistItems, productItems, raceItems, createItems, extraItems] = await Promise.all([
   execNode('m3-longlist.mjs').then(r => wrapStandalone(r, 'M3_T09_longlist_10k', 'T09 万条混合高度虚拟化长列表、锚定、搜索、多选与跟底')),
   execNode('m3-product.mjs').then(r => wrapStandalone(r, 'M3_product_3ctx', 'M3 三独立上下文产品流、断线重连、上传重试、390×844 与退出再登录')),
   execNode('m3-scroll-race.mjs').then(r => wrapStandalone(r, 'M3_scroll_race', '滚动瞬间恰好重绘，阅读位置不被拉回')),
+  execNode('m3-create-group.mjs').then(r => wrapStandalone(r, 'M3_create_group', '建群应答前后的切换、后退、断线与被拒，不重复建群')),
   execNode('m3-qa-extra.mjs', ['--json']).then(r => parseJsonSuite(r, 'm3-qa-extra', 'M3 外部补充验收套件异常')),
 ]);
 
-const allResults = [...longlistItems, ...productItems, ...raceItems, ...extraItems];
+const allResults = [...longlistItems, ...productItems, ...raceItems, ...createItems, ...extraItems];
 for (const r of allResults) {
   const info = r.status === 'PASS' ? (r.detail || '') : (r.error || '');
   console.log(`  [${r.status}] ${r.id} (${r.ms}ms) ${r.name}${info ? ' — ' + info : ''}`);

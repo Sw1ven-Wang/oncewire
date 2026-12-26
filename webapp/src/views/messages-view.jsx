@@ -578,8 +578,14 @@ class MessagesView extends React.Component {
       });
       return;
     }
+    // The user may leave before the reply arrives.
+    const requested = this.props.topic;
     topic.subscribe(undefined, this.props.newTopicParams)
       .then(ctrl => {
+        if (this.props.topic !== requested) {
+          this.props.onNewTopicCreated(requested, ctrl.topic);
+          return;
+        }
         if (ctrl.code == 303) {
           // Redirect to another topic requested.
           HashNavigation.navigateTo(HashNavigation.setUrlTopic('', ctrl.params.topic));
@@ -592,7 +598,7 @@ class MessagesView extends React.Component {
           this.setState({deleted: false});
         }
         this.props.sync.open(topic);
-        this.props.onNewTopicCreated(this.props.topic, ctrl.topic);
+        this.props.onNewTopicCreated(requested, ctrl.topic);
         // Only call invitations are disposable. The outbox owns all reliable retries.
         const discard = [];
         topic.queuedMessages(pub => {
@@ -603,11 +609,8 @@ class MessagesView extends React.Component {
         discard.forEach(seq => topic.flushMessage(seq));
       })
       .catch(err => {
-        console.error("Failed subscription to", this.state.topic, err);
-        this.props.onError(err.message, 'err');
-        const blankState = MessagesView.getDerivedStateFromProps({}, {});
-        blankState.title = this.props.intl.formatMessage(messages.not_found);
-        this.setState(blankState);
+        console.error("Failed to create", requested, err);
+        this.props.onNewTopicFailed(requested, err);
       });
   }
 

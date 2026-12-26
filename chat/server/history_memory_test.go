@@ -1,10 +1,13 @@
 package main
 
 import (
+	"container/list"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,13 +110,16 @@ func TestReceivingClientIsNotDisconnected(t *testing.T) {
 	const message = 100 << 10
 	for _, tc := range []struct {
 		name  string
-		pages int  // messages waiting
-		takes bool // the client receives them
+		pages int // messages waiting
+		takes int // messages received by the client
+		idle  time.Duration
 		stays bool
 	}{
-		{"steady phone", 200, true, true},
-		{"stalled", 200, false, false},
-		{"nothing to win", 5, false, true},
+		{"steady phone", 200, 20, 0, true},
+		{"trickle", 200, 5, 0, false},
+		{"stalled", 200, 0, 0, false},
+		{"nothing to win", 5, 0, 0, true},
+		{"small but dead", 5, 0, 2 * historyIdle, false},
 	} {
 		l := testLedger(t)
 		client := &Session{proto: GRPC, sid: "client", hangup: make(chan struct{})}
@@ -127,10 +133,10 @@ func TestReceivingClientIsNotDisconnected(t *testing.T) {
 			queue = append(queue, msg)
 		}
 		// The wait began long ago. The replies at the end of the queue are as old.
-		l.clients[historyKey{sess: client}].since = time.Now().Add(-3 * historyStall)
-		if tc.takes {
-			client.written(queue[0])
-			client.written(queue[1])
+		c := l.clients[historyKey{sess: client}]
+		c.since, c.last = time.Now().Add(-2*historyStall), time.Now().Add(-tc.idle)
+		for _, msg := range queue[:tc.takes] {
+			client.written(msg)
 		}
 		fillers := 0
 		for ; l.add(l.open(&Session{proto: GRPC, sid: fmt.Sprint(fillers)}), 20<<20) == nil; fillers++ {
@@ -144,11 +150,69 @@ func TestReceivingClientIsNotDisconnected(t *testing.T) {
 	}
 }
 
+func TestLargeReplyAfterSmallOnes(t *testing.T) {
+	l := testLedger(t)
+	client := &Session{proto: GRPC, sid: "client", hangup: make(chan struct{})}
+	if l.add(l.open(client), 1000) != nil {
+		t.Fatal("small reply")
+	}
+	c := l.clients[historyKey{sess: client}]
+	c.since = time.Now().Add(-2 * historyStall)
+	if l.add(l.open(client), 20<<20) != nil {
+		t.Fatal("large reply")
+	}
+	if c.stalled() {
+		t.Fatal("blamed for the time before the large reply")
+	}
+}
+
+// Run with -race: a request may be on its way while the session is evicted.
+func TestEvictionDuringRequests(t *testing.T) {
+	testLedger(t)
+	old := globals.sessionStore
+	defer func() { globals.sessionStore = old }()
+	globals.sessionStore = &SessionStore{lru: list.New(), lifeTime: time.Hour, sessCache: map[string]*Session{}}
+	for i := range 300 {
+		s, _ := globals.sessionStore.NewSession(httptest.NewRecorder(), fmt.Sprint(i))
+		s.uid = types.Uid(7)
+		left := make(chan *ClientComMessage, 8)
+		s.addSub("grpFirst", &Subscription{done: left})
+		var topics atomic.Int32
+		topics.Store(1)
+		var requests sync.WaitGroup
+		for n := range 3 {
+			requests.Go(func() {
+				// The same as readOnce and dispatchRaw with a {sub}.
+				s.lock.Lock()
+				defer s.lock.Unlock()
+				if atomic.LoadInt32(&s.terminating) > 0 {
+					return
+				}
+				s.inflightReqs.Add(1)
+				requests.Go(func() {
+					s.addSub(fmt.Sprint(n), &Subscription{done: left})
+					topics.Add(1)
+					s.inflightReqs.Done()
+				})
+			})
+		}
+		globals.sessionStore.EvictUser(s.uid, "")
+		requests.Wait()
+		for range topics.Load() {
+			select {
+			case <-left:
+			case <-time.After(time.Second):
+				t.Fatal("still attached to a topic")
+			}
+		}
+	}
+}
+
 func TestEvictedPollReturnsMemory(t *testing.T) {
 	l := testLedger(t)
 	old := globals.sessionStore
 	defer func() { globals.sessionStore = old }()
-	globals.sessionStore = NewSessionStore(time.Hour)
+	globals.sessionStore = &SessionStore{lru: list.New(), lifeTime: time.Hour, sessCache: map[string]*Session{}}
 	s, _ := globals.sessionStore.NewSession(httptest.NewRecorder(), "poll")
 	s.uid = types.Uid(7)
 	left := make(chan *ClientComMessage, 1)

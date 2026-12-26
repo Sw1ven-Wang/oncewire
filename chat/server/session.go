@@ -519,7 +519,7 @@ func (s *Session) cleanUp(expired bool) {
 	atomic.StoreInt32(&s.terminating, 1)
 	s.purgeChannels()
 	historyMemory.close(s)
-	s.inflightReqs.Wait()
+	s.finishRequests()
 	s.inflightReqs = nil
 	if !expired {
 		s.sessionStoreLock.Lock()
@@ -534,12 +534,25 @@ func (s *Session) cleanUp(expired bool) {
 	s.stopSession(nil)
 }
 
+// finishRequests waits for requests received before the session was marked as
+// terminating. Long polls are not read by the goroutine which terminates the
+// session: without the lock one more request could begin during Wait, which is
+// a panic, or attach the session to a topic after unsubAll.
+func (s *Session) finishRequests() {
+	if s.proto == LPOLL {
+		s.lock.Lock()
+		//lint:ignore SA2001 dispatchRaw runs under the lock and checks terminating.
+		s.lock.Unlock()
+	}
+	s.inflightReqs.Wait()
+}
+
 // abandon releases everything held by an evicted long polling session. A poll in
 // progress still has to deliver the reason, so the queues are left alone.
 func (s *Session) abandon() {
 	atomic.StoreInt32(&s.terminating, 1)
 	historyMemory.close(s)
-	s.inflightReqs.Wait()
+	s.finishRequests()
 	s.unsubAll()
 }
 

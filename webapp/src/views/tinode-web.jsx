@@ -10,7 +10,7 @@ import { Drafty, Tinode } from 'tinode-sdk';
 
 import ComposerSession from '../lib/composer-session.js';
 import HistorySync from '../lib/history-sync.js';
-import Outbox, { clientId } from '../lib/outbox.js';
+import Outbox, { clientId, definiteFailure } from '../lib/outbox.js';
 import Alert from '../widgets/alert.jsx';
 import ContextMenu from '../widgets/context-menu.jsx';
 import ForwardDialog from '../widgets/forward-dialog.jsx';
@@ -41,6 +41,10 @@ const messages = defineMessages({
   storage_error: {
     id: 'outbox_storage_error',
     defaultMessage: 'Could not save the outbox. Check browser storage and try again.'
+  },
+  group_unconfirmed: {
+    id: 'group_unconfirmed',
+    defaultMessage: 'The group may or may not have been created. Check the chat list before trying again.'
   },
   loginFailed: {id: 'login_failed', defaultMessage: 'Sign-in failed. Check your username and password and try again.'},
   accessDenied: {id: 'access_denied', defaultMessage: 'Permission denied. Contact an administrator.'},
@@ -165,6 +169,7 @@ class TinodeWeb extends React.Component {
     this.handleSidepanelCancel = this.handleSidepanelCancel.bind(this);
     this.handleStartTopicRequest = this.handleStartTopicRequest.bind(this);
     this.handleNewTopicCreated = this.handleNewTopicCreated.bind(this);
+    this.handleNewTopicFailed = this.handleNewTopicFailed.bind(this);
     this.handleTopicUpdateRequest = this.handleTopicUpdateRequest.bind(this);
     this.handleUnarchive = this.handleUnarchive.bind(this);
     this.handleChangePermissions = this.handleChangePermissions.bind(this);
@@ -1621,7 +1626,7 @@ class TinodeWeb extends React.Component {
     let nextState = {};
     if (this.state.newTopicParams?._topicName === oldName) nextState.newTopicParams = null;
     if (this.state.callShouldStart) {
-      nextState = {callState: CALL_STATE_IN_PROGRESS, callShouldStart: false};
+      Object.assign(nextState, {callState: CALL_STATE_IN_PROGRESS, callShouldStart: false});
     }
     if (this.state.topicSelected == oldName && oldName != newName) {
       // If the current URl contains the old topic name, replace it with new.
@@ -1635,6 +1640,21 @@ class TinodeWeb extends React.Component {
       if (oldName === newName || HashNavigation.parseUrlHash(window.location.hash).path[1] !== oldName) return;
       HashNavigation.replaceWith(HashNavigation.setUrlTopic('', newName));
     });
+  }
+
+  // The temporary topic is of no use any more. The request is never repeated
+  // automatically: if the reply was lost, the server may have created the group.
+  handleNewTopicFailed(name, err) {
+    this.tinode.cacheRemTopic(name);
+    if (this.state.newTopicParams?._topicName === name) {
+      this.setState({newTopicParams: null});
+    }
+    if (this.state.topicSelected === name) {
+      this.handleTopicSelected(null);
+    }
+    this.resetContactList();
+    this.handleError(definiteFailure(err) ? err.message :
+      this.props.intl.formatMessage(messages.group_unconfirmed), 'err');
   }
 
   handleTopicUpdateRequest(topicName, pub, priv, defacs) {
@@ -2445,6 +2465,7 @@ class TinodeWeb extends React.Component {
               onHideMessagesView={this.handleHideMessagesView}
               onError={this.handleError}
               onNewTopicCreated={this.handleNewTopicCreated}
+              onNewTopicFailed={this.handleNewTopicFailed}
               showContextMenu={this.handleShowContextMenu}
               onChangePermissions={this.handleChangePermissions}
               onNewChat={this.handleNewChatInvitation}
