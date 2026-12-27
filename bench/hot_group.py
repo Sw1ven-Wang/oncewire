@@ -108,6 +108,8 @@ def check_counts(row):
         for stage in ("topic_queue", "service", "db_conn", "db_begin", "db_lock",
                       "db_write", "db_commit", "broadcast"):
             expected = row["accepted_total"] if stage in ("topic_queue", "broadcast") else transactions
+            if stage == "broadcast":
+                expected *= row.get("broadcast_nodes", 1)
             if row["stages"].get(stage, {}).get("count") != expected:
                 problems.append(stage)
     elif row["stages"] or row["reasons"]:

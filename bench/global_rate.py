@@ -185,8 +185,15 @@ def benchmark(work, services, rate, groups, shared, variant=None):
               for node in NODES]
     row.update(parse_metrics(*bodies), **counters(bodies), client_args=shlex.join(args),
                group_batch_size=8, publish_metrics=bool(variant))
+    if variant:
+        # All members of the one hot group subscribe on three nodes. Each proxy
+        # runs its own broadcast, but only the master queues and commits the data.
+        row["broadcast_nodes"] = len(NODES)
+        row["broadcast_by_node"] = [parse_metrics(b)["stages"]["broadcast"]["count"] for b in bodies]
     counts = row["counters"]
     row["issues"] = check_counts(row)
+    if variant and row["broadcast_by_node"] != [row["accepted_total"]] * len(NODES):
+        row["issues"].append("broadcast_by_node")
     if variant and (sum(b["N"] for b in row["ack_by_second_ms"].values()) != row["codes"].get("202", 0)
                     or len(row["slowest_us"]) != 20):
         row["issues"].append("ack_tail")

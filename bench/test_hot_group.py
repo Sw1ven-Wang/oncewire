@@ -102,6 +102,12 @@ tinode_broadcast_deliveries_total 500
                       row_counts_match=True, audit_total={}, members=100, accepted_total=5,
                       unknown=0)
         self.assertIn("503", check_counts(record))
+        record["stages"]["broadcast"] = {"count": 15}
+        self.assertIn("broadcast", check_counts(record))
+        record["broadcast_nodes"] = 3
+        self.assertNotIn("broadcast", check_counts(record))
+        record["stages"]["broadcast"]["count"] = 14
+        self.assertIn("broadcast", check_counts(record))
 
 
 if __name__ == "__main__":
