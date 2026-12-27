@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""在单机独立项目中测量热门群。需要 Linux、Python 3.10+ 和仓库构建工具。"""
+"""用独立项目测量单机或三节点的热门群。需要 Linux、Python 3.10+ 和仓库构建工具。"""
 import argparse
+from collections import Counter
 import datetime
 import json
 import os
@@ -10,6 +11,7 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from typing import NamedTuple
@@ -27,21 +29,23 @@ class Case(NamedTuple):
     ordinary: int = 0
 
 
-def cases(mode):
+def cases(mode, rates=None, limits=None, rounds=None):
     if mode == "quick":
         yield Case("quick")
         yield Case("quick", limit=8)
         return
     if mode == "compare":
-        # 轮换各档的先后位置。同一组 120 个账号和五个群一直复用。
-        limits = (1, 4, 8, 16)
-        for n in range(3):
-            for i, rate in enumerate((80, 120, 140, 200)):
-                offset = (n + i) % len(limits)
+        # 两个版本逐次交替，更多版本轮换先后。复用一组 120 个账号和五个群。
+        full = rates is None and limits is None and rounds is None
+        limits = limits or (1, 4, 8, 16)
+        for n in range(rounds or 3):
+            for i, rate in enumerate(rates or (80, 120, 140, 200)):
+                offset = 0 if len(limits) == 2 else (n + i) % len(limits)
                 for limit in limits[offset:] + limits[:offset]:
                     yield Case("compare", n + 1, False, rate=rate, limit=limit, ordinary=20)
-        for limit in limits:
-            yield Case("stages", limit=limit, ordinary=20)
+        if full:
+            for limit in limits:
+                yield Case("stages", limit=limit, ordinary=20)
         return
     for n in (25, 50, 100):
         yield Case("receivers", members=n, senders=25)
@@ -51,29 +55,31 @@ def cases(mode):
         yield Case("groups", n, groups=20)
 
 
-def parse_metrics(body):
-    """每轮重建聊天进程，直接保存全程的累计桶，不对桶内插值。"""
-    stages, reasons, sizes = {}, {}, {}
-    for line in body.splitlines():
+def parse_metrics(*bodies):
+    """每轮重建聊天进程，按桶合计各节点的全程计数，不对桶内插值。"""
+    stages, reasons, sizes, copies = {}, Counter(), Counter(), []
+    for line in "\n".join(bodies).splitlines():
         if line.startswith("tinode_publish_stage_seconds_"):
             suffix = line.split("{", 1)[0].removeprefix("tinode_publish_stage_seconds_")
             stage = re.search(r'stage="([^"]+)"', line)[1]
-            dest = stages.setdefault(stage, {"buckets": {}})
+            dest = stages.setdefault(stage, {"buckets": Counter()})
             value = float(line.split()[-1])
             if suffix == "bucket":
-                dest["buckets"][re.search(r'le="([^"]+)"', line)[1]] = int(value)
+                dest["buckets"][re.search(r'le="([^"]+)"', line)[1]] += int(value)
             else:
-                dest[suffix] = int(value) if suffix == "count" else value
+                dest[suffix] = dest.get(suffix, 0) + (int(value) if suffix == "count" else value)
         elif line.startswith("tinode_publish_503_total{"):
-            reasons[re.search(r'reason="([^"]+)"', line)[1]] = int(float(line.split()[-1]))
+            reasons[re.search(r'reason="([^"]+)"', line)[1]] += int(float(line.split()[-1]))
         elif line.startswith("tinode_message_batch_size_bucket{"):
             bound = re.search(r'le="(\d+)"', line)
             if bound:
-                sizes[int(bound[1])] = int(float(line.split()[-1]))
+                sizes[int(bound[1])] += int(float(line.split()[-1]))
         elif line.startswith("tinode_broadcast_deliveries_total "):
-            delivered = int(float(line.split()[-1]))
+            copies.append(int(float(line.split()[-1])))
+    if len(copies) != len(bodies):
+        raise ValueError("每个节点都应有一个广播入队计数")
     sizes = {n: sizes[n] - sizes.get(n - 1, 0) for n in sorted(sizes)}
-    return dict(stages=stages, reasons=reasons, queued_copies=delivered,
+    return dict(stages=stages, reasons=reasons, queued_copies=sum(copies), copies_by_node=copies,
                 batch_sizes={k: v for k, v in sizes.items() if v})
 
 
@@ -148,13 +154,35 @@ def run_client(cmd, password, work):
     return result, usage.ru_maxrss
 
 
-def main():
+def selection(value):
+    numbers = tuple(map(int, value.split(",")))
+    if min(numbers) < 1 or len(set(numbers)) != len(numbers):
+        raise argparse.ArgumentTypeError("请用逗号分隔互不重复的正整数")
+    return numbers
+
+
+def parse_args(argv):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("mode", choices=("quick", "diagnose", "compare"), nargs="?", default="quick")
     cli.add_argument("--port", type=int, default=6502)
-    args = cli.parse_args()
-    if not 6500 <= args.port <= 6599:
-        cli.error("端口应在 6500–6599 内")
+    cli.add_argument("--rates", type=selection, help="compare 每秒发送条数，如 80,200")
+    cli.add_argument("--limits", type=selection, help="compare 批量上限，如 1,8")
+    cli.add_argument("--rounds", type=int, help="compare 各组合轮数，默认 3")
+    cli.add_argument("--cluster", action="store_true", help="compare 轮流直连三个节点，另占端口 +1 至 +3")
+    args = cli.parse_args(argv)
+    if args.mode != "compare" and (args.cluster or args.rates or args.limits or args.rounds is not None):
+        cli.error("档位、上限、轮数和三节点选项只适用于 compare")
+    if args.limits and max(args.limits) > 16:
+        cli.error("批量上限应在 1–16 内")
+    if args.rounds is not None and args.rounds < 1:
+        cli.error("轮数应为正整数")
+    if not 6500 <= args.port <= (6596 if args.cluster else 6599):
+        cli.error("所用端口应在 6500–6599 内")
+    return args
+
+
+def main():
+    args = parse_args(sys.argv[1:])
     os.chdir(Path(__file__).resolve().parents[1])
     capacity()
     if read("git", "status", "--porcelain", "--", "chat", "deploy", "webapp", "scripts", "bench"):
@@ -172,20 +200,27 @@ def main():
     for var in ("MSG_RATE", "CONF", "INIT_FLAGS", "GO_TAGS", "SKIP_BUILD"):
         os.environ.pop(var, None)
     os.environ.update(PROJECT=project, IMAGE=image, HTTP_PORT=str(args.port), EXPECTED_BUILD=build)
-    lab = ["scripts/lab.sh", "mod"]
-    url = f"http://127.0.0.1:{args.port}"
-    db, server = f"{project}-db-1", f"{project}-tinode-1"
+    lab = ["scripts/lab.sh", "cluster" if args.cluster else "mod"]
+    ports = [args.port]
+    nodes = ["tinode"]
+    if args.cluster:
+        ports = [args.port + n + 1 for n in range(3)]
+        nodes = [f"tinode-{n}" for n in range(3)]
+        os.environ.update({f"PORT{n}": str(port) for n, port in enumerate(ports)})
+    url = ",".join(f"http://127.0.0.1:{port}" for port in ports)
+    db = f"{project}-db-1"
+    services = ["db", *nodes] + (["gateway"] if args.cluster else [])
     Path(".run").mkdir(exist_ok=True)
     out = Path(f".run/hot-group-{key}.jsonl")
     print(f"{build}，输出 {out}", flush=True)
     password = secrets.token_hex(16)
-    config = json.loads(Path("deploy/tinode.conf").read_text())
+    config = json.loads(Path("deploy/tinode-cluster.conf" if args.cluster else "deploy/tinode.conf").read_text())
     with tempfile.TemporaryDirectory(dir=".run") as root:
         work = Path(root).resolve()
         subprocess.run(["go", "-C", "bench", "build", "-o", work / "bench", "."], check=True)
         try:
             subprocess.run([*lab, "build"], check=True)
-            for index, case in enumerate(cases(args.mode)):
+            for index, case in enumerate(cases(args.mode, args.rates, args.limits, args.rounds)):
                 capacity()
                 # 不同的文件挂载令 Compose 每轮只替换服务端，保留同一 MySQL 和数据卷。
                 config["publish_metrics"] = case.observe
@@ -201,12 +236,13 @@ def main():
                        "-senders", str(case.senders), "-groups", str(case.groups), "-bytes", "200",
                        "-rate", str(case.rate), "-warm", f"{warm}s", "-time", f"{duration}s", "-label", case.label]
                 row, rss = run_client(cmd, password, work)
-                row.update(parse_metrics(read("docker", "exec", server, "wget", "-qO-",
-                                              "http://127.0.0.1:6061/metrics")))
+                row.update(parse_metrics(*(read("docker", "exec", f"{project}-{node}-1", "wget", "-qO-",
+                                                "http://127.0.0.1:6061/metrics") for node in nodes)))
+                peaks = {name: peak_rss(f"{project}-{name}-1") for name in services}
                 row.update(build=build, round=case.round, publish_metrics=case.observe, group_batch_size=case.limit,
-                           command=f"python3 bench/hot_group.py {args.mode} --port {args.port}",
+                           command=shlex.join(["python3", "bench/hot_group.py", *sys.argv[1:]]), ports=ports,
                            client_args=shlex.join(cmd[7:]), limits=config["limits"],
-                           peak_rss_kib=dict(bench=rss, db=peak_rss(db), tinode=peak_rss(server)),
+                           peak_rss_kib=dict(bench=rss, **peaks),
                            stop=datetime.datetime.now().astimezone().isoformat(timespec="milliseconds"))
                 row["issues"] = check_counts(row)
                 with out.open("a") as f:

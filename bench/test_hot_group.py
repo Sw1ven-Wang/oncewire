@@ -1,6 +1,8 @@
+import contextlib
+import io
 import unittest
 
-from hot_group import cases, parse_metrics, check_counts
+from hot_group import cases, parse_metrics, check_counts, parse_args
 
 
 class HotGroupTest(unittest.TestCase):
@@ -26,6 +28,43 @@ class HotGroupTest(unittest.TestCase):
                 self.assertEqual(sorted(order), [1, 4, 8, 16])
         self.assertEqual(sorted(p.limit for p in plan if p.observe), [1, 4, 8, 16])
         self.assertTrue(all(p.ordinary == 20 and p.members == p.senders == 100 for p in plan))
+
+    def test_selected_comparisons(self):
+        args = parse_args("compare --rates 80,200 --limits 1,8".split())
+        plan = list(cases(args.mode, args.rates, args.limits, args.rounds))
+        self.assertEqual([(p.round, p.rate, p.limit) for p in plan],
+                         [(n, rate, limit) for n in (1, 2, 3) for rate in (80, 200) for limit in (1, 8)])
+        self.assertTrue(all(not p.observe and p.ordinary == 20 for p in plan))
+        args = parse_args("compare --cluster --rates 200 --limits 1,8 --rounds 2".split())
+        plan = list(cases(args.mode, args.rates, args.limits, args.rounds))
+        self.assertEqual([(p.round, p.rate, p.limit) for p in plan],
+                         [(1, 200, 1), (1, 200, 8), (2, 200, 1), (2, 200, 8)])
+
+    def test_invalid_comparisons(self):
+        for command in ("quick --limits 1", "diagnose --cluster", "compare --rates 0",
+                        "compare --limits 1,17", "compare --limits 1,1", "compare --rates 80,",
+                        "compare --rounds 0", "compare --cluster --port 6597"):
+            with self.subTest(command), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parse_args(command.split())
+
+    def test_cluster_totals(self):
+        sample = """tinode_broadcast_deliveries_total {}
+tinode_message_batch_size_bucket{{le="1"}} {}
+tinode_message_batch_size_bucket{{le="2"}} {}
+tinode_publish_503_total{{reason="queue_full"}} {}
+tinode_publish_stage_seconds_count{{stage="db_commit"}} {}
+tinode_publish_stage_seconds_bucket{{stage="db_commit",le="0.1"}} {}
+tinode_publish_stage_seconds_sum{{stage="db_commit"}} {}
+"""
+        values = parse_metrics(sample.format(170, 1, 2, 2, 2, 1, .5),
+                               sample.format(165, 0, 1, 1, 1, 1, .0625),
+                               sample.format(165, 0, 0, 0, 0, 0, 0))
+        self.assertEqual(values["batch_sizes"], {1: 1, 2: 2})
+        self.assertEqual(values["queued_copies"], 500)
+        self.assertEqual(values["reasons"], {"queue_full": 3})
+        self.assertEqual(values["stages"]["db_commit"], {"count": 3, "buckets": {"0.1": 2}, "sum": .5625})
+        with self.assertRaises(ValueError):
+            parse_metrics("tinode_broadcast_deliveries_total 0", "")
 
     def test_distribution(self):
         values = parse_metrics("""
