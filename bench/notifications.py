@@ -54,14 +54,22 @@ def mysql():
 ROLE = """CASE
  WHEN EXISTS(SELECT 1 FROM data_locks x WHERE x.THREAD_ID={t}.THREAD_ID AND
  x.OBJECT_NAME IN ('topics','messages','msgdedup') AND x.LOCK_TYPE='TABLE') THEN 'chat'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%INSERT INTO notify_outbox%' THEN 'chat'
  WHEN {t}.PROCESSLIST_INFO LIKE '%SET publishedat=%' THEN 'mark'
  WHEN {t}.PROCESSLIST_INFO LIKE '%FROM notify_outbox%FOR UPDATE%' AND
  {t}.PROCESSLIST_INFO LIKE '%instance%' THEN 'plan'
  WHEN {t}.PROCESSLIST_INFO LIKE '%SET plannedat=%' OR {t}.PROCESSLIST_INFO LIKE '%INSERT INTO notify_tasks%' THEN 'plan'
- WHEN {t}.PROCESSLIST_INFO LIKE '%SET purgeat=%' OR {t}.PROCESSLIST_INFO LIKE '%finishedat=%' THEN 'complete'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%expiresat<=%' OR {t}.PROCESSLIST_INFO LIKE '%purgeat<=%' OR
+ {t}.PROCESSLIST_INFO LIKE '%SET reason=%expired%' THEN 'sweep'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%SET purgeat=%' OR {t}.PROCESSLIST_INFO LIKE '%finishedat=%' OR
+ {t}.PROCESSLIST_INFO LIKE '%purgeat IS NULL%FOR UPDATE%' THEN 'complete'
  WHEN {t}.PROCESSLIST_INFO LIKE '%notify_tasks%SKIP LOCKED%' THEN 'claim'
  WHEN {t}.PROCESSLIST_INFO LIKE '%kvmeta%' THEN 'lease'
  WHEN {t}.PROCESSLIST_INFO LIKE '%COMMIT%' THEN 'commit'
+ WHEN EXISTS(SELECT 1 FROM data_locks x WHERE x.THREAD_ID={t}.THREAD_ID AND
+ x.OBJECT_NAME='notify_tasks' AND x.LOCK_TYPE='TABLE') THEN 'tasks'
+ WHEN EXISTS(SELECT 1 FROM data_locks x WHERE x.THREAD_ID={t}.THREAD_ID AND
+ x.OBJECT_NAME='notify_outbox' AND x.LOCK_TYPE='TABLE') THEN 'outbox'
  ELSE 'other' END"""
 SAMPLE = f"""SELECT w.REQUESTING_ENGINE_TRANSACTION_ID,w.BLOCKING_ENGINE_TRANSACTION_ID,
  {ROLE.format(t='r')},{ROLE.format(t='b')},l.OBJECT_NAME,l.INDEX_NAME,l.LOCK_MODE
