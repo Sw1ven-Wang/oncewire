@@ -4,21 +4,29 @@ x-rate: &rate
     ONCEWIRE_RATE_MODE: redis
     ONCEWIRE_RATE_REDIS_ADDR: redis:6379
     ONCEWIRE_RATE_REDIS_PASSWORD: ${ONCEWIRE_RATE_REDIS_PASSWORD:-}
-# Each node listens for RPC on one address. Keep the default network
-# first, and never advertise a second peer address on a shared network.
+  # A node's hostname resolves on both networks, but RPC binds only one
+  # address. Use aliases present exclusively on the original cluster network.
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      umask 077
+      sed -E 's/"tinode-([012]):12000"/"rpc-\1:12000"/g' /etc/tinode/tinode.conf >/tmp/cluster.conf
+      exec ./tinode "$$@" --config=/tmp/cluster.conf
+    - --
 services:
   tinode-0:
     <<: *rate
-    networks: {default: {priority: 100}, quota0: {}}
+    networks: {default: {aliases: [rpc-0]}, quota: {}}
   tinode-1:
     <<: *rate
-    networks: {default: {priority: 100}, quota1: {}}
+    networks: {default: {aliases: [rpc-1]}, quota: {}}
   tinode-2:
     <<: *rate
-    networks: {default: {priority: 100}, quota2: {}}
+    networks: {default: {aliases: [rpc-2]}, quota: {}}
   redis:
     image: redis:7.4.12-alpine
-    networks: [quota0, quota1, quota2]
+    networks: [quota]
     mem_limit: 192m
     restart: on-failure
     volumes: ["quota-data:/data"]
@@ -42,8 +50,6 @@ services:
         unset ONCEWIRE_RATE_REDIS_PASSWORD
         exec docker-entrypoint.sh "$$@"
 networks:
-  quota0: {internal: true}
-  quota1: {internal: true}
-  quota2: {internal: true}
+  quota: {internal: true}
 volumes:
   quota-data: {}
