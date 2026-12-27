@@ -11,6 +11,7 @@ import (
 	"github.com/tinode/chat/server/push"
 	"github.com/tinode/chat/server/push/common"
 	t "github.com/tinode/chat/server/store/types"
+	"golang.org/x/oauth2"
 	fcmv1 "google.golang.org/api/fcm/v1"
 	"google.golang.org/api/googleapi"
 )
@@ -21,6 +22,14 @@ func classify(err error) push.Outcome {
 	}
 	var api *googleapi.Error
 	if !errors.As(err, &api) {
+		// Token refresh can fail before the FCM endpoint sees this payload.
+		var grant *oauth2.RetrieveError
+		if errors.As(err, &grant) && grant.Response != nil {
+			switch grant.Response.StatusCode {
+			case 400, 401, 403:
+				return retryOutcome("provider_auth", grant.Response.Header)
+			}
+		}
 		return push.Outcome{Retry: true, Reason: "network"}
 	}
 	info, _ := common.DecodeGoogleApiError(api)
@@ -41,8 +50,12 @@ func classify(err error) push.Outcome {
 		// A malformed request can carry only google.rpc.BadRequest details.
 		return push.Outcome{Reason: "permanent"}
 	}
+	return retryOutcome(reason, api.Header)
+}
+
+func retryOutcome(reason string, header http.Header) push.Outcome {
 	var after time.Duration
-	h := api.Header.Get("Retry-After")
+	h := header.Get("Retry-After")
 	if sec, e := strconv.ParseInt(h, 10, 32); e == nil {
 		after = time.Duration(sec) * time.Second
 	} else if at, e := http.ParseTime(h); e == nil {
