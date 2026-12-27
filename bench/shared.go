@@ -18,6 +18,7 @@ import (
 var (
 	ordinaryRate = flag.Int("ordinary-rate", 0, "shared 场景按 5 人一组加入独立的普通群，每秒合计发多少条")
 	groupCount   = flag.Int("groups", 1, "shared 场景的群数，全部成员加入每个群")
+	separate     = flag.Bool("separate", false, "shared 场景把账号分到互不重叠的等大群")
 	stateFile    = flag.String("cohort", "", "shared 场景的账号和群实例清单")
 	study        *cohort
 )
@@ -36,6 +37,13 @@ type sharedRoom struct {
 const ordinarySize = 5
 
 func subscribers(all []*client, i, hot, members int) []*client {
+	if *separate {
+		group := make([]*client, members)
+		for j := range group {
+			group[j] = all[i+j*hot]
+		}
+		return group
+	}
 	if i < hot {
 		return all[:members]
 	}
@@ -51,11 +59,14 @@ func activeGroups() int {
 }
 
 func loadCohort() *cohort {
+	if *separate && (*ordinaryRate != 0 || *groupCount**size != *users) {
+		check(fmt.Errorf("分组时账号数必须等于群数乘以每群人数，不能再设普通群"))
+	}
 	if *ordinaryRate < 0 || *ordinaryRate > 0 && (*users <= *size || (*users-*size)%ordinarySize != 0) {
 		check(fmt.Errorf("普通群需要额外的账号，人数应为 5 的正整数倍"))
 	}
 	if *stateFile == "" || *db == "" || os.Getenv("BENCH_PASSWORD") == "" || *size < 1 || *size > *users ||
-		*senders < 1 || *senders > *size || *groupCount < 1 || *flood != 0 || *slow != 0 || *legacy {
+		*senders < 1 || *senders > *users || (!*separate && *senders > *size) || *groupCount < 1 || *flood != 0 || *slow != 0 || *legacy {
 		check(fmt.Errorf("shared 需要独立测试库、账号清单和有效的发送者、接收者、群数"))
 	}
 	c := new(cohort)
@@ -120,7 +131,7 @@ func (c *cohort) subscribe(all []*client) []*room {
 		return nil
 	})
 	for i, g := range rooms {
-		if i == 0 || i >= *groupCount {
+		if *separate || i == 0 || i >= *groupCount {
 			for _, m := range g.members {
 				m.group = g
 			}

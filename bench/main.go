@@ -381,7 +381,7 @@ func main() {
 			lock.Lock()
 			i := len(samples)
 			g := c.group
-			if study != nil && !s.ordinary {
+			if study != nil && !s.ordinary && !*separate {
 				// 每轮轮换起始群，避免同一账号永远只发往一个群。
 				g = rooms[(i+i/len(from))%*groupCount]
 			}

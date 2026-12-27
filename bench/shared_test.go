@@ -81,3 +81,25 @@ func TestOrdinaryRooms(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedSeparateGroups(t *testing.T) {
+	old := *separate
+	*separate = true
+	defer func() { *separate = old }()
+	all := make([]*client, 100)
+	for i := range all {
+		all[i] = &client{index: i}
+	}
+	seen := make(map[int]bool)
+	for i := range 20 {
+		for _, member := range subscribers(all, i, 20, 5) {
+			if member.index%20 != i || seen[member.index] {
+				t.Fatal("overlap", member.index)
+			}
+			seen[member.index] = true
+		}
+	}
+	if len(seen) != len(all) {
+		t.Fatal("missing members")
+	}
+}
