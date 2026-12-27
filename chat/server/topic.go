@@ -3899,8 +3899,12 @@ func (t *Topic) replyDelTopic(sess *Session, asUid types.Uid, msg *ClientComMess
 		return t.replyLeaveUnsub(sess, msg, asUid)
 	}
 
-	// This is an indication of a bug.
-	logs.Err.Println("replyDelTopic called by owner (SHOULD NOT HAPPEN!)")
+	// The owner is connected to another node, which does not know who the owner is.
+	select {
+	case globals.hub.unreg <- &topicUnreg{rcptTo: t.name, pkt: msg, sess: sess, del: true}:
+	default:
+		sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+	}
 	return nil
 }
 

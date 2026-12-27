@@ -116,7 +116,7 @@ export default class Outbox {
   // The others wait until this one is confirmed or left to the user.
   waiting(name) {
     return [...this.entries.values()].filter(e => e.row.topic === name && !e.removed && !e.stuck &&
-      !e.row.failed && !e.row.revoked && e.row.attempts <= this.retries)
+      !e.row.failed && !e.row.revoked && (e.flight || e.row.attempts <= this.retries))
       .sort((a, b) => a.row.created - b.row.created);
   }
 
@@ -136,6 +136,7 @@ export default class Outbox {
     if (this.recoveries.has(name)) return;
     if (this.throttled.size || this.pacing) {
       queue.filter(e => !e.flight && !this.throttled.has(e)).forEach(e => this.hold(e, this.reason));
+      this.pace();
       return;
     }
     const next = queue[0];
@@ -226,6 +227,7 @@ export default class Outbox {
     row.attempts = this.retries + 1;
     row.throttled = 0;
     row.waited = true;
+    this.advance(row.topic);
     return update(row, current => {
       // Another tab may be sending it.
       if (current.attempts !== attempts || current.until > Date.now()) return false;
@@ -247,7 +249,9 @@ export default class Outbox {
     this.paceTimer = setTimeout(async () => {
       // Continued by resume() if the connection or all of the topics are lost.
       if (!this.active() || !this.client.isAuthenticated()) return;
-      const next = [...this.throttled].filter(e => !e.removed && !this.recoveries.has(e.row.topic))
+      // An earlier message of the same chat may be waiting for its retry.
+      const next = [...this.throttled].filter(e => !e.removed && !this.recoveries.has(e.row.topic) &&
+        this.waiting(e.row.topic)[0] === e)
         .sort((a, b) => a.row.created - b.row.created)[0];
       if (!next) return;
       this.pacing = true;

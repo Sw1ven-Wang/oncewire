@@ -580,7 +580,7 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 			// Members belong to the topic's goroutine. A request of a P2P user is always
 			// passed to the topic, which asks for deletion (msg == nil) after both users
 			// have left: a repeated request must not count for the other user.
-			if (!asUid.IsZero() && t.owner == asUid) || (t.cat == types.TopicCatP2P && msg == nil) {
+			if (!asUid.IsZero() && t.owner == asUid) || (t.cat == types.TopicCatP2P && msg == nil && t.isInactive()) {
 				// Case 1.1.1: requester is the owner or both users of a p2p topic are gone.
 				t.markPaused(true)
 				hard := true
@@ -609,6 +609,9 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 				t.markDeleted()
 				t.exit <- &shutDown{reason: StopDeleted}
 				statsInc("LiveTopics", -1)
+			} else if msg == nil {
+				// The topic which has asked for it was unloaded, and the users have started over.
+				return nil
 			} else {
 				// Case 1.1.2: requester is NOT the owner or not empty P2P.
 				msg.MetaWhat = constMsgDelTopic
@@ -622,6 +625,14 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 			}
 		} else {
 			// Case 1.2: topic is offline.
+			if msg == nil {
+				// Both users of a P2P topic have left, but it was unloaded in the meantime.
+				subs, err := store.Topics.GetSubs(topic, nil)
+				if err != nil || len(subs) > 0 {
+					return err
+				}
+				return store.Topics.Delete(topic, false, true)
+			}
 
 			// Is user a channel subscriber? Use chnABC instead of grpABC and get only this user's subscription.
 			var opts *types.QueryOpt

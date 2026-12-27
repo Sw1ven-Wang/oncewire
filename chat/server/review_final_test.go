@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/gob"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -209,4 +211,61 @@ func TestDownloadLogOmitsQuery(t *testing.T) {
 		t.Fatal("the failure is not logged")
 	}
 	assertSecretNotLogged(t, output.String(), secret)
+}
+
+// Replies to clients of other nodes are encoded with gob.
+func TestDeleteReplyCrossesNodes(t *testing.T) {
+	registerGobTypes()
+	for _, seq := range [][]MsgRange{{}, {{LowId: 9}}} {
+		resp := &ClusterResp{SrvMsg: NoErrParamsReply(&ClientComMessage{Id: "1"}, time.Now(), map[string]any{"del": 1, "delseq": seq})}
+		var wire bytes.Buffer
+		if err := gob.NewEncoder(&wire).Encode(resp); err != nil {
+			t.Fatal(err)
+		}
+		var got ClusterResp
+		if err := gob.NewDecoder(&wire).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		if ranges := got.SrvMsg.Ctrl.Params.(map[string]any)["delseq"].([]MsgRange); len(ranges) != len(seq) {
+			t.Fatal("ranges lost", ranges)
+		}
+	}
+}
+
+func TestLastP2PDeleteAfterUnload(t *testing.T) {
+	h, hub, _ := p2pForDeletion(t)
+	defer h.tearDown()
+	name := h.topic.name
+	// Loaded again and in use: the request of the previous instance is void.
+	hub.topicUnreg(nil, name, nil, StopDeleted)
+	if hub.topicGet(name) == nil {
+		t.Fatal("deleted a chat in use")
+	}
+	hub.topicDel(name, h.topic)
+	gomock.InOrder(
+		h.tt.EXPECT().GetSubs(name, nil).Return([]types.Subscription{{}}, nil),
+		h.tt.EXPECT().GetSubs(name, nil).Return(nil, nil),
+		h.tt.EXPECT().Delete(name, false, true).Return(nil))
+	for range 2 {
+		hub.topicUnreg(nil, name, nil, StopDeleted)
+	}
+	h.finish()
+}
+
+func TestOwnerDeletesGroupFromAnotherNode(t *testing.T) {
+	h := &TopicTestHelper{}
+	h.setUp(t, 2, types.TopicCatGrp, "grpRemote", true)
+	defer h.tearDown()
+	h.finish()
+	hub := &Hub{topics: &sync.Map{}, unreg: make(chan *topicUnreg, 1)}
+	globals.hub = hub
+	msg := &ClientComMessage{Del: &MsgClientDel{Id: "1", What: "topic", Hard: true}, MetaWhat: constMsgDelTopic, Id: "1", RcptTo: h.topic.name,
+		AsUser: h.uids[0].UserId(), init: true, sess: h.sessions[0]}
+	h.topic.handleMeta(msg)
+	if len(hub.unreg) != 1 {
+		t.Fatal("the request is lost")
+	}
+	if req := <-hub.unreg; !req.del || req.pkt != msg || req.rcptTo != h.topic.name || req.sess != h.sessions[0] {
+		t.Fatal("wrong request", req)
+	}
 }

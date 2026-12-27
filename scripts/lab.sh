@@ -24,6 +24,8 @@ build() {
     ID=0.25.5-upstream
   else
     ID="im-$(git describe --always --dirty --exclude '*' 2>/dev/null || echo nogit)"
+    # 网页缓存按构建号更新，无法用提交号区分的构建加上时间。
+    case $ID in *-dirty|*-nogit) ID="$ID-$(date +%Y%m%d%H%M%S)" ;; esac
     [ "$TAG" != fault ] || ID="$ID-fault"
   fi
   echo "从源码构建 $IMAGE（$ID）"

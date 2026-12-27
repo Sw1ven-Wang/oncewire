@@ -611,3 +611,66 @@ test('messages wait while the user has turned reading off', async () => {
   await settle(box, 3000);
   expect(sent(client)).toBe('112');
 });
+
+const overload = {code: 503, params: {what: 'overload', retry_after: 300}};
+const accept = client => { let seq = 0; return async () => ({code: 202, params: {seq: ++seq}}); };
+
+test('order is kept when a throttled message fails for another reason', async () => {
+  const {box, topic, client} = setup();
+  const saved = [];
+  let calls = 0;
+  client.publishMessage = jest.fn(async pub => {
+    calls++;
+    if (calls <= 1) throw overload;
+    if (calls === 2) throw {code: 500};
+    saved.push(pub.content);
+    return {code: 202, params: {seq: saved.length}};
+  });
+  for (const name of 'ABC') await box.enqueue(topic, {content: name}, 'client-id-' + name + '-000000');
+  await settle(box, 8000);
+  expect(saved.join('')).toBe('ABC');
+});
+
+test('order is kept when another chat is throttled', async () => {
+  const {box, topic, client} = setup();
+  const other = client.getTopic('grpOther');
+  other._attached = true;
+  const saved = [];
+  let a = 0, x = 0;
+  client.publishMessage = jest.fn(async pub => {
+    if (pub.content === 'A' && !a++) throw {code: 500};
+    if (pub.content === 'X' && !x++) throw overload;
+    if (pub.content !== 'X') saved.push(pub.content);
+    return {code: 202, params: {seq: saved.length + 1}};
+  });
+  await box.enqueue(topic, {content: 'A'}, 'client-id-A-000000');
+  await box.enqueue(other, {content: 'X'}, 'client-id-X-000000');
+  await Promise.all([...box.entries.values()].map(e => e.flight));
+  await box.enqueue(topic, {content: 'B'}, 'client-id-B-000000');
+  await settle(box, 8000);
+  expect(saved.join('')).toBe('AB');
+  expect(box.entries.size).toBe(0);
+});
+
+test('a message waiting behind one refused for too long is not forgotten', async () => {
+  const {box, topic, client} = setup();
+  let busy = true;
+  const ok = accept(client);
+  let release;
+  client.publishMessage = jest.fn(async pub => {
+    if (pub.content === 'A' && !release) await new Promise(resolve => { release = resolve; });
+    if (busy) throw overload;
+    return ok(pub);
+  });
+  await box.enqueue(topic, {content: 'A'}, 'client-id-A-000000');
+  while (!release) await new Promise(resolve => setImmediate(resolve));
+  await box.enqueue(topic, {content: 'B'}, 'client-id-B-000000');
+  release();
+  await settle(box, 125000);
+  busy = false;
+  await settle(box, 130000);
+  const left = [...box.entries.values()];
+  // Either sent, or shown as failed with a retry.
+  expect(left.every(e => e.draft._failed)).toBe(true);
+  expect(left.map(e => e.draft.content)).not.toContain('B');
+}, 30000);

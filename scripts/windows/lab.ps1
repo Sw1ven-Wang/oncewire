@@ -16,12 +16,12 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Fail '没有找�
 $ErrorActionPreference = 'Continue'; docker info *> $null; $running = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
 if (-not $running) { Fail 'Docker 没有运行。请打开 Docker Desktop，等它显示 Running 后再双击。' }
 
-$project = "tinode-lab-$Mode"; $env:IMAGE = 'tinode-lab:mod'; $file = 'deploy/compose.yml'; $port = '6060'
-if ($Mode -eq 'cluster') { $file = 'deploy/compose.cluster.yml'; $port = '6080'
+$project = "tinode-lab-$Mode"; $env:IMAGE = 'tinode-lab:mod'; $composeFile = 'deploy/compose.yml'; $port = '6060'
+if ($Mode -eq 'cluster') { $composeFile = 'deploy/compose.cluster.yml'; $port = '6080'
   foreach ($n in 0..2) { if (-not [Environment]::GetEnvironmentVariable("PORT$n")) { Set-Item "env:PORT$n" "$(6081 + $n)" } } }
 if ($env:HTTP_PORT) { $port = $env:HTTP_PORT }
-$env:HTTP_PORT = $port
-$compose = @('compose', '-p', $project, '-f', $file)
+$userPort = $env:HTTP_PORT; $env:HTTP_PORT = $port
+$compose = @('compose', '-p', $project, '-f', $composeFile)
 
 function Backup {
   New-Item -ItemType Directory -Force .run | Out-Null
@@ -43,8 +43,8 @@ function Restore {
   Write-Host "已恢复 $File。请启动与该备份相同版本的程序。"
 }
 function Up {
-  $id = 'im-src'
-  if ((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path .git)) { $id = 'im-' + (git describe --always --dirty --exclude '*') }
+  $stamp = Get-Date -Format yyyyMMddHHmmss; $id = "im-src-$stamp" # 网页缓存按构建号更新，所以每次都要不同
+  if ((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path .git)) { $id = 'im-' + (git describe --always --dirty --exclude '*'); if ($id -like '*-dirty') { $id += "-$stamp" } }
   Write-Host "从源码构建 $($env:IMAGE)（$id）。首次约需几分钟……"
   Native docker build -f deploy/Dockerfile --build-arg "BUILD_ID=$id" -t $env:IMAGE .
   & docker @compose up -d --remove-orphans
@@ -61,6 +61,8 @@ function Up {
   Write-Host "已就绪 http://localhost:$port  版本 $got" -ForegroundColor Green
   Write-Host '演示账号 alice/alice123  bob/bob123  carol/carol123'
 }
+# 不把端口留在当前窗口里：下一次可能启动另一个模式。
+try {
 switch ($Action) {
   'up' { Up; if (-not $env:NO_BROWSER) { Start-Process "http://localhost:$port" } }
   'down' { Native docker @compose down; Write-Host '已停止，聊天记录仍保留。' }
@@ -70,3 +72,4 @@ switch ($Action) {
   'restore' { Restore }
   'upgrade' { Native docker @compose down; Backup; $env:INIT_FLAGS = '--upgrade'; Up }
 }
+} finally { $env:HTTP_PORT = $userPort }

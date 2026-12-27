@@ -1265,9 +1265,9 @@ func (rs RangeSorter) Less(i, j int) bool {
 	return false
 }
 
-// Normalize ranges - remove overlaps: [1..4],[2..4],[5..7] -> [1..7].
-// The ranges are expected to be sorted.
-// Ranges are inclusive-inclusive, i.e. [1..3] -> 1, 2, 3.
+// Normalize ranges - merge overlapping and adjacent: [1,4),[2,4),[4,7) -> [1,7).
+// The ranges are expected to be sorted. They are inclusive-exclusive, i.e. [1,3) -> 1, 2.
+// Hi == 0 means a single value.
 func (rs RangeSorter) Normalize() RangeSorter {
 	if ll := rs.Len(); ll > 1 {
 		prev := 0
@@ -1278,16 +1278,14 @@ func (rs RangeSorter) Normalize() RangeSorter {
 				continue
 			}
 			// Check for full or partial overlap
-			if rs[prev].Hi > 0 && rs[prev].Hi+1 >= rs[i].Low {
-				// Partial overlap
-				if rs[prev].Hi < rs[i].Hi {
-					rs[prev].Hi = rs[i].Hi
-				}
+			if end := max(rs[prev].Hi, rs[prev].Low+1); end >= rs[i].Low {
+				rs[prev].Hi = max(end, rs[i].Hi, rs[i].Low+1)
 				// Otherwise the next range is fully within the previous range, consume it by doing nothing.
 				continue
 			}
 			// No overlap
 			prev++
+			rs[prev] = rs[i]
 		}
 		rs = rs[:prev+1]
 	}

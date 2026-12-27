@@ -243,7 +243,7 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 	// 2. Topic exists, one of the subscriptions is missing:
 	// 2.1 Requester's subscription is missing, recreate it.
 	// 2.2 Other user's subscription is missing, treat like a new request for user 2.
-	// 3. Topic exists, both subscriptions are missing: should not happen, fail.
+	// 3. Topic exists, both subscriptions are missing: its deletion was interrupted. Delete it, then case 1.
 	// 4. Topic and both subscriptions exist: attach to topic
 
 	t.cat = types.TopicCatP2P
@@ -262,12 +262,17 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 			return err
 		}
 
-		// Case 3, fail
+		// Case 3, finish the deletion.
 		if len(subs) == 0 {
-			logs.Err.Println("hub: missing both subscriptions for '" + t.name + "' (SHOULD NEVER HAPPEN!)")
-			return types.ErrInternal
+			logs.Warn.Println("hub: both users have left, starting over", t.name)
+			if err = store.Topics.Delete(t.name, false, true); err != nil {
+				return err
+			}
+			stopic = nil
 		}
+	}
 
+	if stopic != nil {
 		t.created = stopic.CreatedAt
 		t.updated = stopic.UpdatedAt
 		if !stopic.TouchedAt.IsZero() {

@@ -470,12 +470,16 @@ export default class HistorySync {
     // separately for the upper bound, including background outbox attachments.
     await topic.getMeta(topic.startMetaQuery().withDesc().build());
     if (topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed) {
-      await topic.getMeta(topic.startMetaQuery().withSub().withAux().withDel(topic.deletionsSince()).build());
+      await topic.getMeta(topic.startMetaQuery().withSub().withAux().build());
       // The log of deletions comes in pages.
-      for (let since = topic.deletionsSince(), last = 0; since > last && topic._delPage >= DEL_PAGE && !this.closed &&
-          topic === this.current && !topic._revoked && !topic._readDisabled; since = topic.deletionsSince()) {
+      // On its own: a combined request is over after the first of the replies.
+      for (let last = 0; topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed;) {
+        const since = topic.deletionsSince();
+        if (since <= last) break;
         last = since;
+        topic._delPage = 0;
         await topic.getMeta(topic.startMetaQuery().withDel(since).build());
+        if (topic._delPage < DEL_PAGE) break;
       }
     }
   }

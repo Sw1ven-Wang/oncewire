@@ -1043,6 +1043,18 @@ func (c *Cluster) nodeForTopic(topic string) *ClusterNode {
 	return node
 }
 
+// registerGobTypes lists everything a packet may have in a field of type any. A packet
+// with any other type cannot be sent to another node: encoding fails and cuts the link.
+func registerGobTypes() {
+	gob.Register([]any{})
+	gob.Register(map[string]any{})
+	gob.Register(map[string]int{})
+	gob.Register(map[string]string{})
+	gob.Register(MsgAccessMode{})
+	gob.Register(json.RawMessage{})
+	gob.Register([]MsgRange{})
+}
+
 // isRemoteTopic checks if the given topic is handled by this node or a remote node.
 func (c *Cluster) isRemoteTopic(topic string) bool {
 	if c == nil {
@@ -1246,12 +1258,7 @@ func clusterInit(configString json.RawMessage, self *string) int {
 		return 1
 	}
 
-	gob.Register([]any{})
-	gob.Register(map[string]any{})
-	gob.Register(map[string]int{})
-	gob.Register(map[string]string{})
-	gob.Register(MsgAccessMode{})
-	gob.Register(json.RawMessage{})
+	registerGobTypes()
 
 	if config.NumProxyEventGoRoutines != 0 {
 		logs.Warn.Println("Cluster config: field num_proxy_event_goroutines is deprecated.")

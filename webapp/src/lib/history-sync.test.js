@@ -160,7 +160,7 @@ test('background attachment still fetches desc, sub, aux, del, and retries stop 
   expect(sync.window(topic).state).toBe('error');
   topic.getMeta.mockResolvedValue({desc: {}});
   await sync.request(topic, true);
-  expect(topic.getMeta.mock.calls.slice(-2).map(c => c[0].what)).toEqual(['desc', 'sub aux del']);
+  expect(topic.getMeta.mock.calls.slice(-3).map(c => c[0].what)).toEqual(['desc', 'sub aux', 'del']);
   expect(sync.window(topic).state).toBe('idle');
   sync.close();
 });
@@ -228,7 +228,7 @@ test('term recovery rechecks gaps from the loaded window even after a newer live
   expect(sync.window(topic).syncedTo).toBe(6);
   expect(topic.findMessage(4)).toBeDefined();
   expect(topic.getMeta.mock.calls.map(([q]) => q.what)).toEqual([
-    'desc', 'sub aux del', 'desc', 'sub aux del', 'data'
+    'desc', 'sub aux', 'del', 'desc', 'sub aux', 'del', 'data'
   ]);
   sync.close();
 });
@@ -548,6 +548,7 @@ test.each(['missing', 'late'])('rejoin without new messages keeps the read barri
 
 test('a busy server decides when to continue loading history', async () => {
   const sync = manager();
+  clearTimeout(sync.timer); // the periodic check needs a document
   topic.getMeta = jest.fn().mockRejectedValue({code: 503, params: {what: 'overload', retry_after: 5000}});
   await sync.open(topic);
   await jest.advanceTimersByTimeAsync(4900);
@@ -625,4 +626,20 @@ test('clearing for everybody removes only what the server has deleted', async ()
   await topic.delMessagesAll(true);
   expect(topic.findMessage(1).content).toBe('1');
   expect(topic.findMessage(3)?.content).toBeUndefined();
+});
+
+test('a long log of deletions is read to the end at once', async () => {
+  const log = Array.from({length: 2500}, (_, i) => ({id: i + 1, low: i + 1}));
+  topic.getMeta = jest.fn(async ({del}) => {
+    const rows = del ? log.filter(r => r.id >= del.since).slice(0, 1024) : [];
+    // The other parts of a combined request are answered first.
+    if (rows.length) topic._routeMeta({topic: topic.name, del: {clear: rows.at(-1).id, delseq: rows.map(({low}) => ({low}))}});
+    return {code: 200};
+  });
+  const sync = manager();
+  clearTimeout(sync.timer);
+  sync.current = topic;
+  await sync.metadata(topic);
+  expect(topic.deletionsSince()).toBe(2501);
+  sync.close();
 });

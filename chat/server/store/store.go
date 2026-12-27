@@ -778,7 +778,8 @@ func CommittedSeqId(topic string) (int, error) {
 
 // DeleteList deletes multiple messages defined by a list of ranges. It returns the ID
 // assigned to the deletion, a positive delID is only a suggestion, and the ranges which
-// have been deleted: messages older than msgDelAge stay.
+// have been deleted: messages older than msgDelAge stay. Only the MySQL adapter reports what
+// it has actually deleted, others return the requested ranges.
 func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, []types.Range, error) {
 	var toDel *types.DelMessage
 	if delID > 0 {
