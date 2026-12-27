@@ -1,0 +1,32 @@
+2026-12-27 UTC，3da460b02b50a76b77860c6470ee964067a3508b，工作树干净。本次单测官方镜像，未启动聊天服务。
+20:25:35 docker pull apache/kafka:4.1.2
+Digest: sha256:5cc2a2fd93fa2687b44015eee04fb2c3edd9e526bd64bf8bec5ff1e268772e0e
+20:25:54 docker tag apache/kafka:4.1.2 im-dev:kafka-s2
+docker run -d --name im-dev-s2-sizing --network none --memory=768m --memory-swap=768m --cpus 1.5 -e KAFKA_HEAP_OPTS="-Xms192m -Xmx256m -XX:ActiveProcessorCount=2" -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@<内部控制端点> -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER -e KAFKA_LISTENERS=PLAINTEXT://<内部数据端点>,CONTROLLER://<内部控制端点> -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://<内部数据端点> -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS=6 -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 -e KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0 -e KAFKA_NUM_PARTITIONS=6 -e KAFKA_LOG_RETENTION_HOURS=24 -e KAFKA_LOG_RETENTION_BYTES=134217728 -e KAFKA_LOG_SEGMENT_BYTES=16777216 im-dev:kafka-s2
+20:26:22.649 Kafka version: 4.1.2, commitId: c82fd9b934b4c1e6, Kafka Server started.
+20:26:23 容器 memory.current/peak/max 字节 324243456 327639040 805306368，Java VmHWM/VmRSS KiB 330328 330124
+20:26:31
+docker run --rm --name im-dev-s2-sizing-client --network container:im-dev-s2-sizing --memory=384m --memory-swap=384m --cpus=1 -e KAFKA_HEAP_OPTS="-Xms64m -Xmx128m -XX:ActiveProcessorCount=1" --entrypoint /opt/kafka/bin/kafka-producer-perf-test.sh im-dev:kafka-s2 --topic sizing --num-records 10000 --throughput 1000 --record-size 128 --producer-props bootstrap.servers=<内部数据端点> acks=all enable.idempotence=true
+隔离网络，启动阶段主机名解析警告 UnknownHostException，首次自动建主题有 UNKNOWN_TOPIC_OR_PARTITION，重试后成功。
+4999 records sent, 999.2 records/sec (0.12 MB/sec), 10.7 ms avg latency, 667.0 ms max latency.
+10000 records sent, 999.0 records/sec (0.12 MB/sec), 7.44 ms avg latency, 667.00 ms max latency, 5 ms 50th, 44 ms 95th, 56 ms 99th, 59 ms 99.9th.
+20:26:54 容器 memory.current/peak/max 字节 349138944 351760384 805306368，Java VmHWM/VmRSS KiB 350836 349652
+20:27:09
+docker run --rm --name im-dev-s2-sizing-client --network container:im-dev-s2-sizing --memory=384m --memory-swap=384m --cpus=1 -e KAFKA_HEAP_OPTS="-Xms64m -Xmx128m -XX:ActiveProcessorCount=1" --entrypoint /opt/kafka/bin/kafka-console-consumer.sh im-dev:kafka-s2 --topic sizing --group sizing-test --bootstrap-server <内部数据端点> --from-beginning --max-messages 10000 --timeout-ms 20000 2>&1 >/dev/null | tail -5
+Processed a total of 10000 messages
+20:27:22 容器 memory.current/peak/max 字节 348594176 352169984 805306368，Java VmHWM/VmRSS KiB 350836 349192
+关闭前
+docker exec im-dev-s2-sizing bash -c 'cat /sys/fs/cgroup/memory.{current,peak,max}; grep -E "^(Name:|VmHWM|VmRSS)" /proc/1/status; cat /sys/fs/cgroup/memory.events'
+351899648
+354914304
+805306368
+Name: java
+VmHWM: 356008 kB
+VmRSS: 352424 kB
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0
+客户端各自独立短命容器，未采客户端峰值。本次只用于为单节点 KRaft 选内存限额，未用 Kafka 事务，生效配置与全链路性能另测。
