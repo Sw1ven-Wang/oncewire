@@ -4116,10 +4116,6 @@ func (t *Topic) replyLeaveUnsub(sess *Session, msg *ClientComMessage, asUid type
 		return err
 	}
 
-	if msg.init {
-		sess.queueOut(NoErrReply(msg, now))
-	}
-
 	var oldWant types.AccessMode
 	var oldGiven types.AccessMode
 	if !asChan {
@@ -4139,6 +4135,12 @@ func (t *Topic) replyLeaveUnsub(sess *Session, msg *ClientComMessage, asUid type
 
 	// Evict all user's sessions, clear cached data, send notifications.
 	t.evictUser(asUid, true, sess.sid)
+
+	// The user may join again as soon as the reply is received: all nodes must have detached
+	// the user's sessions by then.
+	if msg.init {
+		sess.queueOut(NoErrReply(msg, now))
+	}
 
 	// Notify plugins.
 	pluginSubscription(&types.Subscription{Topic: t.name, User: asUid.String()}, plgActDel)

@@ -27,8 +27,8 @@ for (let n = 0; n < N; n++) {
   await peers[(n + 1) % N].leave(g); const rejoin = await peers[(n + 1) % N].sub(g);
   ok(gone.code === 200 && rejoin.code >= 400, `入口${n}：群主删群`, gone.code, '成员再加入', rejoin.code);
 }
-for (let n = 0; n < N; n++) {
-  const a = await signup(nodes[n]), b = await signup(nodes[(n + 1) % N]);
+await Promise.all(Array.from({ length: 6 * N }, async (_, i) => {
+  const n = i % N, a = await signup(nodes[n]), b = await signup(nodes[(n + 1) % N]);
   // A 之后不进入会话，直接在列表里删除。
   await a.sub(b.uid); await b.sub(a.uid); await pub(a, b.uid, '旧'); await a.leave(b.uid);
   const c1 = (await a.req('del', { topic: b.uid, what: 'topic', hard: true })).code; await sleep(200);
@@ -37,7 +37,7 @@ for (let n = 0; n < N; n++) {
   const p = await pub(b, a.uid, '新');
   ok(c1 < 300 && c2 < 300 && s.code < 400 && p.code === 202, `入口${n}：双方删除后可以重新聊天`, c1, c2, s.code, p.code);
   await a.remove(); await b.remove(); a.close(); b.close();
-}
+}));
 // 双方删除后重新开始，此时主节点仍开着这个会话。新消息必须从 1 编号，对方能读到，且不会被清掉。
 const login = async (base, who) => { const c = new Client(base, 'd2'); await c.connect(); await c.login(...who.secret.split(':')); return c; };
 const again = async (c, uid) => { let s; for (let i = 0; i < 40; i++) { s = await c.sub(uid).catch(() => ({ code: 999 })); if (s.code < 400) break; await sleep(250); } return s.code; };
