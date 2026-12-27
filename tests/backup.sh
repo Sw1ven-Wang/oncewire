@@ -32,6 +32,9 @@ files 'test "$(cat /uploads/one)" = data && test "$(cat /uploads/.chunked/part)"
 files 'test ! -e /uploads/.restore.abcdefgh'
 echo 'PASS 解包中断后正常备份，空卷恢复数据库、附件和分片'
 sql <<<"UPDATE tinode.kvmeta SET value=119"
+# A version number alone is insufficient to certify a complete 119 snapshot.
+if lab backup; then echo 'FAIL 缺少通知表仍可通过备份校验'; exit 1; fi
+printf '%s\n' 'CREATE TABLE tinode.messages (notifyroute TINYINT NOT NULL DEFAULT 0); USE tinode;' "$(cat chat/server/db/mysql/notify.sql)" | sql
 files 'echo later >/uploads/extra'
 printf x >> "$archive/uploads.tar"
 if lab restore "$archive"; then echo 'FAIL 损坏的备份被接受'; exit 1; fi

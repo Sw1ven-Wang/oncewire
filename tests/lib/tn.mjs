@@ -123,5 +123,5 @@ export async function group(owner, members, fn = '测试群') {
 }
 export function sql(q, project = process.env.PROJECT || 'tinode-lab-mod') {
   return execFileSync('docker', ['exec', `${project}-db-1`, 'mysql', '-uroot', '-ptinode-local', '-N', '-B', 'tinode', '-e', q],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 32 << 20 }).trim();
 }
