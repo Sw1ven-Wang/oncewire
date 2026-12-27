@@ -65,6 +65,12 @@ def unpause(project):
     db = f"{project}-db-1"
     if read("docker", "inspect", "-f", "{{.State.Paused}}", db) == "true":
         subprocess.run(["docker", "unpause", db], stdout=subprocess.DEVNULL, check=True)
+    # 暂停期间 Compose 的探针可能已连续失败。等一次健康检查成功再换配置。
+    until = time.monotonic() + 30
+    while read("docker", "inspect", "-f", "{{.State.Health.Status}}", db) != "healthy":
+        if time.monotonic() >= until:
+            raise TimeoutError("数据库已恢复运行，健康检查仍未通过")
+        time.sleep(.5)
 
 
 def main():
