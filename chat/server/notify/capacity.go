@@ -155,7 +155,7 @@ func (s *service) refreshBudget(parent context.Context, boot bool) {
 	} else if boot {
 		// A restarted slot must not reuse credit from its previous process. Invalidate
 		// that sample once for all nodes, then acquire a fresh grant before serving.
-		if _, err = s.db.ExecContext(ctx, "UPDATE kvmeta SET createdat=\x271970-01-01\x27 WHERE `key`=\x27notify:v1:stats\x27 AND TIMESTAMPDIFF(MICROSECOND,\x271970-01-01\x27,createdat)=?", epoch); err == nil {
+		if _, err = s.db.ExecContext(ctx, "UPDATE kvmeta SET createdat='1970-01-01' WHERE `key`='notify:v1:stats' AND TIMESTAMPDIFF(MICROSECOND,'1970-01-01',createdat)=?", epoch); err == nil {
 			s.refreshBudget(parent, false)
 		}
 	}
