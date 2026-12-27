@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {CMID, cmid, sleep, until} from './lib/tn.mjs';
 import {base, build, profile, requireOK, browserUser, connect, fixture, send, fault, reconcile,
   now, verifyDOM} from './lib/k8s.mjs';
+import {pagination,transfers} from './lib/k8s-transfer.mjs';
 
 const path = process.env.EVIDENCE || '.run/k8s/recovery.jsonl';
 const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {encoding:'utf8'}).trim();
@@ -141,16 +142,40 @@ async function experiment(browser, kind, round, shared, target) {
   const victim = target ?? (kind.endsWith('owner') ? 2 : 0);
   const access = victim !== 2 && mode !== 'db' && mode !== 'cut';
   const rows = [], r = {sha, build, profile, kind, round, started, events: rows};
+  const extra = [], streams = [];
   let users = [], pool, speaker, pending, pump, finish = started + limit, done = false;
+  let uploading, reading, transfer;
   try {
     const {f, ledger} = shared || {f: await fixture(), ledger: new Map()};
     users = shared?.users || await Promise.all(['alice','bob'].map((name,i) => browserUser(browser,name,i,f,ledger)));
     speaker = new Writer(f.topic,ledger);
     requireOK(await speaker.join(access ? victim : 1), 'speaker-sub');
-    pool = await cohort(access && !shared ? 16 : 0, round);
+    pool = await cohort(kind==='delete-access' || kind==='kill-access' ? 16 : 0, round);
     const stop = () => finish;
+    if (kind === 'delete-files' || kind === 'delete-hot-owner') {
+      for (const [n,name] of ['alice','bob'].entries()) {
+        const w = new Writer(f.topic,ledger,name);
+        extra.push(w);
+        requireOK(await w.join(n),'extra-sub');
+      }
+      if (kind === 'delete-files') {
+        const initial = 240;
+        await Promise.all([speaker,...extra].map(async w => {
+          for (let i=0; i<initial/3; i++) {
+            requireOK(await w.publish(stop),'seed');
+            await sleep(98);
+          }
+        }));
+        extra.forEach(w => w.close());
+        transfer = await transfers(f.topic,ledger,r.files={});
+        reading = pagination(f.topic,ledger,initial,r.history={}).then(()=>true,()=>false);
+      } else {
+        for (const w of extra) streams.push(w.pump(stop));
+      }
+    }
     pump = speaker.pump(stop);
     await until(() => speaker.replies.length >= 3);
+    if (transfer) await until(()=>r.history.pages.length >= 3);
     const watcher = async () => {
       while (!done && now() < finish) {
         const t = now();
@@ -167,6 +192,7 @@ async function experiment(browser, kind, round, shared, target) {
     r.http = [];
     const watch = ['db','cut'].includes(mode) ? watcher() : null;
     pending = fault(mode,victim,rows);
+    if (transfer) uploading = transfer.finish(pending).then(()=>true,()=>false);
     const first = await until(() => rows.find(e => e.event === 'start'),6000,'fault');
     const zero = first.at;
     finish = zero + limit;
@@ -187,9 +213,14 @@ async function experiment(browser, kind, round, shared, target) {
       if (watch) await pending;
       done = true;
       speaker.end = true;
-      await Promise.all([pump,watch]);
+      extra.forEach(w => {w.end=true;});
+      await Promise.all([pump,watch,...streams]);
       r.sql = reconcile(f.topic,ledger);
       summarize(r,users,speaker,pool,zero,cut);
+      if (extra.length) {
+        r.extra = extra.map(w => ({accepted:w.replies.length,refused:w.refused,
+          timeouts:w.uncertain.length,acks:w.replies.map(pair=>pair[1]-zero)}));
+      }
     }
     const history = async () => {
       const marker = users[0].ack.find(m => m.at>=cut);
@@ -208,6 +239,7 @@ async function experiment(browser, kind, round, shared, target) {
     r.dom = dom;
     r.recovery = reportTimings(users,speaker,zero,cut,historyAt);
     r.faultOK = await pending;
+    if (transfer) requireOK((await uploading) && (await reading),'transfer');
     await until(() => pool.restored.length === pool.sockets.length, finish-now(), 'idle-restored');
     summarize(r,users,speaker,pool,zero,cut);
     const checks = rows.filter(e => e.event === 'sample');
@@ -230,6 +262,7 @@ async function experiment(browser, kind, round, shared, target) {
     done = true;
     finish = now();
     speaker?.close(); pool?.close();
+    extra.forEach(w => w.close());
     if (!shared) await Promise.all(users.map(u => u.ctx.close()));
     await pending;
     r.duration = now()-started;
