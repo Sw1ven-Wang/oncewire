@@ -20,7 +20,7 @@ if (mode === 'write') {
 } else {
   const old = JSON.parse(readFileSync(file)); await a.sub(old.g); await b.sub(old.g); await a.sub(b.uid);
   if (mode === 'check') {
-    const rows = await b.history(old.g); for (const r of rows) { const o = old.rows.find(x => x.seq === r.seq); if (JSON.stringify(o) !== JSON.stringify(r)) console.log('键序差异', JSON.stringify(o?.content), JSON.stringify(r.content)); }
+    const rows = await b.history(old.g);
     ok(rows.length === 41 && digest(rows) === old.group, '41 条群消息的序号、时间、正文与升级前逐条一致'); ok(digest(await a.history(b.uid)) === old.p2p, '私聊记录一致');
     const r = await fetch(base + old.url, { headers: auth(b) }); ok(r.status === 200 && sha(Buffer.from(await r.arrayBuffer())) === old.sha, '旧附件可下载且内容一致');
   } else {

@@ -1,8 +1,8 @@
 ﻿# Windows 入口，由仓库根目录的 .cmd 双击调用；与 scripts/lab.sh 的 mod / cluster 等价。
-# 用法：lab.ps1 <mod|cluster> <up|down|status|logs|backup|upgrade>；lab.ps1 <mod|cluster> restore <备份文件>
+# 用法：lab.ps1 <mod|cluster> <up|down|status|logs|backup|verify|upgrade>；lab.ps1 <mod|cluster> restore <备份目录或旧版 .sql>
 # 换端口：先设环境变量 HTTP_PORT（集群的节点端口为 PORT0、PORT1、PORT2）
 param([ValidateSet('mod', 'cluster')][string]$Mode = 'mod',
-      [ValidateSet('up', 'down', 'status', 'logs', 'backup', 'upgrade', 'restore')][string]$Action = 'up',
+      [ValidateSet('up', 'down', 'status', 'logs', 'backup', 'verify', 'upgrade', 'restore')][string]$Action = 'up',
       [string]$File = '')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -16,30 +16,42 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Fail '没有找�
 $ErrorActionPreference = 'Continue'; docker info *> $null; $running = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
 if (-not $running) { Fail 'Docker 没有运行。请打开 Docker Desktop，等它显示 Running 后再双击。' }
 
-$project = "tinode-lab-$Mode"; $env:IMAGE = 'tinode-lab:mod'; $composeFile = 'deploy/compose.yml'; $port = '6060'
+$project = if ($env:PROJECT) { $env:PROJECT } else { "tinode-lab-$Mode" }
+if (-not $env:IMAGE) { $env:IMAGE = 'tinode-lab:mod' }
+$composeFile = 'deploy/compose.yml'; $port = '6060'
 if ($Mode -eq 'cluster') { $composeFile = 'deploy/compose.cluster.yml'; $port = '6080'
   foreach ($n in 0..2) { if (-not [Environment]::GetEnvironmentVariable("PORT$n")) { Set-Item "env:PORT$n" "$(6081 + $n)" } } }
 if ($env:HTTP_PORT) { $port = $env:HTTP_PORT }
 $userPort = $env:HTTP_PORT; $env:HTTP_PORT = $port
 $compose = @('compose', '-p', $project, '-f', $composeFile)
 
+function Invoke-Snapshot([string]$Operation, [string]$Path) {
+  if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { Fail "找不到备份 $Path" }
+  $item = Get-Item -LiteralPath $Path
+  $target = '/backup'; $access = ':ro'; $legacy = @()
+  if (-not $item.PSIsContainer) {
+    if ($item.Extension -ne '.sql' -or (Test-Path (Join-Path $item.DirectoryName 'SHA256SUMS'))) {
+      Fail '请指定备份目录或旧版 .sql 文件'
+    }
+    $target = '/backup/legacy.sql'; $legacy = @('legacy.sql')
+  }
+  if ($Operation -eq 'backup') { $access = '' }
+  $mount = "$($item.FullName):$target$access"
+  Native docker @compose -f deploy/compose.backup.yml run --rm --no-deps -T -v $mount db $Operation @legacy
+}
 function Backup {
+  $out = ".run/backup-$Mode-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N'))"
   New-Item -ItemType Directory -Force .run | Out-Null
-  $out = ".run/backup-$Mode-$(Get-Date -Format yyyyMMdd-HHmmss).sql"
+  New-Item -ItemType Directory $out | Out-Null
+  Native docker @compose down
   Native docker @compose up -d --wait db
-  # 在容器内写文件再复制出来：PowerShell 的重定向会改变编码。
-  Native docker @compose exec -T db sh -c 'mysqldump -uroot -ptinode-local --single-transaction --databases tinode >/tmp/backup.sql 2>/dev/null && tail -1 /tmp/backup.sql | grep -q Dump.completed'
-  Native docker @compose cp db:/tmp/backup.sql $out
+  Invoke-Snapshot backup $out
   Write-Host "已备份 $out"
 }
 function Restore {
-  if (-not $File -or -not (Test-Path $File)) { Fail "备份文件不存在：$File" }
-  if (-not ((Get-Content $File -Tail 1) -match 'Dump completed')) { Fail "备份文件不完整：$File" }
-  Native docker @compose down
+  Invoke-Snapshot verify $File
   Backup
-  Native docker @compose cp $File db:/tmp/restore.sql
-  # 旧版本不认识新表，因此先整库删除再导入。上传的文件不受影响。
-  Native docker @compose exec -T -e MYSQL_PWD=tinode-local db sh -c '{ echo "DROP DATABASE IF EXISTS tinode;"; cat /tmp/restore.sql; } | mysql -uroot && rm /tmp/restore.sql'
+  Invoke-Snapshot restore $File
   Write-Host "已恢复 $File。请启动与该备份相同版本的程序。"
 }
 function Up {
@@ -70,7 +82,8 @@ switch ($Action) {
   'status' { Native docker @compose ps }
   'logs' { Native docker @compose logs --tail 100 }
   'backup' { Backup }
+  'verify' { Invoke-Snapshot verify $File; Write-Host "校验通过 $File" }
   'restore' { Restore }
-  'upgrade' { Native docker @compose down; Backup; $env:INIT_FLAGS = '--upgrade'; Up }
+  'upgrade' { Backup; $env:INIT_FLAGS = '--upgrade'; Up }
 }
 } finally { $env:HTTP_PORT = $userPort }

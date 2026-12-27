@@ -1,0 +1,8 @@
+# Used only by the one-off snapshot command. Never open the database files.
+services:
+  db:
+    volumes:
+      - db:/var/lib/mysql:ro
+      - uploads:/uploads
+      - ../scripts/snapshot.sh:/snapshot.sh:ro
+    entrypoint: ["bash", "/snapshot.sh"]

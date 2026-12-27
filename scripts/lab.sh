@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 用法：scripts/lab.sh <mod|base|cluster|fault> <up|down|status|logs|build|compose ...>
-#        scripts/lab.sh <mod|cluster> <backup|upgrade>   upgrade=停服务、备份到 .run/、再升级旧库
-#        scripts/lab.sh <mod|base|cluster> restore <备份文件>  用备份替换当前数据库；替换前会再备份一次
+#        scripts/lab.sh <mod|cluster> <backup|verify|upgrade>   upgrade=停服务、备份到 .run/、再升级旧库
+#        scripts/lab.sh <mod|base|cluster> restore <备份目录或旧版 .sql>  用备份替换当前数据；替换前会再备份一次
 #   mod=改造版单机 :6060   base=原版对照 :6070   cluster=改造版三节点 :6080（节点 6081-6083）
 #   fault=故障注入构建 :6065，仅供 T04，独立数据卷
 # down 只停容器，数据卷始终保留。
@@ -38,6 +38,28 @@ if [ -n "${MSG_RATE:-}" ]; then
   export CONF=$ROOT/.run/$SRC-rate.conf; sed "s/\"user_msg_rate\": [0-9.]*/\"user_msg_rate\": $MSG_RATE/" "deploy/$SRC.conf" >"$CONF"; chmod a+r "$CONF"
 fi
 chmod a+r deploy/*.conf # 容器内以非 root 运行，避免受 umask 077 影响
+snapshot() {
+  local action=$1 path=$2 target=/backup option=:ro legacy=
+  if [ -d "$path" ]; then
+    path=$(cd "$path" && pwd)
+  elif [ -f "$path" ] && [[ $path == *.sql ]] && [ ! -f "$(dirname "$path")/SHA256SUMS" ]; then
+    path=$(cd "$(dirname "$path")" && pwd)/$(basename "$path")
+    target=/backup/legacy.sql; legacy=legacy.sql
+  else
+    echo "请指定备份目录或旧版 .sql 文件" >&2; return 1
+  fi
+  if [ "$action" = backup ]; then option=; fi
+  dc -f deploy/compose.backup.yml run --rm --no-deps -T -v "$path:$target$option" db "$action" "$legacy"
+}
+backup() {
+  mkdir -p .run
+  local dir
+  dir=$(mktemp -d ".run/backup-$MODE-$(date +%Y%m%d-%H%M%S)-XXXXXX")
+  dc down
+  dc up -d --wait db
+  snapshot backup "$dir"
+  echo "已备份 $dir"
+}
 case $ACTION in
   build) build ;;
   up)
@@ -49,19 +71,14 @@ case $ACTION in
     [ -n "${got:-}" ] || { echo "启动失败，日志如下："; dc logs --tail 40; exit 1; }
     [ "$got" = "$want" ] || { echo "版本不符：期望 $want，实际 $got"; exit 1; }
     echo "已就绪 http://localhost:$HTTP_PORT  版本 $got  演示账号 alice/alice123 bob/bob123 carol/carol123" ;;
-  backup)
-    mkdir -p .run; F=.run/backup-$MODE-$(date +%Y%m%d-%H%M%S).sql
-    dc up -d --wait db
-    dc exec -T db mysqldump -uroot -ptinode-local --single-transaction --databases tinode >"$F" 2>/dev/null
-    tail -1 "$F" | grep -q 'Dump completed' || { echo "备份不完整：$F"; exit 1; }
-    echo "已备份 $F" ;;
+  backup) backup ;;
+  verify) snapshot verify "${1:-}"; echo "校验通过 $1" ;;
   restore)
-    [ -f "${1:-}" ] && tail -1 "$1" | grep -q 'Dump completed' || { echo "备份文件不存在或不完整：${1:-}"; exit 1; }
-    dc down; "$ROOT/scripts/lab.sh" "$MODE" backup
-    # 旧版本不认识新表，因此先整库删除再导入。上传的文件不受影响。
-    { echo 'DROP DATABASE IF EXISTS tinode;'; cat "$1"; } | dc exec -T -e MYSQL_PWD=tinode-local db mysql -uroot
+    snapshot verify "${1:-}"
+    backup
+    snapshot restore "$1"
     echo "已恢复 $1。请启动与该备份相同版本的程序。" ;;
-  upgrade) dc down; "$ROOT/scripts/lab.sh" "$MODE" backup; INIT_FLAGS=--upgrade "$ROOT/scripts/lab.sh" "$MODE" up ;;
+  upgrade) backup; INIT_FLAGS=--upgrade "$ROOT/scripts/lab.sh" "$MODE" up ;;
   down) dc down ;;
   status) dc ps ;;
   logs) dc logs --tail "${1:-100}" ;;

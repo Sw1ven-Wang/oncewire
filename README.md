@@ -33,7 +33,8 @@
 | 提示 `Wrong DB version` | 数据库是旧版本的。运行 `scripts/lab.sh mod upgrade`，会先备份再升级。Windows：`powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod upgrade` |
 | 端口被占用 | Linux：`HTTP_PORT=7060 scripts/lab.sh mod up`。Windows（PowerShell）：先 `$env:HTTP_PORT=7060`，再 `powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod up` |
 | 网页打不开 | `scripts/lab.sh mod status` 和 `scripts/lab.sh mod logs` |
-| 想退回升级前 | `scripts/lab.sh mod restore .run/backup-….sql`，再启动对应版本。备份之后的消息会丢失。Windows：`powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod restore .run\backup-….sql` |
+| 手动备份 | `scripts/lab.sh mod backup` 或 `powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod backup`。聊天会停机，复制输出的整个目录，完成后用 `up` 启动。 |
+| 校验或回退 | `scripts/lab.sh mod verify .run/backup-…` 或 `powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod verify .run\backup-…`。把 `verify` 换成 `restore` 即可恢复，再启动对应版本。会先另存当前数据。旧版单个 SQL 无法恢复丢失的附件。 |
 
 ## 开放给其他电脑之前
 
@@ -70,7 +71,13 @@ unset MSG_RATE; scripts/lab.sh mod up     # 恢复默认配置
 node tests/m5-limits.mjs && node tests/m4-slow-client.mjs
 ```
 
-单元测试：`npm test`（在 `webapp/` 中）；`go test -race -tags mysql ./server/`（在 `chat/` 中，需要 Go 1.26.10）。数据库测试另需设置 `TEST_MYSQL_DSN`，见 [验收报告](reports/acceptance.md)。
+网页单测另装本地依赖，需要 Node 24。Go 服务端测试需要 Go 1.26.10。数据库测试另需设置 `TEST_MYSQL_DSN`，见 [验收报告](reports/acceptance.md)。
+
+```bash
+npm ci --prefix webapp
+npm test --prefix webapp
+go -C chat test -p 1 -race -tags mysql ./server
+```
 
 ## 来源与许可证
 
