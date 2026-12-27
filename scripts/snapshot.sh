@@ -39,10 +39,12 @@ legacy=${2:-}
 case $1 in
   backup|preserve)
     current=$(version)
-    if [[ -z $current ]] || compgen -G '/uploads/.restore.*' >/dev/null; then
+    if [[ -z $current || -e /uploads/.restore.pending ]]; then
       [[ $1 = preserve ]] || { echo '恢复尚未完成，请先用完整备份恢复' >&2; exit 1; }
       echo partial >version
     else
+      # An interrupted extraction left only scratch space, not a partial restore.
+      find /uploads -mindepth 1 -maxdepth 1 -type d -name '.restore.*' -exec rm -rf -- {} +
       echo "$current" >version
     fi
     if [[ $current = empty ]]; then
@@ -64,13 +66,16 @@ case $1 in
     fi
     # A valid kvmeta row alone does not prove that the rest of the import finished.
     touch /uploads/.restore.pending
+    sync -f /uploads
     { echo 'DROP DATABASE IF EXISTS tinode;'; cat -- "${legacy:-tinode.sql}"; } | db
     if [[ -z $legacy ]]; then
       test "$(version)" = "$(cat version)"
       find /uploads -mindepth 1 -maxdepth 1 ! -path "$stage" ! -name .restore.pending -exec rm -rf -- {} +
       find "$stage" -mindepth 1 -maxdepth 1 -exec mv -t /uploads -- {} +
       chown 1000:1000 /uploads
+      sync -f /uploads
     fi
-    rm /uploads/.restore.pending ;;
+    rm /uploads/.restore.pending
+    sync -f /uploads ;;
   *) exit 2 ;;
 esac

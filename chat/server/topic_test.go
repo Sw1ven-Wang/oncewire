@@ -2948,7 +2948,11 @@ func TestHandleTopicTimeout(t *testing.T) {
 	if len(helper.hub.unreg) != 1 {
 		t.Fatalf("Hub.unreg chan must contain exactly 1 message. Found %d.", len(helper.hub.unreg))
 	}
-	if unreg := <-helper.hub.unreg; unreg.rcptTo != topicName {
+	unreg := <-helper.hub.unreg
+	if unreg.expected != helper.topic {
+		t.Error("timeout must only unload the topic that started the timer")
+	}
+	if unreg.rcptTo != topicName {
 		t.Errorf("unreg.rcptTo: expected '%s', found '%s'", topicName, unreg.rcptTo)
 	}
 	uaTimer.Stop()

@@ -690,8 +690,8 @@ func (t *Topic) handleTopicTimeout(hub *Hub, currentUA string, uaTimer, defrNoti
 		t.killTimer.Reset(idleMasterTopicTimeout)
 		return
 	}
-	// Topic timeout
-	hub.unreg <- &topicUnreg{rcptTo: t.name}
+	// A retired topic may time out after a replacement has taken its name.
+	hub.unreg <- &topicUnreg{rcptTo: t.name, expected: t}
 	defrNotifTimer.Stop()
 	switch t.cat {
 	case types.TopicCatMe:
