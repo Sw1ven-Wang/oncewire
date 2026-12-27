@@ -1,0 +1,69 @@
+apiVersion: v1
+kind: Service
+metadata: {name: rpc}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: tinode}
+  ports: [{name: rpc, port: 12000}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: tinode}
+spec:
+  minAvailable: 2
+  selector: {matchLabels: {app: tinode}}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: tinode}
+spec:
+  replicas: 3
+  serviceName: rpc
+  podManagementPolicy: Parallel
+  updateStrategy: {type: OnDelete}
+  selector: {matchLabels: {app: tinode}}
+  template:
+    metadata: {labels: {app: tinode}}
+    spec:
+      terminationGracePeriodSeconds: 45
+      containers:
+      - name: tinode
+        image: __IMAGE__
+        imagePullPolicy: Never
+        args:
+        - "--config=/etc/tinode/$(POD_NAME).conf"
+        - "--static_data=/opt/tinode/static"
+        - "--cluster_self=$(POD_NAME)"
+        env:
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - {name: GOMEMLIMIT, value: 300MiB}
+        envFrom: [{configMapRef: {name: switches}}]
+        ports:
+        - {containerPort: 6060, name: http}
+        - {containerPort: 6061, name: internal}
+        - {containerPort: 12000, name: rpc}
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {cpu: "1", memory: 384Mi}
+        startupProbe:
+          httpGet: {path: /startup, port: internal}
+          periodSeconds: 1
+          failureThreshold: 90
+        readinessProbe:
+          httpGet: {path: /ready, port: internal}
+          periodSeconds: 1
+          failureThreshold: 1
+        livenessProbe:
+          httpGet: {path: /live, port: internal}
+          periodSeconds: 5
+          failureThreshold: 3
+        volumeMounts:
+        - {name: conf, mountPath: /etc/tinode, readOnly: true}
+        - {name: uploads, mountPath: /data/uploads}
+      volumes:
+      - name: conf
+        secret: {secretName: settings}
+      - name: uploads
+        persistentVolumeClaim: {claimName: uploads}

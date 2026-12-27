@@ -1,0 +1,24 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: init-db}
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: init-db
+        image: __IMAGE__
+        imagePullPolicy: Never
+        command: ["./init-db", "--config=/etc/tinode/local.conf", "--data=sample/data.json", "--reset=false"]
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: "1", memory: 256Mi}
+        volumeMounts:
+        - {name: conf, mountPath: /etc/tinode, readOnly: true}
+        - {name: uploads, mountPath: /data/uploads}
+      volumes:
+      - name: conf
+        secret: {secretName: settings}
+      - name: uploads
+        persistentVolumeClaim: {claimName: uploads}
