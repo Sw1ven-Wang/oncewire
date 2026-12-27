@@ -307,3 +307,18 @@ func TestMasterForgetsUsersGoneElsewhere(t *testing.T) {
 	}
 	h.finish()
 }
+
+// The only subscription belongs to a deleted account: it is not listed, but keeps the topic in use.
+func TestLoadP2PWithDeletedAccountEnds(t *testing.T) {
+	h, _, _ := p2pForDeletion(t)
+	defer h.tearDown()
+	name := h.topic.name
+	h.tt.EXPECT().Get(name).Return(&types.Topic{}, nil).Times(3)
+	h.tt.EXPECT().GetUsers(name, nil).Return(nil, nil).Times(3)
+	h.tt.EXPECT().DeleteUnused(name).Return(false, nil).Times(3)
+	err := initTopicP2P(&Topic{name: name, xoriginal: h.uids[1].UserId()}, &ClientComMessage{Sub: &MsgClientSub{}, AsUser: h.uids[0].UserId()})
+	if err != types.ErrUserNotFound {
+		t.Fatal(err)
+	}
+	h.finish()
+}

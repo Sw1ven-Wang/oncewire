@@ -251,7 +251,7 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 	var stopic *types.Topic
 	var subs []types.Subscription
 	var err error
-	for {
+	for attempt := 0; ; attempt++ {
 		// Check if the topic already exists
 		if stopic, err = store.Topics.Get(t.name); err != nil {
 			return err
@@ -269,8 +269,13 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 		}
 		// Case 3, finish the deletion. If another node has just done it and created the topic anew, read that one.
 		logs.Warn.Println("hub: both users have left, starting over", t.name)
-		if _, err = store.Topics.DeleteUnused(t.name); err != nil {
+		deleted, err := store.Topics.DeleteUnused(t.name)
+		if err != nil {
 			return err
+		}
+		if !deleted && attempt == 2 {
+			// The remaining subscription belongs to a deleted account.
+			return types.ErrUserNotFound
 		}
 	}
 

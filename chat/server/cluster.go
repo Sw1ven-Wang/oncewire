@@ -1087,7 +1087,7 @@ func (c *Cluster) UserGone(req *ClusterUserGone, unused *bool) error {
 	select {
 	case t.userGone <- types.ParseUserId(req.User):
 	case <-t.done:
-	case <-time.After(time.Second):
+	case <-time.After(clusterRPCDeadline / 2):
 		return errors.New("cluster: topic is busy")
 	}
 	return nil
