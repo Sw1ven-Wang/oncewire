@@ -410,3 +410,62 @@ func TestHubDoesNotWaitForTopic(t *testing.T) {
 		t.Fatal(ctrl)
 	}
 }
+
+func TestIdleAfterPrivateDelete(t *testing.T) {
+	for _, path := range []string{"meta", "leave"} {
+		t.Run(path, func(t *testing.T) {
+			h, hub, del := p2pForDeletion(t)
+			defer h.tearDown()
+			defer h.finish()
+			delete(h.topic.sessions, h.sessions[1])
+			p := h.topic.perUser[h.uids[1]]
+			p.online = 0
+			h.topic.perUser[h.uids[1]] = p
+			s := h.sessions[0]
+			s.addSub(h.topic.name, &Subscription{done: h.topic.unreg})
+			h.topic.killTimer.Stop()
+			h.ss.EXPECT().Delete(h.topic.name, h.uids[0]).Return(nil)
+			if path == "meta" {
+				del(0)
+			} else {
+				h.topic.unregisterSession(&ClientComMessage{Id: "leave", Leave: &MsgClientLeave{Unsub: true},
+					init: true, sess: s, Original: h.uids[1].UserId(), AsUser: s.uid.UserId()})
+			}
+			if len(h.topic.sessions) != 0 || h.topic.subsCount() != 1 || hub.topicGet(h.topic.name) == nil || s.getSub(h.topic.name) != nil {
+				t.Fatal("expected idle topic with one remaining member")
+			}
+			if !h.topic.killTimer.Stop() {
+				t.Error("idle topic has no running timer")
+			}
+		})
+	}
+}
+
+func TestIdleAfterFirstProxyJoinRejected(t *testing.T) {
+	c, h := testCluster(t)
+	c.rehash([]string{"b"})
+	q := newForwardQueue(1)
+	c.nodes["b"].p2mSender = q
+	if !q.push(&ClusterReq{ReqType: ProxyReqMeta}) {
+		t.Fatal("failed to fill queue")
+	}
+	h.unreg = make(chan *topicUnreg, 1)
+	s := test_makeSession(types.Uid(7))
+	topic := onlineTopic("grpIdle")
+	topic.isProxy, topic.masterNode, topic.masterLink = true, "b", c.linkTo("b")
+	topic.reg, topic.exit = make(chan *ClientComMessage, 4), make(chan *shutDown, 1)
+	h.topicPut(topic.name, topic)
+	go topic.runProxy(h)
+	defer func() { topic.exit <- &shutDown{reason: StopShutdown}; <-topic.done }()
+	topic.reg <- joinRequest(s)
+	answered(t, s, "join")
+	_ = q.pop(make(chan bool))
+	select {
+	case req := <-h.unreg:
+		if req.rcptTo != topic.name {
+			t.Fatal("unexpected topic", req.rcptTo)
+		}
+	case <-time.After(idleProxyTopicTimeout + 500*time.Millisecond):
+		t.Fatal("empty proxy left running after first join was refused")
+	}
+}

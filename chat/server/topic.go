@@ -4260,6 +4260,9 @@ func (t *Topic) replyLeaveUnsub(sess *Session, msg *ClientComMessage, asUid type
 	t.evictUser(asUid, true, sess.sid)
 	if change.Final {
 		t.finishChat()
+	} else if t.cat == types.TopicCatP2P && len(t.sessions) == 0 && t.subsCount() > 0 {
+		// Meta deletion bypasses unregisterSession. The remaining member may be offline.
+		t.killTimer.Reset(idleMasterTopicTimeout)
 	}
 
 	// The user may join again as soon as the reply is received: all nodes must have detached

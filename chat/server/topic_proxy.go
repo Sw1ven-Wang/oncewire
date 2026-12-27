@@ -22,8 +22,11 @@ func (t *Topic) runProxy(hub *Hub) {
 	defer close(t.done)
 	defer t.dropHistory()
 
-	killTimer := time.NewTimer(time.Hour)
-	killTimer.Stop()
+	killTimer := time.NewTimer(t.proxyIdleTimeout())
+	defer killTimer.Stop()
+	if len(t.sessions) != 0 {
+		killTimer.Stop()
+	}
 	// The hub has been asked to end this topic: the master's answer to another
 	// {sub} would not be received.
 	unloading := false
@@ -64,10 +67,11 @@ func (t *Topic) runProxy(hub *Hub) {
 					t.joining = make(map[string]time.Time)
 				}
 				t.joining[msg.sess.sid+"/"+msg.Id] = time.Now().Add(proxyJoinTimeout)
-				// It also forgets expired requests.
-				if wait := t.proxyIdleTimeout(); len(t.sessions) == 0 {
-					killTimer.Reset(wait)
-				}
+			}
+			// A refused first join has no future reply to start the idle timer.
+			// Preserve the full wait for any other joins already forwarded.
+			if wait := t.proxyIdleTimeout(); !unloading && len(t.sessions) == 0 {
+				killTimer.Reset(wait)
 			}
 			if msg.sess.inflightReqs != nil {
 				msg.sess.inflightReqs.Done()

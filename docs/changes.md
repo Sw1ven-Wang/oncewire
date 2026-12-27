@@ -17,7 +17,7 @@
 | 网页 | 会话列表、消息气泡、多语言 | **新增**长列表虚拟化与阅读位置保持、成员操作的失败提示、窄屏布局、中文文案补齐 | T09，`tests/m3-product.mjs` |
 | 慢连接 | 每连接一个发送队列 | **改进**发送队列上限从 128 条提高到 512 条，短暂卡顿不再断线；断开时统一关闭整条连接，记录原因并计入指标。原版在测试中同样会断开跟不上的连接 | T10，[`queueOut`](../chat/server/session.go#L439) |
 | 大批历史 | 逐条放入发送队列 | **修复**多人同时补拉可耗尽内存；历史回复按批发送并限制总字节 | `tests/cluster_history_memory.mjs` |
-| 集群 | 会话归属、代理转发、选主 | **修复**主节点卡住或断网后出现两个主节点、重启后沿用失效连接、应答丢失；**新增**租约 | T11，`tests/cluster_partition.mjs`，[`leaseHeld`](../chat/server/cluster_lease.go#L86) |
+| 集群 | 会话归属、代理转发、选主 | **修复**私聊删除或代理首次加入被拒后空话题未回收、主节点卡住或断网后出现两个主节点、重启后沿用失效连接、应答丢失；**新增**租约 | T11，`tests/cluster_partition.mjs`，[`leaseHeld`](../chat/server/cluster_lease.go#L86) |
 | 限流与过载 | 无 | **新增**按账号限速、按写库耗时与并发逐步收紧和放开 | T12，[`limitsConfig`](../chat/server/limits.go#L16) |
 | 监控 | expvar 统计 | **新增** Prometheus 指标、Grafana 面板、不含正文与账号的发送追踪；关闭公网端口上的 `/debug/vars` | [部署说明](../deploy/README.md) |
 | 文件上传 | 小文件整体上传、下载、无引用回收 | **新增**大于 4 MiB 的文件分片上传、续传、完整性校验、过期清理 | T13，[`Transfers`](../webapp/src/lib/transfers.js#L70) |
