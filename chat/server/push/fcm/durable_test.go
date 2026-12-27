@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/tinode/chat/server/push"
 	"github.com/tinode/chat/server/push/common"
 	t "github.com/tinode/chat/server/store/types"
+	"golang.org/x/oauth2"
 	fcmv1 "google.golang.org/api/fcm/v1"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
@@ -49,6 +51,18 @@ func TestDurableOutcomes(t *testing.T) {
 		}
 		if e, ok := c.e.(*googleapi.Error); ok && e.Code == 429 && o.After != 90*time.Second {
 			t.Fatal(o)
+		}
+	}
+}
+
+// OAuth can fail before the FCM request is sent. In this case a 400
+// describes the grant request and says nothing about the device payload.
+func TestTokenRefreshErrors(t *testing.T) {
+	for _, status := range []int{400, 401, 403} {
+		token := &oauth2.RetrieveError{Response: &http.Response{StatusCode: status, Header: http.Header{"Retry-After": []string{"75"}}}}
+		got := classify(&url.Error{Op: "Post", Err: token})
+		if !got.Retry || got.Reason != "provider_auth" || got.After != 75*time.Second {
+			t.Fatal(status, got)
 		}
 	}
 }
