@@ -3784,8 +3784,9 @@ func (t *Topic) replyGetDel(sess *Session, asUid types.Uid, req *MsgGetOpts, msg
 					Id:    id,
 					Topic: toriginal,
 					Del: &MsgDelValues{
-						DelId:  delID,
-						DelSeq: rangeDeserialize(ranges),
+						Complete: store.Store.GetAdapterName() == "mysql",
+						DelId:    delID,
+						DelSeq:   rangeDeserialize(ranges),
 					},
 					Timestamp: &now,
 				},

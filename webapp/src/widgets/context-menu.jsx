@@ -6,6 +6,7 @@ import { injectIntl, defineMessages } from 'react-intl';
 import { REM_SIZE } from '../config.js';
 
 const messages = defineMessages({
+  retained: {id: 'delete_retained', defaultMessage: 'Older messages or versions outside the deletion window were kept.'},
   info: {
     id: 'menu_item_info',
     defaultMessage: 'Info',
@@ -484,7 +485,10 @@ class ContextMenu extends React.Component {
         topic.delMessagesEdits(params.replace, hard) :
         topic.delMessagesList([params.seq], hard);
 
-    return promise.catch(err => {
+    return promise.then(ctrl => {
+      if (ctrl?.retained) errorHandler?.(this.props.intl.formatMessage(messages.retained), 'warn');
+      return ctrl;
+    }).catch(err => {
       if (errorHandler) {
         errorHandler(err.message, 'err');
       }

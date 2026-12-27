@@ -590,8 +590,9 @@ func (src *MsgTopicSub) describe() string {
 
 // MsgDelValues describes request to delete messages.
 type MsgDelValues struct {
-	DelId  int        `json:"clear,omitempty"`
-	DelSeq []MsgRange `json:"delseq,omitempty"`
+	Complete bool       `json:"complete,omitempty"` // Last delid is complete, safe to request clear+1.
+	DelId    int        `json:"clear,omitempty"`
+	DelSeq   []MsgRange `json:"delseq,omitempty"`
 }
 
 // MsgServerCtrl is a server control message {ctrl}.

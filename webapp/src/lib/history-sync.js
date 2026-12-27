@@ -489,13 +489,14 @@ export default class HistorySync {
       for (let since = topic.deletionsSince(); instance === topic.instance && topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed;) {
         topic._delPage = 0;
         await topic.getMeta(topic.startMetaQuery().withDel(since).build());
-        // The server merges adjacent ranges: a full page may look short, and the rest
-        // of the last deletion may be on the next one.
-        if (!topic._delPage || topic._delSynced <= since) {
+        // MySQL completes the last deletion. Older servers may split it, so
+        // request it again there even if merging made the page look short.
+        const next = topic.deletionsSince();
+        if (!topic._delPage || next <= since) {
           topic._delPage = 0;
           break;
         }
-        since = topic._delSynced;
+        since = next;
       }
     }
   }

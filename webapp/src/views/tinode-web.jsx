@@ -39,6 +39,7 @@ import { defaultWallpaper, updateFavicon } from '../lib/utils.js';
 const POP_SOUND = new Audio('audio/msg.m4a');
 
 const messages = defineMessages({
+  retained: {id: 'delete_retained', defaultMessage: 'Older messages or versions outside the deletion window were kept.'},
   chat_pending: {id: 'chat_pending', defaultMessage: 'Original chat deleted or unavailable · {count} pending'},
   chat_unsent: {id: 'chat_unsent', defaultMessage: 'Not sent'},
   chat_uncertain: {id: 'chat_uncertain', defaultMessage: 'May have been delivered'},
@@ -1850,6 +1851,9 @@ class TinodeWeb extends React.Component {
 
     // Request hard-delete all messages.
     topic.delMessagesAll(true)
+      .then(ctrl => {
+        if (ctrl?.retained) this.handleError(this.props.intl.formatMessage(messages.retained), 'warn');
+      })
       .catch(err => this.handleError(err.message, 'err'));
   }
 

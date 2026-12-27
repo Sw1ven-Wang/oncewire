@@ -28,6 +28,7 @@
 | 现象 | 处理 |
 | --- | --- |
 | 提示 Docker 没有运行 | 打开 Docker Desktop，显示 Running 后再启动 |
+| 看到“正在排队” | 同一会话按原顺序重试。明确失败或自动重试用尽后，下一条会继续发送，失败草稿可另行处理。 |
 | 看到“原私聊已删除或无法确认” | 展开顶部提示查看每条消息是未发送还是可能已送达，确认后重发或丢弃。双方删除再重开后，旧消息不会自动发到新私聊。 |
 | 提示 `Wrong DB version` | 数据库是旧版本的。运行 `scripts/lab.sh mod upgrade`，会先备份再升级。Windows：`powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod upgrade` |
 | 端口被占用 | Linux：`HTTP_PORT=7060 scripts/lab.sh mod up`。Windows（PowerShell）：先 `$env:HTTP_PORT=7060`，再 `powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod up` |

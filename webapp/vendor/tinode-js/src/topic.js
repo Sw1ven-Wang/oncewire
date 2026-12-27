@@ -914,6 +914,18 @@ export default class Topic {
         });
       });
 
+      // A time-limited hard delete may leave older edits or the original.
+      if (hard && 'delseq' in ctrl.params) {
+        ctrl.retained = tosend.some(({low, hi}) => {
+          let i = this._messages.find({seq: low}, true);
+          for (; i >= 0 && i < this._messages.length(); i++) {
+            const msg = this._messages.getAt(i);
+            if (msg.seq >= (hi || low + 1)) break;
+            if (!msg._deleted) return true;
+          }
+          return false;
+        });
+      }
       // Make a record.
       this._tinode._db.addDelLog(this.name, ctrl.params.del, ranges);
       this._tinode.onTopicDelete?.(this);
@@ -1510,7 +1522,7 @@ export default class Topic {
    */
   deletionsSince() {
     // One deletion may be split between two pages: ask for the last one again.
-    return this._delPage ? this._delSynced : this._delSynced + 1;
+    return this._delPage && !this._delComplete ? this._delSynced : this._delSynced + 1;
   }
   /**
    * Get the number of messages in the cache.
@@ -1619,6 +1631,17 @@ export default class Topic {
   isNewMessage(seqId) {
     return this._maxSeq <= seqId;
   }
+  // Edits are indexed under their original sequence, not their own.
+  _flushVersions(low, hi) {
+    for (const [seq, versions] of Object.entries(this._messageVersions)) {
+      if (seq < low || seq >= hi) {
+        versions.filter(v => v.seq < low || v.seq >= hi);
+        if (!versions.isEmpty()) continue;
+      }
+      delete this._messageVersions[seq];
+    }
+  }
+
   /**
    * Remove one message from local cache.
    * @memberof Tinode.Topic#
@@ -1630,7 +1653,7 @@ export default class Topic {
     const idx = this._messages.find({
       seq: seqId
     });
-    delete this._messageVersions[seqId];
+    this._flushVersions(seqId, seqId + 1);
     if (idx >= 0) {
       this._tinode._db.remMessages(this.name, seqId);
       return this._messages.delAt(idx);
@@ -1650,10 +1673,7 @@ export default class Topic {
     // Remove range from persistent cache.
     this._tinode._db.remMessages(this.name, fromId, untilId);
 
-    // Remove all versions keyed by IDs in the range.
-    for (let i = fromId; i < untilId; i++) {
-      delete this._messageVersions[i];
-    }
+    this._flushVersions(fromId, untilId);
 
     // start, end: find insertion points (nearest == true).
     const since = this._messages.find({
@@ -2021,6 +2041,7 @@ export default class Topic {
     if (meta.del) {
       this._delSynced = Math.max(this._delSynced, meta.del.clear || 0);
       this._delPage = meta.del.delseq?.length || 0;
+      this._delComplete = !!meta.del.complete;
       this._processDelMessages(meta.del.clear, meta.del.delseq);
     }
     if (meta.tags) {

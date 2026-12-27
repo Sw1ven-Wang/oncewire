@@ -668,3 +668,44 @@ test('a full page of merged ranges does not end the reading', async () => {
   expect(topic.deletionsSince()).toBe(1252);
   sync.close();
 });
+
+test('a partially deleted edit falls back to the newest remaining version', async () => {
+  push(1);
+  replace(2, 1);
+  replace(3, 1);
+  expect(topic.displayMessage(1).content).toBe('v3');
+  client.delMessages = jest.fn(async () => ({code: 200, params: {del: 1, delseq: [{low: 3}]}}));
+  const result = await topic.delMessagesEdits(1, true);
+  expect(topic.findMessage(3)._deleted).toBe(true);
+  expect(topic.displayMessage(1).content).toBe('v2');
+  expect(result.retained).toBe(true);
+  topic._routePres({what: 'del', clear: 2, delseq: [{low: 2}]});
+  expect(topic.displayMessage(1).content).toBe('1');
+});
+
+test('a deletion range removes edits of multiple originals during catch-up', () => {
+  push(1); push(2);
+  replace(3, 2); replace(4, 1); replace(5, 2);
+  topic._routeMeta({del: {clear: 1, delseq: [{low: 4, hi: 6}]}});
+  expect(topic.displayMessage(1).content).toBe('1');
+  expect(topic.displayMessage(2).content).toBe('v3');
+});
+
+test('an oversized complete deletion must not hide the next deletion', async () => {
+  push(2049); push(2050);
+  topic._delSynced = 1;
+  const rows = Array.from({length: 1025}, (_, i) => ({low: 2 * i + 1}));
+  topic.getMeta = jest.fn(async ({del}) => {
+    if (del?.since === 2) topic._routeMeta({del: {clear: 2, complete: true, delseq: rows}});
+    if (del?.since === 3) topic._routeMeta({del: {clear: 3, complete: true, delseq: [{low: 2050}]}});
+    return {code: 200};
+  });
+  const sync = manager();
+  clearTimeout(sync.timer);
+  sync.current = topic;
+  await sync.metadata(topic);
+  expect(topic.findMessage(2049)._deleted).toBe(true);
+  expect(topic.findMessage(2050)._deleted).toBe(true);
+  expect(topic.deletionsSince()).toBe(4);
+  sync.close();
+});

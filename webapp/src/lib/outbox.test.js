@@ -688,3 +688,28 @@ test('a manual retry refused by a busy server is sent when the server recovers',
   await advance(box, 5000);
   expect(box.entries.size).toBe(0);
 });
+
+test.each([false, true])('manual retry queues behind an earlier draft and skips a refusal (%s)', async refuse => {
+  const {box, topic, client} = setup();
+  client._authenticated = false;
+  for (const text of 'AB') await box.enqueue(topic, {content: text}, 'offline-draft-id-' + text);
+  client._authenticated = true;
+  let seq = 0;
+  client.publishMessage = jest.fn(async pub => {
+    if (refuse && pub.content === 'A') throw {code: 400};
+    return {code: 202, params: {seq: ++seq}};
+  });
+  await box.restore(true);
+  const [a, b] = [...box.entries.values()];
+  expect(a.timer).toBeTruthy();
+  await b.draft._retry();
+  expect(sent(client)).toBe('');
+  expect(b.draft._throttled).toBe('queued');
+  await settle(box, 3000);
+  expect(sent(client)).toBe('AB');
+  if (refuse) {
+    expect(a.draft._fatal).toBe(true);
+    await a.draft._discard();
+    expect(box.entries.size).toBe(0);
+  }
+});

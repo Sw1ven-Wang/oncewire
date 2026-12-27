@@ -2976,9 +2976,16 @@ func (a *adapter) MessageGetDeleted(topic string, forUser t.Uid, opts *t.QueryOp
 	if cancel != nil {
 		defer cancel()
 	}
-	rows, err := a.db.QueryxContext(ctx, "SELECT topic,deletedfor,delid,low,hi FROM dellog WHERE topic=? AND delid BETWEEN ? AND ?"+
-		" AND (deletedFor=0 OR deletedFor=?)"+
-		" ORDER BY delid,id LIMIT ?", topic, lower, upper, store.DecodeUid(forUser), limit)
+	// The public cursor is delid, not a row ID. Find the last visible ID in
+	// the requested page, then include all its rows in the same snapshot.
+	user := store.DecodeUid(forUser)
+	rows, err := a.db.QueryxContext(ctx, `SELECT topic,deletedfor,delid,low,hi FROM dellog
+		WHERE topic=? AND (deletedfor=0 OR deletedfor=?) AND delid BETWEEN ? AND (
+			SELECT MAX(delid) FROM (
+				SELECT delid FROM dellog WHERE topic=? AND delid BETWEEN ? AND ?
+				AND (deletedfor=0 OR deletedfor=?) ORDER BY delid LIMIT ?
+			) AS page
+		) ORDER BY delid,id`, topic, user, lower, topic, lower, upper, user, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -79,3 +79,27 @@ func TestCommittedSeqWaitsForSave(t *testing.T) {
 		t.Fatal(seq, err)
 	}
 }
+
+func TestWholeDeletionPages(t *testing.T) {
+	a := messageDB(t)
+	a.SetMaxResults(1024)
+	tx := a.db.MustBegin()
+	defer tx.Rollback()
+	for i := 0; i < 1025; i++ {
+		tx.MustExec("INSERT INTO dellog(topic,deletedfor,delid,low,hi) VALUES('grpRetry',0,2,?,?)", 2*i+1, 2*i+2)
+	}
+	tx.MustExec("INSERT INTO dellog(topic,deletedfor,delid,low,hi) VALUES('grpRetry',2,2,2051,2052),('grpRetry',0,3,2050,2051),('grpRetry',0,1,2,3)")
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ since, limit, wantID, wantSize int }{{2, 1024, 2, 1025}, {1, 2, 2, 1025}, {1, 1, 1, 1}, {3, 1, 3, 1}} {
+		page, err := a.MessageGetDeleted("grpRetry", store.EncodeUid(1), &types.QueryOpt{Since: tc.since, Limit: tc.limit})
+		if err != nil || len(page) == 0 {
+			t.Fatal(err)
+		}
+		last := page[len(page)-1]
+		if last.DelId != tc.wantID || len(last.SeqIdRanges) != tc.wantSize {
+			t.Errorf("since %d limit %d: got delid=%d size=%d, want %d/%d", tc.since, tc.limit, last.DelId, len(last.SeqIdRanges), tc.wantID, tc.wantSize)
+		}
+	}
+}

@@ -1288,5 +1288,11 @@
   },
   "chat_confirm_uncertain": {
     "defaultMessage": "This message may have been delivered. Resend it to the current chat?"
+  },
+  "outbox_queued": {
+    "defaultMessage": "Waiting for earlier messages"
+  },
+  "delete_retained": {
+    "defaultMessage": "Older messages or versions outside the deletion window were kept."
   }
 }

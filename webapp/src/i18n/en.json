@@ -2316,5 +2316,17 @@
     "defaultMessage": "This message may have been delivered. Resend it to the current chat?",
     "missing": false,
     "obsolete": false
+  },
+  "outbox_queued": {
+    "translation": "Waiting for earlier messages",
+    "defaultMessage": "Waiting for earlier messages",
+    "missing": false,
+    "obsolete": false
+  },
+  "delete_retained": {
+    "translation": "Older messages or versions outside the deletion window were kept.",
+    "defaultMessage": "Older messages or versions outside the deletion window were kept.",
+    "missing": false,
+    "obsolete": false
   }
 }

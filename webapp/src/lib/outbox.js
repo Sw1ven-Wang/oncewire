@@ -125,7 +125,7 @@ export default class Outbox {
   // The others wait until this one is confirmed or left to the user.
   waiting(name) {
     return [...this.entries.values()].filter(e => e.row.topic === name && !e.removed && !e.stuck &&
-      !e.row.failed && !e.row.revoked && (e.flight || e.row.attempts <= this.retries))
+      (e.manual || e.flight || (!e.row.failed && !e.row.revoked && e.row.attempts <= this.retries)))
       .sort((a, b) => a.row.created - b.row.created);
   }
 
@@ -376,6 +376,7 @@ export default class Outbox {
     this.release(entry);
     clearTimeout(entry.timer);
     entry.timer = null;
+    entry.manual = false;
     entry.row.revoked = entry.row.failed = entry.draft._failed = entry.draft._fatal = true;
     entry.draft._retry = undefined;
     entry.topic.onData?.();
@@ -421,6 +422,7 @@ export default class Outbox {
     this.release(entry);
     clearTimeout(entry.timer);
     entry.timer = null;
+    entry.manual = false;
     row.detached = row.failed = draft._failed = draft._fatal = true;
     draft._retry = () => {
       if (!this.confirmResend || this.confirmResend(entry)) return this.run(entry, true);
@@ -534,8 +536,22 @@ export default class Outbox {
     }
     clearTimeout(entry.timer);
     entry.timer = null;
-    this.release(entry);
     entry.stuck = false;
+    // A button may expedite the head, but must not pass another message in
+    // flight or waiting for backoff. Refused/exhausted drafts stay skippable.
+    if (manual) entry.manual = true;
+    const queue = this.waiting(entry.row.topic);
+    if (queue[0] !== entry || queue.some(e => e !== entry && e.flight)) {
+      if (entry.manual) {
+        entry.draft._throttled = 'queued';
+        entry.draft._failed = entry.draft._fatal = false;
+        entry.topic.onData?.();
+      }
+      return;
+    }
+    manual = !!entry.manual;
+    entry.manual = false;
+    this.release(entry);
     // A Web Lock also covers suspended tabs. In insecure contexts use the IDB
     // claim alone, with a bounded expiry so a crashed page cannot strand a draft.
     const locks = globalThis.navigator?.locks;

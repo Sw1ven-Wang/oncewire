@@ -2316,5 +2316,17 @@
     "defaultMessage": "This message may have been delivered. Resend it to the current chat?",
     "missing": false,
     "obsolete": false
+  },
+  "outbox_queued": {
+    "translation": "正在排队，等待前面的消息",
+    "defaultMessage": "Waiting for earlier messages",
+    "missing": false,
+    "obsolete": false
+  },
+  "delete_retained": {
+    "translation": "已保留超过删除时限的原消息或较早版本。",
+    "defaultMessage": "Older messages or versions outside the deletion window were kept.",
+    "missing": false,
+    "obsolete": false
   }
 }
