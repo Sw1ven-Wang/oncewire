@@ -167,6 +167,13 @@ func TestNotificationPlans(t *testing.T) {
 					}
 					return fmt.Sprint(v)
 				}
+				switch col("table") {
+				case "notify_outbox", "notify_tasks", "q", "o":
+					locking := !strings.HasPrefix(x.query, "SELECT") || strings.Contains(x.query, "FOR UPDATE")
+					if locking && (col("type") == "ALL" || col("type") == "index" || col("key") == "-") {
+						t.Errorf("unbounded locking plan at %d rows for %s.%d", size, x.step, i)
+					}
+				}
 				t.Logf("plan %d %s.%d %s %s %s %s %s %s", size, x.step, i, strings.Fields(x.query)[0], col("table"), col("type"), col("key"), col("rows"), col("Extra"))
 			}
 			if err = rows.Err(); err != nil {

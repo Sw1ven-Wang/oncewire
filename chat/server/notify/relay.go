@@ -267,8 +267,11 @@ func (s *service) sweep(ctx context.Context) error {
 		return err
 	}
 	if len(purge) > 0 {
-		q, args, _ := sqlx.In("DELETE o FROM notify_outbox o FORCE INDEX(PRIMARY) WHERE o.msgid IN (?)", purge)
-		if _, err = tx.ExecContext(ctx, q, args...); err != nil {
+		// Even FORCE INDEX on a multi-table DELETE can scan a small table.
+		// Drive the join from the bounded list instead.
+		keys, _ := json.Marshal(purge)
+		if _, err = tx.ExecContext(ctx, `DELETE o FROM JSON_TABLE(?, '$[*]' COLUMNS(msgid INT PATH '$')) AS batch
+ STRAIGHT_JOIN notify_outbox o FORCE INDEX(PRIMARY) USING(msgid)`, keys); err != nil {
 			return err
 		}
 	}
