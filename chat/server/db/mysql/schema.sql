@@ -23,7 +23,7 @@ CREATE TABLE kvmeta(
 	INDEX kvmeta_createdat_key(createdat, `key`)
 );
 
-INSERT INTO kvmeta(`key`, `value`) VALUES("version", "118");
+INSERT INTO kvmeta(`key`, `value`) VALUES("version", "119");
 
 CREATE TABLE users(
 	id 			BIGINT NOT NULL,
@@ -160,11 +160,14 @@ CREATE TABLE messages(
 	`from` 		BIGINT NOT NULL,
 	head 		JSON,
 	content 	JSON,
+	notifyroute TINYINT NOT NULL DEFAULT 0,
 
 	PRIMARY KEY(id),
 	FOREIGN KEY(topic) REFERENCES topics(name),
 	UNIQUE INDEX messages_topic_seqid (topic, seqid)
 );
+
+SOURCE notify.sql;
 
 # Numbered publish requests. Keep entries when individual messages are deleted.
 CREATE TABLE IF NOT EXISTS msgdedup(

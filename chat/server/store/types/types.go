@@ -1220,11 +1220,16 @@ type SoftDelete struct {
 	DelId int
 }
 
+// NotificationShards is fixed for the lifetime of the Kafka topic.
+const NotificationShards = 6
+
 // Message is a stored {data} message
 type Message struct {
-	Instance  string `db:"instance" json:"-" bson:"-" rethinkdb:"-"`
-	ObjHeader `bson:",inline"`
-	DeletedAt *time.Time `json:"DeletedAt,omitempty" bson:",omitempty"`
+	NotifyRoute  uint8  `db:"notifyroute" json:"-" bson:"-" rethinkdb:"-"`
+	NotifyOnline bool   `db:"-" json:"-" bson:"-" rethinkdb:"-"`
+	Instance     string `db:"instance" json:"-" bson:"-" rethinkdb:"-"`
+	ObjHeader    `bson:",inline"`
+	DeletedAt    *time.Time `json:"DeletedAt,omitempty" bson:",omitempty"`
 
 	// ID of the hard-delete operation
 	DelId int `json:"DelId,omitempty" bson:",omitempty"`

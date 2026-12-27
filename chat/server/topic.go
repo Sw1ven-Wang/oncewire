@@ -1340,8 +1340,17 @@ func (t *Topic) checkWrite(msg *ClientComMessage, asUid types.Uid) (*ServerComMe
 
 func (t *Topic) outgoingMessage(msg *ClientComMessage, asUid types.Uid, head map[string]any, content any) (*types.Message, bool) {
 	pud := t.perUser[asUid]
+	var online bool
+	if t.cat == types.TopicCatP2P {
+		for uid, sub := range t.perUser {
+			if uid != asUid && !sub.deleted && sub.online > 0 {
+				online = true
+			}
+		}
+	}
 	return &types.Message{
-		Instance: t.instance, ObjHeader: types.ObjHeader{CreatedAt: msg.Timestamp},
+		NotifyOnline: online,
+		Instance:     t.instance, ObjHeader: types.ObjHeader{CreatedAt: msg.Timestamp},
 		SeqId: t.lastID + 1, Topic: t.name, From: asUid.String(), Head: head, Content: content,
 	}, !store.VisibleUnread() && (pud.modeGiven & pud.modeWant).IsReader()
 }
@@ -1507,7 +1516,7 @@ func (t *Topic) finishMessage(msg *ClientComMessage, asUid types.Uid, noEcho boo
 		data.SkipSid = msg.sess.sid
 	}
 
-	t.announceMessage(asUid, data, result.MarkedRead)
+	t.announceMessage(asUid, data, result.MarkedRead, outgoing.NotifyRoute)
 	t.announcedID = outgoing.SeqId
 	return true, nil
 }
@@ -1556,14 +1565,14 @@ func (t *Topic) recoverBroadcasts(through int) bool {
 			data := &ServerComMessage{Data: &MsgServerData{Instance: t.instance,
 				Topic: t.xoriginal, From: from, Timestamp: m.CreatedAt, SeqId: m.SeqId, Head: m.Head, Content: m.Content,
 			}, RcptTo: t.name, AsUser: from, Timestamp: m.CreatedAt}
-			t.announceMessage(uid, data, read)
+			t.announceMessage(uid, data, read, m.NotifyRoute)
 		}
 		t.announcedID = end
 	}
 	return true
 }
 
-func (t *Topic) announceMessage(asUid types.Uid, data *ServerComMessage, markedRead bool) {
+func (t *Topic) announceMessage(asUid types.Uid, data *ServerComMessage, markedRead bool, route uint8) {
 	// Message sent: notify offline 'R' subscrbers on 'me'.
 	t.presSubsOffline("msg", &presParams{seqID: data.Data.SeqId, actor: data.AsUser},
 		&presFilters{filterIn: types.ModeRead}, nilPresFilters, "", true)
@@ -1573,9 +1582,21 @@ func (t *Topic) announceMessage(asUid types.Uid, data *ServerComMessage, markedR
 
 	t.broadcastToSessions(data)
 
-	// sendPush will update unread message count and send push notification.
-	if pushRcpt := t.pushForData(asUid, data.Data, markedRead); pushRcpt != nil {
-		sendPush(pushRcpt)
+	// A different master may recover this message after a flag change.
+	// Keep cache deltas where used. MySQL computes visible badges on demand.
+	if route != 0 && store.VisibleUnread() {
+		return
+	}
+	if r := t.pushForData(asUid, data.Data, markedRead); r != nil {
+		if route == 0 {
+			sendPush(r)
+			return
+		}
+		for uid, to := range r.To {
+			if to.ShouldIncrementUnreadCountInCache {
+				usersUpdateUnread(uid, 1, true)
+			}
+		}
 	}
 }
 

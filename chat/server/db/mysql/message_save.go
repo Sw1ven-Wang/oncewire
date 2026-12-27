@@ -222,7 +222,7 @@ func (a *adapter) saveMessageAttempt(ctx context.Context, items []messageWrite, 
 		if w.skipped {
 			continue
 		}
-		w.Result, w.Err = writeMessage(ctx, tx, &w.saved, fids, w.userID, w.ReadBySender, w.Key, seq)
+		w.Result, w.Err = a.writeMessage(ctx, tx, &w.saved, fids, w.userID, w.ReadBySender, w.Key, seq, actual)
 		if w.Err != nil {
 			if errors.Is(w.Err, t.ErrMessageIDConflict) || w.Key.RejectNew != nil && errors.Is(w.Err, w.Key.RejectNew) {
 				continue
@@ -288,7 +288,7 @@ func (a *adapter) saveMessageAttempt(ctx context.Context, items []messageWrite, 
 
 // writeMessage runs under the topic lock. The same transaction sees keys
 // inserted by preceding items, including duplicates and conflicting retries.
-func writeMessage(ctx context.Context, tx messageTx, msg *t.Message, fids []string, userID int64, readBySender bool, key t.MessageDedupKey, seq int) (t.MessageSaveResult, error) {
+func (a *adapter) writeMessage(ctx context.Context, tx messageTx, msg *t.Message, fids []string, userID int64, readBySender bool, key t.MessageDedupKey, seq int, instance string) (t.MessageSaveResult, error) {
 	var result t.MessageSaveResult
 	if key.ID != "" {
 		record, err := lookupMessageDedup(ctx, tx, msg.Topic, userID, key.ID)
@@ -304,8 +304,14 @@ func writeMessage(ctx context.Context, tx messageTx, msg *t.Message, fids []stri
 	}
 
 	msg.SeqId = seq + 1
+	recipient := a.notificationRecipient(msg)
 	if err := insertMessage(ctx, tx, msg); err != nil {
 		return result, err
+	}
+	if msg.NotifyRoute == 1 {
+		if err := a.enqueueNotification(ctx, tx, msg, instance, userID, recipient); err != nil {
+			return result, err
+		}
 	}
 	if key.ID != "" {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO msgdedup(topic,userid,cmid,seqid,hash,createdat) VALUES(?,?,?,?,?,?)",

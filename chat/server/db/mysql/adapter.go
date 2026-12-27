@@ -37,12 +37,14 @@ type adapter struct {
 	// Single query timeout.
 	sqlTimeout time.Duration
 	// DB transaction timeout.
-	txTimeout      time.Duration
-	groupBatchSize int
+	txTimeout         time.Duration
+	groupBatchSize    int
+	admitNotification func() bool
+	notificationTTL   time.Duration
 }
 
 const (
-	adpVersion  = 118
+	adpVersion  = 119
 	adapterName = "mysql"
 
 	defaultDSN      = "root:@tcp(localhost:3306)/tinode?parseTime=true"
@@ -493,10 +495,15 @@ func (a *adapter) CreateDb(reset bool) error {
 			"`from`   BIGINT NOT NULL," +
 			`head     JSON,
 			content   JSON,
+			notifyroute TINYINT NOT NULL DEFAULT 0,
 			PRIMARY KEY(id),
 			FOREIGN KEY(topic) REFERENCES topics(name),
 			UNIQUE INDEX messages_topic_seqid(topic, seqid)
 		)`); err != nil {
+		return err
+	}
+
+	if err = createNotificationTables(tx); err != nil {
 		return err
 	}
 
@@ -880,6 +887,14 @@ func (a *adapter) UpgradeDb() error {
 		}
 	}
 
+	if a.version == 118 {
+		if err := a.upgradeNotifications(); err != nil {
+			return err
+		}
+		if err := bumpVersion(a, 119); err != nil {
+			return err
+		}
+	}
 	if a.version != adpVersion {
 		return errors.New("Failed to perform database upgrade to version " + strconv.Itoa(adpVersion) +
 			". DB is still at " + strconv.Itoa(a.version))
@@ -2878,10 +2893,13 @@ func (a *adapter) MessageSave(msg *t.Message) error {
 }
 
 func insertMessage(ctx context.Context, db sqlx.ExecerContext, msg *t.Message) error {
-	res, err := db.ExecContext(ctx,
-		"INSERT INTO messages(createdAt,updatedAt,seqid,topic,`from`,head,content) VALUES(?,?,?,?,?,?,?)",
-		msg.CreatedAt, msg.UpdatedAt, msg.SeqId, msg.Topic,
-		store.DecodeUid(t.ParseUid(msg.From)), msg.Head, common.ToJSON(msg.Content))
+	query := "INSERT INTO messages(createdAt,updatedAt,seqid,topic,`from`,head,content) VALUES(?,?,?,?,?,?,?)"
+	args := []any{msg.CreatedAt, msg.UpdatedAt, msg.SeqId, msg.Topic, store.DecodeUid(t.ParseUid(msg.From)), msg.Head, common.ToJSON(msg.Content)}
+	if msg.NotifyRoute != 0 {
+		query = "INSERT INTO messages(createdAt,updatedAt,seqid,topic,`from`,head,content,notifyroute) VALUES(?,?,?,?,?,?,?,?)"
+		args = append(args, msg.NotifyRoute)
+	}
+	res, err := db.ExecContext(ctx, query, args...)
 	if err == nil {
 		var id int64
 		id, err = res.LastInsertId()
@@ -2932,7 +2950,7 @@ func (a *adapter) MessageGetAll(topic string, forUser t.Uid, opts *t.QueryOpt) (
 
 	rows, err := a.db.QueryxContext(
 		ctx,
-		"SELECT m.createdat,m.updatedat,m.deletedat,m.delid,m.seqid,m.topic,m.`from`,m.head,m.content"+
+		"SELECT m.createdat,m.updatedat,m.deletedat,m.delid,m.seqid,m.topic,m.`from`,m.head,m.content,m.notifyroute"+
 			" FROM messages AS m LEFT JOIN dellog AS d"+
 			" ON d.topic=m.topic AND m.seqid BETWEEN d.low AND d.hi-1 AND d.deletedfor=?"+
 			" WHERE m.delid=0 AND m.topic=? "+seqIdConstraint+" AND d.deletedfor IS NULL"+

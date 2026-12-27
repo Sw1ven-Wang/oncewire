@@ -33,7 +33,7 @@ SKIP_BUILD=1 quiet scripts/lab.sh mod upgrade
 backup=$(sed -n 's/^已备份 //p' .run/drill.log)
 test "$(cat "$backup/version")" = 116
 quiet scripts/lab.sh mod verify "$backup"
-version 118 mod
+version 119 mod
 node tests/m6-upgrade-data.mjs check
 node tests/m6-upgrade-data.mjs new
 echo '4 回退并核对原版，再用空卷还原'
@@ -53,7 +53,7 @@ stamp=$(cat .run/mod.build)
 head=$(git describe --always --dirty --exclude '*')
 case "$stamp" in "im-$head"|"im-$head"-*) ;; *) echo 'FAIL 构建版本不符'; exit 1;; esac
 SKIP_BUILD=1 quiet scripts/lab.sh mod upgrade
-version 118 mod
+version 119 mod
 node tests/m6-upgrade-data.mjs check
 node tests/m6-upgrade-data.mjs new
 echo 'T14 演练完成'

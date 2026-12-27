@@ -21,7 +21,7 @@ func testSHA(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func TestChunkedUpgrade117To118(t *testing.T) {
+func TestChunkedUpgrade117To119(t *testing.T) {
 	a := messageDB(t)
 	if _, err := saveTestMessage(a, "", "preserve-me"); err != nil {
 		t.Fatal(err)
@@ -41,8 +41,8 @@ func TestChunkedUpgrade117To118(t *testing.T) {
 		if err := a.CheckDbVersion(); err != nil {
 			t.Fatalf("interrupted=%v CheckDbVersion: %v", interrupted, err)
 		}
-		if got, err := a.GetDbVersion(); err != nil || got != 118 {
-			t.Fatalf("version=%d want 118 err=%v", got, err)
+		if got, err := a.GetDbVersion(); err != nil || got != 119 {
+			t.Fatalf("version=%d want 119 err=%v", got, err)
 		}
 		var old string
 		if err := a.db.Get(&old, "SELECT JSON_UNQUOTE(content) FROM messages WHERE seqid=1"); err != nil || old != "preserve-me" {
