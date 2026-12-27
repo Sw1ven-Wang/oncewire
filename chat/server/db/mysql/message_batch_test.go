@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	ms "github.com/go-sql-driver/mysql"
 	"github.com/tinode/chat/server/store"
 	"github.com/tinode/chat/server/store/types"
 )
@@ -25,19 +24,17 @@ func TestGroupBatchConfig(t *testing.T) {
 		}
 	}
 	for _, n := range []int{0, 1, 4, 8, 16} {
-		a := &adapter{dsn: defaultDSN}
-		if err := a.configureBatch(n, 10); err != nil {
-			t.Fatal(err)
-		}
-		if a.GroupBatchSize() != max(1, n) {
-			t.Fatal(n, a.GroupBatchSize())
-		}
-		cfg, err := ms.ParseDSN(a.dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if (n > 1) != (cfg.ReadTimeout > 0 && cfg.WriteTimeout > 0) {
-			t.Fatal("driver timeout", n)
+		for _, dsn := range []string{defaultDSN, defaultDSN + "&readTimeout=25s&writeTimeout=2s"} {
+			a := &adapter{dsn: dsn}
+			if err := a.configureBatch(n, 10); err != nil {
+				t.Fatal(err)
+			}
+			if a.GroupBatchSize() != max(1, n) {
+				t.Fatal(n, a.GroupBatchSize())
+			}
+			if a.dsn != dsn {
+				t.Fatal("group batching changed the shared driver configuration", n)
+			}
 		}
 	}
 }

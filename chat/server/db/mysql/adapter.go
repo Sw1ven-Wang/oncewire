@@ -86,27 +86,10 @@ func (a *adapter) configureBatch(size, timeout int) error {
 	if size < 0 || size > 16 {
 		return errors.New("mysql: group_batch_size must be between 0 and 16")
 	}
-	a.groupBatchSize = size
-	if size <= 1 {
-		return nil
-	}
-	if timeout <= 0 {
+	if size > 1 && timeout <= 0 {
 		return errors.New("mysql: group_batch_size above 1 requires a positive sql_timeout")
 	}
-	// The driver watches contexts for queries, but not for COMMIT or
-	// ROLLBACK. Bound socket I/O too, preserving any tighter user limits.
-	cfg, err := ms.ParseDSN(a.dsn)
-	if err != nil {
-		return err
-	}
-	limit := time.Duration(timeout) * time.Second
-	if cfg.ReadTimeout <= 0 || cfg.ReadTimeout > limit {
-		cfg.ReadTimeout = limit
-	}
-	if cfg.WriteTimeout <= 0 || cfg.WriteTimeout > limit {
-		cfg.WriteTimeout = limit
-	}
-	a.dsn = cfg.FormatDSN()
+	a.groupBatchSize = size
 	return nil
 }
 

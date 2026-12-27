@@ -43,8 +43,8 @@ sequenceDiagram
 | 发送并等待确认 | [`attempt`](../../webapp/src/lib/outbox.js#L604) |
 | 服务端收包 | [`readLoop`](../../chat/server/hdl_websock.go#L46) → [`dispatchRaw`](../../chat/server/session.go#L595) → [`publish`](../../chat/server/session.go#L872) |
 | 会话协程处理 | [`handlePubBroadcast`](../../chat/server/topic.go#L1615) → [`saveAndBroadcastMessage`](../../chat/server/topic.go#L1350) |
-| 事务与去重 | [`saveMessageAttempt`](../../chat/server/db/mysql/message_save.go#L177) |
-| 事务提交点 | [提交](../../chat/server/db/mysql/message_save.go#L292 "err = tx.Commit()") |
+| 事务与去重 | [`saveMessageAttempt`](../../chat/server/db/mysql/message_save.go#L176) |
+| 事务提交点 | [提交](../../chat/server/db/mysql/message_save.go#L268 "err = tx.Commit()") |
 | 推送给在线的人 | [`broadcastToSessions`](../../chat/server/topic.go#L1832) |
 | 确认后移出待发箱 | [`remove`](../../webapp/src/lib/outbox.js#L520) |
 

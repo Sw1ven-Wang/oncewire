@@ -120,6 +120,36 @@ func TestGroupBatchLongTransaction(t *testing.T) {
 	}
 }
 
+func TestGroupBatchDiscardCancelledTransaction(t *testing.T) {
+	base := messageDB(t)
+	a := openGroupWriter(t, base.dsn, 8, 1)
+	var before, after int64
+	func() {
+		ctx, cancel := a.getContextForTx()
+		defer cancel()
+		tx, release, err := a.beginMessageTx(ctx, a.db, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err := tx.GetContext(ctx, &before, "SELECT CONNECTION_ID()"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE topics SET seqid=1 WHERE name='grpRetry'"); err != nil {
+			t.Fatal(err)
+		}
+		// Cancellation before ROLLBACK means the driver may never see it.
+		cancel()
+	}()
+	if a.db.Stats().InUse != 0 {
+		t.Fatal("connection leak")
+	}
+	if err := a.db.Get(&after, "SELECT CONNECTION_ID()"); err != nil || before == after {
+		t.Fatal("cancelled transaction returned to the pool", before, after, err)
+	}
+	checkMessageState(t, a, 0, 0, 0)
+}
+
 // Let the test server finish COMMIT, then hold back the reply until the
 // client cancels the operation. Only the test's own first connection stalls.
 type stalledCommitConn struct {

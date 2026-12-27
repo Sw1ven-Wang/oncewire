@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"time"
@@ -184,36 +183,13 @@ func (a *adapter) saveMessageAttempt(ctx context.Context, items []messageWrite, 
 		}
 	}
 	msg := items[0].Message
-	opts := &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 	m := publishstats.Active.Load()
 	var start time.Time
-	var tx *sqlx.Tx
-	var err error
-	if m == nil {
-		tx, err = a.db.BeginTxx(ctx, opts)
-	} else {
-		// BeginTxx on DB normally combines pool checkout and BEGIN.
-		start = time.Now()
-		conn, acquireErr := a.db.Connx(ctx)
-		m.Conn.Observe(time.Since(start).Seconds())
-		if acquireErr != nil {
-			return acquireErr
-		}
-		start = time.Now()
-		tx, err = conn.BeginTxx(ctx, opts)
-		if errors.Is(err, driver.ErrBadConn) {
-			// Let the pool retry a broken connection as DB.BeginTx would.
-			conn.Close()
-			tx, err = a.db.BeginTxx(ctx, opts)
-		} else {
-			defer conn.Close()
-		}
-		m.Begin.Observe(time.Since(start).Seconds())
-	}
+	tx, release, err := a.beginMessageTx(ctx, a.db, m)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer release()
 
 	var seq int
 	var state t.ObjState
@@ -312,7 +288,7 @@ func (a *adapter) saveMessageAttempt(ctx context.Context, items []messageWrite, 
 
 // writeMessage runs under the topic lock. The same transaction sees keys
 // inserted by preceding items, including duplicates and conflicting retries.
-func writeMessage(ctx context.Context, tx *sqlx.Tx, msg *t.Message, fids []string, userID int64, readBySender bool, key t.MessageDedupKey, seq int) (t.MessageSaveResult, error) {
+func writeMessage(ctx context.Context, tx messageTx, msg *t.Message, fids []string, userID int64, readBySender bool, key t.MessageDedupKey, seq int) (t.MessageSaveResult, error) {
 	var result t.MessageSaveResult
 	if key.ID != "" {
 		record, err := lookupMessageDedup(ctx, tx, msg.Topic, userID, key.ID)
@@ -398,18 +374,18 @@ func (a *adapter) verifyMessageWrites(items []messageWrite, commitErr error) {
 	fail := func(err error) {
 		failWrites(items, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err))
 	}
-	db, err := sql.Open("mysql", a.dsn)
+	db, err := sqlx.Open("mysql", a.dsn)
 	if err != nil {
 		fail(err)
 		return
 	}
 	defer db.Close()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	tx, release, err := a.beginMessageTx(ctx, db, nil)
 	if err != nil {
 		fail(err)
 		return
 	}
-	defer tx.Rollback()
+	defer release()
 	var seq int
 	var actual string
 	msg := items[0].Message
@@ -433,7 +409,7 @@ func (a *adapter) verifyMessageWrites(items []messageWrite, commitErr error) {
 	}
 }
 
-func verifyWrittenMessage(ctx context.Context, tx *sql.Tx, msg *t.Message, userID int64, key t.MessageDedupKey, result t.MessageSaveResult, commitErr error) (t.MessageSaveResult, error) {
+func verifyWrittenMessage(ctx context.Context, tx messageQueryer, msg *t.Message, userID int64, key t.MessageDedupKey, result t.MessageSaveResult, commitErr error) (t.MessageSaveResult, error) {
 	if err := verifyMessageFault(key.ID); err != nil {
 		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
 	}
