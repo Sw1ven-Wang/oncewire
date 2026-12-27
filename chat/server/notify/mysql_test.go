@@ -204,3 +204,16 @@ func TestTaskAdmissionAndBadInput(t *testing.T) {
 		t.Fatal("partial plan", n, err)
 	}
 }
+
+func TestExpiryKeepsPriorFailure(t *testing.T) {
+	s := testService(t)
+	s.db.MustExec("INSERT INTO notify_tasks(msgid,userid,device,state,due,finishedat) VALUES(1,1,'a','failed',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)),(1,2,'b','retry',UTC_TIMESTAMP(3),NULL)")
+	s.db.MustExec("UPDATE notify_outbox SET expiresat=UTC_TIMESTAMP(3)")
+	if err := s.sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.Get(&n, "SELECT COUNT(*) FROM notify_outbox o JOIN notify_tasks q USING(msgid) WHERE o.purgeat>UTC_TIMESTAMP(3)+INTERVAL 23 HOUR AND (q.state='failed' OR q.reason='expired')"); err != nil || n != 2 {
+		t.Fatal("failure lost at expiry", n, err)
+	}
+}
