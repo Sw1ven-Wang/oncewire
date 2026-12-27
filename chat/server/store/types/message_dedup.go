@@ -33,3 +33,13 @@ type MessageSaveResult struct {
 	CreatedAt  time.Time
 	MarkedRead bool
 }
+
+// MessageWrite is one numbered group publish. The adapter fills in Result
+// and Err independently for every entry before control returns to the topic.
+type MessageWrite struct {
+	Message      *Message
+	Key          MessageDedupKey
+	ReadBySender bool
+	Result       MessageSaveResult
+	Err          error
+}

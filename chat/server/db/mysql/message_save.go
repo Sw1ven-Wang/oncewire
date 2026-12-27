@@ -59,48 +59,129 @@ func lookupMessageDedup(ctx context.Context, db messageQueryer, topic string, us
 	return record, err
 }
 
-// MessageSaveTransactional allocates the sequence and writes the entire message
-// on one connection. Only the caller that inserted the message may fan it out.
+// MessageSaveTransactional uses the same transaction and per-message writes
+// as a group batch. Attachments and unnumbered messages are singletons.
 func (a *adapter) MessageSaveTransactional(msg *t.Message, fids []string, readBySender bool, key t.MessageDedupKey) (t.MessageSaveResult, error) {
-	msg.InitTimes()
-	userID := store.DecodeUid(t.ParseUid(msg.From))
-	var lastErr error
-	const maxAttempts = 3
-	for range maxAttempts {
-		saved := *msg
-		result, err := a.saveMessageAttempt(&saved, fids, userID, readBySender, key)
-		if err == nil {
-			if !result.Duplicate {
-				*msg = saved
-				result.Seq, result.CreatedAt = saved.SeqId, saved.CreatedAt
+	w := t.MessageWrite{Message: msg, Key: key, ReadBySender: readBySender}
+	a.saveMessages([]messageWrite{{MessageWrite: &w}}, fids)
+	return w.Result, w.Err
+}
+
+type messageWrite struct {
+	*t.MessageWrite
+	saved   t.Message // tentative ID and sequence, private to the attempt
+	userID  int64
+	skipped bool // a specific row caused rollback; retry only its peers
+}
+
+// MessageSaveBatch writes already authorized, numbered text from one group.
+func (a *adapter) MessageSaveBatch(messages []t.MessageWrite) {
+	items := make([]messageWrite, len(messages))
+	for i := range messages {
+		w := &messages[i]
+		if len(messages) > 16 || w.Message == nil || w.Message.Topic != messages[0].Message.Topic || w.Message.Instance != messages[0].Message.Instance || w.Key.ID == "" {
+			for j := range messages {
+				messages[j].Result, messages[j].Err = t.MessageSaveResult{}, t.ErrMalformed
 			}
-			return result, nil
+			return
 		}
-		var myErr *ms.MySQLError
-		if !errors.As(err, &myErr) || (myErr.Number != 1062 && myErr.Number != 1205 && myErr.Number != 1213) {
-			return t.MessageSaveResult{}, err
-		}
-		// The next transaction rechecks the committed key once it owns the topic lock.
-		lastErr = err
+		items[i].MessageWrite = w
 	}
-	if key.ID != "" && msg.Instance == "" {
-		ctx, cancel := a.getContext()
+	if len(items) > 0 {
+		a.saveMessages(items, nil)
+	}
+}
+
+var errIsolatedRow = errors.New("retry without rejected row")
+
+func (a *adapter) saveMessages(items []messageWrite, fids []string) {
+	for i := range items {
+		w := &items[i]
+		w.Message.InitTimes()
+		w.userID = store.DecodeUid(t.ParseUid(w.Message.From))
+	}
+	// All attempts, including retries after an isolated row error, share the
+	// batch deadline. A connection failure never turns into N single writes.
+	var ctx context.Context
+	if len(items) > 1 {
+		var cancel context.CancelFunc
+		ctx, cancel = a.getContextForTx()
 		if cancel != nil {
 			defer cancel()
 		}
-		if record, err := lookupMessageDedup(ctx, a.db, msg.Topic, userID, key.ID); err == nil {
-			return record.duplicate(key)
+	}
+	var err error
+	for attempts := 0; ; {
+		for i := range items {
+			w := &items[i]
+			if !w.skipped {
+				w.saved = *w.Message
+				w.Result, w.Err = t.MessageSaveResult{}, nil
+			}
+		}
+		err = a.saveMessageAttempt(ctx, items, fids)
+		if err == nil {
+			for i := range items {
+				w := &items[i]
+				if w.Err == nil && !w.Result.Duplicate {
+					*w.Message = w.saved
+					w.Result.Seq, w.Result.CreatedAt = w.saved.SeqId, w.saved.CreatedAt
+				}
+			}
+			return
+		}
+		if err == errIsolatedRow {
+			continue
+		}
+		var myErr *ms.MySQLError
+		if !errors.As(err, &myErr) || (myErr.Number != 1062 && myErr.Number != 1205 && myErr.Number != 1213) {
+			break
+		}
+		attempts++
+		if attempts >= 3 {
+			// Preserve the legacy last lookup for a single numbered write.
+			w := &items[0]
+			if len(items) == 1 && w.Key.ID != "" && w.Message.Instance == "" {
+				lookupCtx, stop := a.getContext()
+				if stop != nil {
+					defer stop()
+				}
+				if record, e := lookupMessageDedup(lookupCtx, a.db, w.Message.Topic, w.userID, w.Key.ID); e == nil {
+					w.Result, w.Err = record.duplicate(w.Key)
+					return
+				}
+			}
+			break
 		}
 	}
-	return t.MessageSaveResult{}, lastErr
+	failWrites(items, err)
 }
 
-func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64, readBySender bool, key t.MessageDedupKey) (t.MessageSaveResult, error) {
-	var result t.MessageSaveResult
-	ctx, cancel := a.getContextForTx()
-	if cancel != nil {
-		defer cancel()
+func failWrites(items []messageWrite, err error) {
+	for i := range items {
+		if !items[i].skipped {
+			items[i].Result, items[i].Err = t.MessageSaveResult{}, err
+		}
 	}
+}
+
+// Only definite row-local errors may exclude one item and replay the rest.
+func (w *messageWrite) isolate(err error) error {
+	w.skipped = true
+	w.Result, w.Err = t.MessageSaveResult{}, err
+	return errIsolatedRow
+}
+
+func (a *adapter) saveMessageAttempt(ctx context.Context, items []messageWrite, fids []string) error {
+	if ctx == nil {
+		// Keep the original per-attempt timeout for the single-message path.
+		var cancel context.CancelFunc
+		ctx, cancel = a.getContextForTx()
+		if cancel != nil {
+			defer cancel()
+		}
+	}
+	msg := items[0].Message
 	opts := &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 	m := publishstats.Active.Load()
 	var start time.Time
@@ -114,7 +195,7 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 		conn, acquireErr := a.db.Connx(ctx)
 		m.Conn.Observe(time.Since(start).Seconds())
 		if acquireErr != nil {
-			return result, acquireErr
+			return acquireErr
 		}
 		start = time.Now()
 		tx, err = conn.BeginTxx(ctx, opts)
@@ -128,7 +209,7 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 		m.Begin.Observe(time.Since(start).Seconds())
 	}
 	if err != nil {
-		return result, err
+		return err
 	}
 	defer tx.Rollback()
 
@@ -145,16 +226,88 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return result, t.ErrNotFound
+			return t.ErrNotFound
 		}
-		return result, err
+		return err
 	}
 	if msg.Instance != "" && msg.Instance != actual {
-		return result, t.ErrChatInstance
+		return t.ErrChatInstance
 	}
 	if state == t.StateDeleted {
-		return result, t.ErrNotFound
+		return t.ErrNotFound
 	}
+
+	var last *t.Message
+	for i := range items {
+		w := &items[i]
+		if w.skipped {
+			continue
+		}
+		w.Result, w.Err = writeMessage(ctx, tx, &w.saved, fids, w.userID, w.ReadBySender, w.Key, seq)
+		if w.Err != nil {
+			if errors.Is(w.Err, t.ErrMessageIDConflict) || w.Key.RejectNew != nil && errors.Is(w.Err, w.Key.RejectNew) {
+				continue
+			}
+			var dbErr *ms.MySQLError
+			if len(items) > 1 && errors.As(w.Err, &dbErr) {
+				switch dbErr.Number {
+				case 1048, 1366, 1406, 1452: // null, invalid or overlong data, missing FK
+					return w.isolate(w.Err)
+				}
+			}
+			return w.Err
+		}
+		if !w.Result.Duplicate {
+			seq = w.saved.SeqId
+			last = &w.saved
+		}
+	}
+	if last == nil {
+		return nil
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE topics SET seqid=?,touchedat=? WHERE name=?", last.SeqId, last.CreatedAt, last.Topic); err != nil {
+		return err
+	}
+	for i := range items {
+		w := &items[i]
+		if w.Err == nil && !w.Result.Duplicate {
+			if err = beforeMessageCommit(w.Key.ID); err != nil {
+				if len(items) > 1 {
+					return w.isolate(err)
+				}
+				return err
+			}
+		}
+	}
+	if m != nil {
+		m.Write.Observe(time.Since(start).Seconds())
+		start = time.Now()
+	}
+	err = tx.Commit()
+	if m != nil {
+		m.Commit.Observe(time.Since(start).Seconds())
+	}
+	if err == nil {
+		for i := range items {
+			w := &items[i]
+			if w.Err == nil && !w.Result.Duplicate {
+				if err = afterMessageCommit(w.Key.ID); err != nil {
+					break
+				}
+			}
+		}
+	}
+	if err != nil {
+		// Never resubmit an ambiguous commit as a transient write failure.
+		a.verifyMessageWrites(items, err)
+	}
+	return nil
+}
+
+// writeMessage runs under the topic lock. The same transaction sees keys
+// inserted by preceding items, including duplicates and conflicting retries.
+func writeMessage(ctx context.Context, tx *sqlx.Tx, msg *t.Message, fids []string, userID int64, readBySender bool, key t.MessageDedupKey, seq int) (t.MessageSaveResult, error) {
+	var result t.MessageSaveResult
 	if key.ID != "" {
 		record, err := lookupMessageDedup(ctx, tx, msg.Topic, userID, key.ID)
 		if err == nil {
@@ -177,9 +330,6 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 			msg.Topic, userID, key.ID, msg.SeqId, key.Hash[:], msg.CreatedAt); err != nil {
 			return result, err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE topics SET seqid=?,touchedat=? WHERE name=?", msg.SeqId, msg.CreatedAt, msg.Topic); err != nil {
-		return result, err
 	}
 	if len(fids) > 0 {
 		seen := make(map[string]bool, len(fids))
@@ -223,63 +373,67 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 		}
 		result.MarkedRead = true
 	}
-	if err := beforeMessageCommit(key.ID); err != nil {
-		return result, err
-	}
-	if m != nil {
-		m.Write.Observe(time.Since(start).Seconds())
-		start = time.Now()
-	}
-	err = tx.Commit()
-	if m != nil {
-		m.Commit.Observe(time.Since(start).Seconds())
-	}
-	if err == nil {
-		err = afterMessageCommit(key.ID)
-	}
-	if err != nil {
-		return a.verifyMessageCommit(msg, userID, key, result, err)
-	}
 	return result, nil
 }
 
 func (a *adapter) verifyMessageCommit(msg *t.Message, userID int64, key t.MessageDedupKey, result t.MessageSaveResult, commitErr error) (t.MessageSaveResult, error) {
-	if err := verifyMessageFault(key.ID); err != nil {
-		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
-	}
+	w := t.MessageWrite{Message: msg, Key: key, Result: result}
+	a.verifyMessageWrites([]messageWrite{{MessageWrite: &w, saved: *msg, userID: userID}}, commitErr)
+	return w.Result, w.Err
+}
+
+// One fresh connection, one topic lock and one deadline for the entire
+// verification. In particular an intra-batch duplicate is still tentative.
+func (a *adapter) verifyMessageWrites(items []messageWrite, commitErr error) {
 	ctx, cancel := a.getContext()
 	if cancel != nil {
 		defer cancel()
 	}
-	// An empty pool forces a new physical connection for commit verification.
+	fail := func(err error) {
+		failWrites(items, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err))
+	}
 	db, err := sql.Open("mysql", a.dsn)
 	if err != nil {
-		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
+		fail(err)
+		return
 	}
 	defer db.Close()
-
-	// Wait for the original transaction to commit or roll back before looking
-	// up its message. A consistent read alone can miss a pending commit.
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
+		fail(err)
+		return
 	}
 	defer tx.Rollback()
 	var seq int
 	var actual string
+	msg := items[0].Message
 	if err := tx.QueryRowContext(ctx, "SELECT seqid,"+chatInstance+" FROM topics t WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq, &actual); err != nil {
-		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
+		fail(err)
+		return
 	}
-
 	if msg.Instance != "" && msg.Instance != actual {
-		return t.MessageSaveResult{}, t.ErrChatInstance
+		failWrites(items, t.ErrChatInstance)
+		return
+	}
+	for i := range items {
+		w := &items[i]
+		if w.skipped {
+			continue
+		}
+		w.Result, w.Err = verifyWrittenMessage(ctx, tx, &w.saved, w.userID, w.Key, w.Result, commitErr)
+	}
+}
+
+func verifyWrittenMessage(ctx context.Context, tx *sql.Tx, msg *t.Message, userID int64, key t.MessageDedupKey, result t.MessageSaveResult, commitErr error) (t.MessageSaveResult, error) {
+	if err := verifyMessageFault(key.ID); err != nil {
+		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
 	}
 	if key.ID != "" {
 		record, err := lookupMessageDedup(ctx, tx, msg.Topic, userID, key.ID)
 		if err == nil {
 			// The auto-increment ID remains on message tombstones. An identical
 			// competing publish may have the same sequence but a different row ID.
-			if record.rowID == int64(msg.Uid()) && record.Seq == msg.SeqId && bytes.Equal(record.hash, key.Hash[:]) {
+			if !result.Duplicate && record.rowID != 0 && record.rowID == int64(msg.Uid()) && record.Seq == msg.SeqId && bytes.Equal(record.hash, key.Hash[:]) {
 				return result, nil
 			}
 			return record.duplicate(key)

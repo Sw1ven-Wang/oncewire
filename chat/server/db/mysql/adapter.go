@@ -37,7 +37,8 @@ type adapter struct {
 	// Single query timeout.
 	sqlTimeout time.Duration
 	// DB transaction timeout.
-	txTimeout time.Duration
+	txTimeout      time.Duration
+	groupBatchSize int
 }
 
 const (
@@ -75,7 +76,38 @@ type configType struct {
 
 	// DB request timeout (in seconds).
 	// If 0 (or negative), no timeout is applied.
-	SqlTimeout int `json:"sql_timeout,omitempty"`
+	SqlTimeout     int `json:"sql_timeout,omitempty"`
+	GroupBatchSize int `json:"group_batch_size,omitempty"`
+}
+
+func (a *adapter) GroupBatchSize() int { return max(1, a.groupBatchSize) }
+
+func (a *adapter) configureBatch(size, timeout int) error {
+	if size < 0 || size > 16 {
+		return errors.New("mysql: group_batch_size must be between 0 and 16")
+	}
+	a.groupBatchSize = size
+	if size <= 1 {
+		return nil
+	}
+	if timeout <= 0 {
+		return errors.New("mysql: group_batch_size above 1 requires a positive sql_timeout")
+	}
+	// The driver watches contexts for queries, but not for COMMIT or
+	// ROLLBACK. Bound socket I/O too, preserving any tighter user limits.
+	cfg, err := ms.ParseDSN(a.dsn)
+	if err != nil {
+		return err
+	}
+	limit := time.Duration(timeout) * time.Second
+	if cfg.ReadTimeout <= 0 || cfg.ReadTimeout > limit {
+		cfg.ReadTimeout = limit
+	}
+	if cfg.WriteTimeout <= 0 || cfg.WriteTimeout > limit {
+		cfg.WriteTimeout = limit
+	}
+	a.dsn = cfg.FormatDSN()
+	return nil
 }
 
 func (a *adapter) getContext() (context.Context, context.CancelFunc) {
@@ -136,6 +168,9 @@ func (a *adapter) Open(jsonconfig json.RawMessage) error {
 
 	if a.dbName == "" {
 		a.dbName = defaultDatabase
+	}
+	if err := a.configureBatch(config.GroupBatchSize, config.SqlTimeout); err != nil {
+		return err
 	}
 
 	if a.maxResults <= 0 {
