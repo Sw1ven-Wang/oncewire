@@ -30,6 +30,7 @@ class Case(NamedTuple):
 def cases(mode):
     if mode == "quick":
         yield Case("quick")
+        yield Case("quick", limit=8)
         return
     if mode == "compare":
         # 轮换各档的先后位置。同一组 120 个账号和五个群一直复用。

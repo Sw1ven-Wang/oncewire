@@ -4,6 +4,11 @@ from hot_group import cases, parse_metrics, check_counts
 
 
 class HotGroupTest(unittest.TestCase):
+    def test_quick(self):
+        plan = list(cases("quick"))
+        self.assertEqual([p.limit for p in plan], [1, 8])
+        self.assertEqual(plan[0]._replace(limit=8), plan[1])
+
     def test_controls(self):
         plan = list(cases("diagnose"))
         self.assertEqual([p.members for p in plan if p.senders == 25], [25, 50, 100])
