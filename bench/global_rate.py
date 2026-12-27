@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""独立三节点项目。quick 跑同账号对照，faults 加故障和浏览器，perf 交替压测。"""
+"""独立三节点项目。quick 跑同账号对照，faults 加故障和浏览器，perf 交替压测，tail 轮换 AOF。"""
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
@@ -39,11 +39,12 @@ def ticks(pid):
     return int(stat[11]) + int(stat[12])
 
 
-def measure(command, services, work):
+def measure(command, services, work, *, pressure=False):
     # /proc 的 VmHWM 记录主进程峰值。CPU 以一个逻辑核为 100%，每半秒采一次。
     pids = dict(zip(services, read("docker", "inspect", "-f", "{{.State.Pid}}",
                                   *map(box, services)).splitlines()))
     peaks, cpu, peak_cpu = Counter(), Counter(), Counter()
+    io, psi = [], Path("/proc/pressure/io")
     with tempfile.TemporaryFile(dir=work) as output:
         with subprocess.Popen(command, stdout=output) as p:
             pids["client"] = p.pid
@@ -59,6 +60,10 @@ def measure(command, services, work):
                         cpu["client"] = usage.ru_utime + usage.ru_stime
                         break
                     when = time.monotonic()
+                    if pressure and psi.exists():
+                        # Host-wide IO pressure. Keep wall time to align with the planned sends.
+                        totals = re.findall(r"total=(\d+)", psi.read_text())
+                        io.append([time.time_ns()//1000000, *map(int, totals)])
                     for name, pid in pids.items():
                         try:
                             current = ticks(pid)
@@ -90,6 +95,8 @@ def measure(command, services, work):
     row.update(elapsed_s=round(elapsed, 3), peak_rss_kib=dict(peaks),
                cpu_pct={k: round(100 * v / elapsed, 2) for k, v in cpu.items()},
                peak_cpu_pct={k: round(v, 2) for k, v in peak_cpu.items()})
+    if pressure:
+        row["host_io_pressure"] = io
     return row
 
 
@@ -113,7 +120,45 @@ def counters(bodies):
     return dict(counters=counts, redis_buckets=buckets, redis_ms_upper={"P95": upper(.95), "P99": upper(.99)})
 
 
-def benchmark(work, services, rate, groups, shared):
+def redis_command(*args):
+    env = dict(os.environ, REDISCLI_AUTH=os.environ["ONCEWIRE_RATE_REDIS_PASSWORD"])
+    return subprocess.check_output(["docker", "exec", "-e", "REDISCLI_AUTH", box("redis"),
+                                    "redis-cli", "--raw", *args], env=env, text=True).strip()
+
+
+def persistence():
+    fields = ("aof_enabled", "aof_current_size", "aof_delayed_fsync", "aof_rewrites",
+              "aof_rewrite_scheduled", "aof_rewrite_in_progress")
+    return {k: int(v) for k, _, v in (line.partition(":") for line in
+            redis_command("INFO", "persistence").splitlines()) if k in fields}
+
+
+def storage(variant):
+    # Only the disposable project's Redis is changed. Never rewrite its config.
+    mysql = read("docker", "exec", box("db"), "bash", "-ec",
+                 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot -BN -e '
+                 '"SELECT @@innodb_flush_log_at_trx_commit,@@sync_binlog,@@log_bin"')
+    state = dict(zip(("flush_at_commit", "sync_binlog", "log_bin"), map(int, mysql.split())))
+    if variant == "local":
+        return state
+    enabled = variant == "aof"
+    if redis_command("CONFIG", "SET", "appendonly", "yes" if enabled else "no") != "OK":
+        raise RuntimeError("无法设置实验用 Redis 的 AOF")
+    for _ in range(100):
+        before = persistence()
+        if before["aof_enabled"] == enabled and not (before["aof_rewrite_in_progress"]
+                                                     or before["aof_rewrite_scheduled"]):
+            break
+        time.sleep(.1)
+    else:
+        raise RuntimeError("等待 AOF 状态超时")
+    state.update(before=before, appendfsync=redis_command("CONFIG", "GET", "appendfsync").splitlines()[-1],
+                 same_device=read("docker", "exec", box("redis"), "stat", "-c", "%d", "/data") ==
+                             read("docker", "exec", box("db"), "stat", "-c", "%d", "/var/lib/mysql"))
+    return state
+
+
+def benchmark(work, services, rate, groups, shared, variant=None):
     # 100 个账号保持不变。热门群和互不重叠的 20 个群各记自己的实例及末序号。
     cohort = work / f"group-{groups}.json"
     if not cohort.exists() and (work / "group-20.json").exists():
@@ -125,15 +170,26 @@ def benchmark(work, services, rate, groups, shared):
             "-warm", "10s", "-time", "30s", "-label", "global-rate"]
     if groups != 1:
         args.append("-separate")
-    row = measure([work / "bench", "-url", urls, "-cohort", cohort, "-db", box("db"), *args], services, work)
+    if variant:
+        state = storage(variant)
+        args.extend(["-ack-tail", "20"])
+    row = measure([work / "bench", "-url", urls, "-cohort", cohort, "-db", box("db"), *args],
+                  services, work, pressure=bool(variant))
+    if variant:
+        if shared:
+            state["after"] = persistence()
+        row.update(variant=variant, storage=state)
     if row.get("issues"):
         return dict(row, client_args=shlex.join(args))
     bodies = [read("docker", "exec", box(node), "wget", "-qO-", "http://127.0.0.1:6061/metrics")
               for node in NODES]
     row.update(parse_metrics(*bodies), **counters(bodies), client_args=shlex.join(args),
-               group_batch_size=8, publish_metrics=False)
+               group_batch_size=8, publish_metrics=bool(variant))
     counts = row["counters"]
     row["issues"] = check_counts(row)
+    if variant and (sum(b["N"] for b in row["ack_by_second_ms"].values()) != row["codes"].get("202", 0)
+                    or len(row["slowest_us"]) != 20):
+        row["issues"].append("ack_tail")
     if sum(v for k, v in counts.items() if k.startswith("rate_unavailable_total")):
         row["issues"].append("rate_unavailable")
     if row["redis_buckets"]["+Inf"] != (sum(row["codes_total"].values()) if shared else 0):
@@ -148,7 +204,13 @@ FAULTS = ("quota", "short", "pause", "restart", "mixed", "browser", "memory", "e
 
 
 def cases(mode):
-    if mode == "perf":
+    if mode == "tail":
+        # Six permutations. Each mode appears twice in each position.
+        choices = ("local", "aof", "noaof")
+        for n, order in enumerate(("012", "120", "201", "021", "210", "102"), 1):
+            for k in order:
+                yield k != "0", n, 1, 200, choices[int(k)]
+    elif mode == "perf":
         for groups, rate in ((20, 80), (20, 400), (1, 200)):
             for n in range(1, 4):
                 for shared in (False, True):
@@ -163,7 +225,7 @@ def cases(mode):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("mode", choices=("quick", "faults", "perf"), nargs="?", default="quick")
+    cli.add_argument("mode", choices=("quick", "faults", "perf", "tail"), nargs="?", default="quick")
     cli.add_argument("--port", type=int, default=6540)
     cli.add_argument("--only", action="append", choices=FAULTS)
     args = cli.parse_args()
@@ -195,7 +257,7 @@ def main():
     print(build, out, flush=True)
     with tempfile.TemporaryDirectory(dir=".run") as temp:
         work = Path(temp).resolve()
-        if args.mode == "perf":
+        if args.mode in ("perf", "tail"):
             run("go", "-C", "bench", "build", "-o", work / "bench", ".")
         if args.mode == "faults" and (not args.only or "browser" in args.only):
             run("npm", "--prefix", "tests", "ci", "--no-audit", "--no-fund")
@@ -217,8 +279,8 @@ def main():
                     raise RuntimeError("限流配置未生效")
                 services = ["db", "gateway", *NODES] + (["redis"] if shared else [])
                 begin = now()
-                if case == "perf":
-                    row = benchmark(work, services, rate, groups, shared)
+                if args.mode in ("perf", "tail"):
+                    row = benchmark(work, services, rate, groups, shared, case if args.mode == "tail" else None)
                 else:
                     row = measure(["node", "tests/global-rate.mjs", case], services, work)
                 row.update(build=build, round=n, mode="redis" if shared else "local", case=case,
