@@ -14,6 +14,7 @@ import (
 
 	ms "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -99,6 +100,11 @@ func TestNotificationPlans(t *testing.T) {
 		ids = append(ids, int64(i))
 		record, _ := json.Marshal(event{ID: int64(i), Instance: "a", Seq: i})
 		records = append(records, &kgo.Record{Key: []byte("a"), Value: record})
+	}
+	r.step = "head"
+	s.claimTime = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "head"})
+	if _, err := s.head(ctx, l, 0); err != nil {
+		t.Fatal(err)
 	}
 	r.step = "mark"
 	if err = s.mark(ctx, l, ids); err != nil {
