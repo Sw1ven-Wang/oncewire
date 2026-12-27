@@ -1,6 +1,7 @@
 // Run only in the disposable project started by bench/global_rate.py.
 import assert from 'node:assert/strict';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {Client, CMID, cmid, compose, group, metrics, quantile, signup, sleep, sql, until} from './lib/tn.mjs';
@@ -163,6 +164,70 @@ async function quota() {
     other: audit(otherBefore, calm), together: reconcile(start, [...requests, ...retried, ...busy, ...calm])};
   result.tick_ms = 20;
   result.disconnected = clients.filter(c => c.closed).length;
+}
+
+// Keep sending while redis-cli runs. The interval from OK to PONG measures
+// the observed stall independently of the requested CLIENT PAUSE duration.
+async function stall(start, offset, duration) {
+  await sleep(Math.max(0, start + offset - performance.now()));
+  const cli = spawn('docker', ['exec', '-i', '-e', 'REDISCLI_AUTH', redisBox,
+    'redis-cli', '--raw'], {env: {...process.env, REDISCLI_AUTH: ONCEWIRE_RATE_REDIS_PASSWORD}});
+  const done = once(cli, 'close');
+  let lines = '', began, ended;
+  cli.stdout.on('data', part => {
+    lines += part;
+    if (lines.includes('OK\n')) began ??= performance.now();
+    if (lines.includes('PONG\n')) ended ??= performance.now();
+  });
+  cli.stdin.end(`CLIENT PAUSE ${duration} ALL\nPING\n`);
+  assert.equal((await done)[0], 0);
+  assert.equal(lines.trim(), 'OK\nPONG');
+  return {offset_ms: ms(began-start), observed_ms: ms(ended-began)};
+}
+
+async function short() {
+  const users = await Promise.all(range(60).map(client));
+  const topics = await Promise.all(users.map(c => group(c, [])));
+  const last = new Map(topics.map(t => [t, 0]));
+  result.load = {accounts: users.length, groups: topics.length, rate: 200, interval_ms: 1300};
+  result.runs = [];
+  // 300 ms is a positive control for a sustained outage.
+  for (const duration of [0, 60, 100, 200, 300]) {
+    const before = metrics('cluster'), start = performance.now() + 100;
+    const row = {requested_ms: duration, begin: now()};
+    result.runs.push(row);
+    const stalls = duration ? range(4).map(i => stall(start, 600 + i*1300, duration)) : [];
+    const jobs = [];
+    for (const i of range(1201)) {
+      await sleep(Math.max(0, start + i*5 - performance.now()));
+      const j = i % users.length;
+      jobs.push(send(message(users[j], topics[j])));
+    }
+    const requests = await Promise.all(jobs);
+    row.stalls = await Promise.all(stalls);
+    row.stop = now();
+    row.reconciliation = reconcile(before, requests);
+    row.refused_ms = requests.filter(r => r.code !== 202).map(r => ms(r.start-start));
+    assert.ok(requests.every(r => r.code === 202 || r.reason === 'rate_unavailable'));
+    if (!duration) assert.equal(row.refused_ms.length, 0);
+    // One query per interval, with an independent sequence cursor per topic.
+    const filter = topics.map(t => `(m.topic='${t}' AND m.seqid>${last.get(t)})`).join(' OR ');
+    const expected = new Map(requests.filter(r => r.code === 202).map(r => [r.m.id, r]));
+    const saved = sql(`SELECT m.topic,m.seqid,d.cmid,SHA2(JSON_UNQUOTE(m.content),256),SUBSTRING_INDEX(a.uname,':',-1)
+      FROM messages m JOIN auth a ON a.userid=m.\`from\` AND a.scheme='basic'
+      JOIN msgdedup d ON d.userid=a.userid AND d.topic=m.topic AND d.seqid=m.seqid
+        AND d.cmid=JSON_UNQUOTE(JSON_EXTRACT(m.head,'$."x-im-cmid"'))
+      WHERE ${filter} ORDER BY m.topic,m.seqid`).split('\n').filter(Boolean);
+    for (const line of saved) {
+      const [t, seq, id, hash, login] = line.split('\t'), r = expected.get(id);
+      assert.ok(r && r.m.topic === t && +seq === r.seq && +seq === last.get(t)+1 &&
+        r.m.sender.secret.split(':')[0] === login && digest(r.m.body) === hash);
+      last.set(t, +seq);
+      expected.delete(id);
+    }
+    assert.equal(expected.size, 0);
+    row.checked = saved.length;
+  }
 }
 
 async function pause() {
@@ -495,7 +560,7 @@ async function browser() {
   }
 }
 
-const tests = {quota, pause, restart, mixed, browser, memory, errors};
+const tests = {quota, short, pause, restart, mixed, browser, memory, errors};
 const which = process.argv[2];
 try {
   for (const n of nodes) assert.equal((await (await fetch(base(n)+'/build-id.txt')).text()).trim(), EXPECTED_BUILD);

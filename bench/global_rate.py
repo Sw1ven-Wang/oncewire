@@ -144,6 +144,9 @@ def benchmark(work, services, rate, groups, shared):
     return row
 
 
+FAULTS = ("quota", "short", "pause", "restart", "mixed", "browser", "memory", "errors")
+
+
 def cases(mode):
     if mode == "perf":
         for groups, rate in ((20, 80), (20, 400), (1, 200)):
@@ -154,7 +157,7 @@ def cases(mode):
         yield False, 1, 0, 0, "quota"
         yield True, 1, 0, 0, "quota"
         if mode == "faults":
-            for case in ("pause", "restart", "mixed", "browser", "memory", "errors"):
+            for case in FAULTS[1:]:
                 yield True, 1, 0, 0, case
 
 
@@ -162,7 +165,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("mode", choices=("quick", "faults", "perf"), nargs="?", default="quick")
     cli.add_argument("--port", type=int, default=6540)
-    cli.add_argument("--only", action="append", choices=("quota", "pause", "restart", "mixed", "browser", "memory", "errors"))
+    cli.add_argument("--only", action="append", choices=FAULTS)
     args = cli.parse_args()
     if args.only and args.mode != "faults":
         cli.error("--only 只用于故障复测")
