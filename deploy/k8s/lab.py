@@ -234,7 +234,7 @@ def main(args):
     else:
         verify()
         if args[0] == "kubectl":
-            print(kube(*args[1:]))
+            print(kube(*args[1:], data=sys.stdin.read() if "-i" in args else None))
         elif args[0] == "deploy":
             deploy(args[1] if len(args) > 1 else "normal")
         elif args == ["check"]:
