@@ -1402,12 +1402,14 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 			return types.MessageSaveResult{MarkedRead: markedRead}, err
 		})
 	}
-	return t.finishMessage(msg, asUid, noEcho, outgoing, result, err, hasInstance, callRejection)
+	write := types.MessageWrite{Message: outgoing, Result: result, Err: err}
+	return t.finishMessage(msg, asUid, noEcho, &write, hasInstance, callRejection, t.recoverBroadcasts)
 }
 
 // Apply exactly one result in dispatch order, even when other messages in
 // the same transaction already have higher committed sequence numbers.
-func (t *Topic) finishMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, outgoing *types.Message, result types.MessageSaveResult, err error, hasInstance bool, callRejection *ServerComMessage) (bool, error) {
+func (t *Topic) finishMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, write *types.MessageWrite, hasInstance bool, callRejection *ServerComMessage, recoverThrough func(int) bool) (bool, error) {
+	outgoing, result, err := write.Message, write.Result, write.Err
 	switch {
 	case t.instance != "" && (errors.Is(err, types.ErrChatInstance) || errors.Is(err, types.ErrNotFound)):
 		t.retireChat()
@@ -1456,7 +1458,7 @@ func (t *Topic) finishMessage(msg *ClientComMessage, asUid types.Uid, noEcho boo
 		reply.Ctrl.Params = params
 		msg.reply(reply)
 		// A previous recovery may have stalled even beyond this duplicate.
-		t.recoverBroadcasts(t.lastID)
+		recoverThrough(t.lastID)
 		return false, nil
 	}
 
@@ -1478,7 +1480,7 @@ func (t *Topic) finishMessage(msg *ClientComMessage, asUid types.Uid, noEcho boo
 
 	// Never deliver a later sequence across a failed read. The saved
 	// message itself will be included in the next recovery attempt.
-	if !t.recoverBroadcasts(outgoing.SeqId - 1) {
+	if !recoverThrough(outgoing.SeqId - 1) {
 		return false, nil
 	}
 	data := &ServerComMessage{

@@ -141,6 +141,13 @@ func (t *Topic) saveGroup(group []*ClientComMessage, writer batchWriter) {
 		metrics.saveSeconds.Observe(now.Sub(start).Seconds())
 		metrics.saveBatchSize.Observe(float64(n))
 	}
+	// If a gap read fails, leave this batch behind the gap for the next
+	// dispatch to recover. Keep replying to all confirmed writes.
+	ok := true
+	recoverThrough := func(seq int) bool {
+		ok = ok && t.recoverBroadcasts(seq)
+		return ok
+	}
 	for i, msg := range group {
 		e := &entries[i]
 		if e.refused != nil {
@@ -149,6 +156,6 @@ func (t *Topic) saveGroup(group []*ClientComMessage, writer batchWriter) {
 		}
 		w := e.write
 		countSaveResult(w.Result, w.Err)
-		t.finishMessage(msg, e.uid, msg.Pub.NoEcho, w.Message, w.Result, w.Err, false, nil)
+		t.finishMessage(msg, e.uid, msg.Pub.NoEcho, w, false, nil, recoverThrough)
 	}
 }

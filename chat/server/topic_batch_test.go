@@ -228,3 +228,69 @@ func TestBatchOverload(t *testing.T) {
 		t.Fatal("failed to recover")
 	}
 }
+
+func TestBatchGapFailure(t *testing.T) {
+	var h TopicTestHelper
+	h.setUp(t, 2, types.TopicCatGrp, "grpBatch", false)
+	defer h.tearDown()
+	s := test_makeSession(1)
+	s.send = make(chan any, 32)
+	group := make([]*ClientComMessage, 16)
+	for i := range group {
+		group[i] = batchPub(s, i)
+	}
+	// An earlier acknowledgement was lost. If the database goes away
+	// after this commit, don't wait for the same failed read 16 times.
+	h.mm.EXPECT().GetAll(h.topic.name, types.ZeroUid, gomock.Any()).Return(nil, types.ErrInternal).Times(1)
+	h.topic.saveGroup(group, batchWriter{size: 16, save: func(items []types.MessageWrite) {
+		for i := range items {
+			items[i].Message.SeqId = i + 2
+			items[i].Result.Seq = i + 2
+		}
+	}})
+	h.finish()
+	if len(s.send) != 16 || h.topic.lastID != 17 || h.topic.announcedID != 0 {
+		t.Fatal("lost acknowledgements or broadcast across a gap")
+	}
+	for i := range group {
+		ctrl := (<-s.send).(*ServerComMessage).Ctrl
+		if ctrl.Code != 202 || ctrl.Params.(map[string]any)["seq"] != i+2 {
+			t.Fatal("unexpected reply")
+		}
+	}
+}
+
+func TestBatchOverloadAdmission(t *testing.T) {
+	var h TopicTestHelper
+	h.setUp(t, 2, types.TopicCatGrp, "grpBatch", false)
+	defer h.tearDown()
+	g := newOverloadGuard(24, 500*time.Millisecond)
+	limited(t, nil, g)
+	g.level.Store(1000)
+	random := []float64{1, 0, 0, 1}
+	g.random = func() float64 {
+		n := random[0]
+		random = random[1:]
+		return n
+	}
+	s := test_makeSession(1)
+	s.send = make(chan any, 8)
+	h.topic.saveGroup([]*ClientComMessage{batchPub(s, 1), batchPub(s, 2), batchPub(s, 3)}, batchWriter{size: 16, save: func(items []types.MessageWrite) {
+		if len(s.send) != 0 || len(items) != 2 || items[1].Key.ID != "batch-message-0003" || g.inflight != 1 || g.messages != 2 {
+			t.Fatal("not admitted individually")
+		}
+		for i := range items {
+			items[i].Message.SeqId = i + 1
+			items[i].Result.Seq = i + 1
+		}
+	}})
+	h.finish()
+	if len(s.send) != 3 || len(random) != 0 {
+		t.Fatal("wrong number of replies")
+	}
+	for _, code := range []int{202, 503, 202} {
+		if (<-s.send).(*ServerComMessage).Ctrl.Code != code {
+			t.Fatal("wrong reply order")
+		}
+	}
+}

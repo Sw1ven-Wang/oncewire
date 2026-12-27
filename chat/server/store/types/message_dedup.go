@@ -34,7 +34,7 @@ type MessageSaveResult struct {
 	MarkedRead bool
 }
 
-// MessageWrite is one numbered group publish. The adapter fills in Result
+// MessageWrite carries one publish. The adapter fills in Result
 // and Err independently for every entry before control returns to the topic.
 type MessageWrite struct {
 	Message      *Message
