@@ -94,6 +94,14 @@ type Payload struct {
 	ModeGiven t.AccessMode `json:"given,omitempty"`
 }
 
+// Outcome is the acknowledgement of one provider call. A reason is a
+// fixed category, never the raw provider response.
+type Outcome struct {
+	Reason string
+	Retry  bool
+	After  time.Duration
+}
+
 // Handler is an interface which must be implemented by handlers.
 type Handler interface {
 	// Init initializes the handler.
