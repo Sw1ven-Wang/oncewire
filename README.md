@@ -28,10 +28,20 @@
 | 现象 | 处理 |
 | --- | --- |
 | 提示 Docker 没有运行 | 打开 Docker Desktop，显示 Running 后再启动 |
-| 提示 `Wrong DB version` | 数据库是旧版本的。运行 `scripts/lab.sh mod upgrade`，会先备份再升级 |
-| 端口被占用 | Linux：`HTTP_PORT=7060 scripts/lab.sh mod up` |
+| 提示 `Wrong DB version` | 数据库是旧版本的。运行 `scripts/lab.sh mod upgrade`，会先备份再升级。Windows：`powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod upgrade` |
+| 端口被占用 | Linux：`HTTP_PORT=7060 scripts/lab.sh mod up`。Windows（PowerShell）：先 `$env:HTTP_PORT=7060`，再 `powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod up` |
 | 网页打不开 | `scripts/lab.sh mod status` 和 `scripts/lab.sh mod logs` |
-| 想退回升级前 | `scripts/lab.sh mod restore .run/backup-….sql`，再启动对应版本。备份之后的消息会丢失 |
+| 想退回升级前 | `scripts/lab.sh mod restore .run/backup-….sql`，再启动对应版本。备份之后的消息会丢失。Windows：`powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod restore .run\backup-….sql` |
+
+## 开放给其他电脑之前
+
+默认只能从本机访问，这也是目前唯一验收过的用法。配置里的密钥沿用上游公开的样例，**知道样例的人可以伪造任何账号的登录**。开放访问之前必须先换掉 `deploy/tinode.conf` 和 `deploy/tinode-cluster.conf` 里的：
+
+- `auth_config.token.key`：换掉后所有人需要重新登录。
+- `api_key_salt`：换掉后还要用上游的 `keygen` 工具生成新的网页 API key。
+- `store_config.uid_key`：只能在第一次启动之前换。已有数据后更换，所有账号编号都会错乱。
+
+另外还需要 HTTPS，并删除演示账号。
 
 ## 目录
 

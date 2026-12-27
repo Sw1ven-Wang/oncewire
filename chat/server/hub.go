@@ -570,8 +570,18 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 		// Case 1 (unregister and delete)
 		if t := h.topicGet(topic); t != nil {
 			// Case 1.1: topic is online
-			if (!asUid.IsZero() && t.owner == asUid) || (t.cat == types.TopicCatP2P && t.subsCount() < 2) {
-				// Case 1.1.1: requester is the owner or last sub in a p2p topic
+			if t.isLoading() {
+				// Neither the owner nor the members are known yet.
+				if sess != nil {
+					sess.queueOut(ErrServiceUnavailableReply(msg, now))
+				}
+				return nil
+			}
+			// Members belong to the topic's goroutine. A request of a P2P user is always
+			// passed to the topic, which asks for deletion (msg == nil) after both users
+			// have left: a repeated request must not count for the other user.
+			if (!asUid.IsZero() && t.owner == asUid) || (t.cat == types.TopicCatP2P && msg == nil) {
+				// Case 1.1.1: requester is the owner or both users of a p2p topic are gone.
 				t.markPaused(true)
 				hard := true
 				if msg != nil && msg.Del != nil {

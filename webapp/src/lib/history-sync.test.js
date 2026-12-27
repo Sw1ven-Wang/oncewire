@@ -595,3 +595,34 @@ test('refused older history extends the window once and gives up in the end', as
   expect(pages).toBeLessThan(40);
   sync.close();
 });
+
+test('a deletion missed before a later one is requested and applied', async () => {
+  [1, 2, 3].forEach(push);
+  const log = [{id: 1, low: 1}, {id: 2, low: 2}];
+  const since = [];
+  topic.getMeta = jest.fn(async ({del}) => {
+    if (!del) return {code: 200};
+    since.push(del.since);
+    const rows = log.filter(r => r.id >= (del.since || 0));
+    if (rows.length) topic._routeMeta({topic: topic.name, del: {clear: rows.at(-1).id, delseq: rows.map(({low}) => ({low}))}});
+    return {code: 200};
+  });
+  // The first notification was lost with the connection.
+  topic._routePres({what: 'del', clear: 2, delseq: [{low: 2}]});
+  expect(topic.findMessage(1)._deleted).toBeFalsy();
+  const sync = new HistorySync(client, {recoveries: new Map(), revoked: new Set()}, () => {});
+  sync.current = topic;
+  await sync.metadata(topic);
+  expect(topic.findMessage(1)?.content).toBeUndefined();
+  await sync.metadata(topic);
+  expect(since).toEqual([1, 3]);
+  sync.close();
+});
+
+test('clearing for everybody removes only what the server has deleted', async () => {
+  [1, 2, 3].forEach(push);
+  client.delMessages = jest.fn(async () => ({code: 200, params: {del: 1, delseq: [{low: 3}]}}));
+  await topic.delMessagesAll(true);
+  expect(topic.findMessage(1).content).toBe('1');
+  expect(topic.findMessage(3)?.content).toBeUndefined();
+});

@@ -13,10 +13,10 @@
 
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
-| [`gap`](../../../webapp/src/lib/history-sync.js#L162) | 序号范围 | 第一个缺口，最多 100 条 |
-| [`fill`](../../../webapp/src/lib/history-sync.js#L183) | 当前会话 | 循环补拉，直到没有缺口 |
-| [`replyGetData`](../../../chat/server/topic.go#L3291) | 序号范围 | 从数据库取出并答复，附上完整的序号清单 |
-| [`nextRead`](../../../webapp/src/lib/history-sync.js#L135) | 已展示的消息 | 可以上报到第几条已读 |
+| [`gap`](../../../webapp/src/lib/history-sync.js#L164) | 序号范围 | 第一个缺口，最多 100 条 |
+| [`fill`](../../../webapp/src/lib/history-sync.js#L185) | 当前会话 | 循环补拉，直到没有缺口 |
+| [`replyGetData`](../../../chat/server/topic.go#L3302) | 序号范围 | 从数据库取出并答复，附上完整的序号清单 |
+| [`nextRead`](../../../webapp/src/lib/history-sync.js#L137) | 已展示的消息 | 可以上报到第几条已读 |
 
 **要点**：缺口不一定是丢失。消息可能已被删除，或发送于加入群之前。服务端答复附带本次的全部序号，网页据此区分“不可见”和“还没到”。同时最多补拉两个会话，当前打开的优先，避免重连时一拥而上。
 

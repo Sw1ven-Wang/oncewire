@@ -17,6 +17,15 @@ type clusterLeaseState struct {
 	until time.Time
 	// Unloads requested and completed. The node is fenced while they differ.
 	fenceWant, fenceDone atomic.Uint64
+	// When this node switched to its current ownership map.
+	adopted atomic.Pointer[time.Time]
+}
+
+func (l *clusterLeaseState) adoptedAt() time.Time {
+	if at := l.adopted.Load(); at != nil {
+		return *at
+	}
+	return time.Time{}
 }
 
 // recordAck stores a peer's confirmation. The lease runs from the moment the
@@ -27,7 +36,11 @@ type clusterLeaseState struct {
 func (c *Cluster) recordAck(n *ClusterNode, signature string, sent time.Time, match bool) {
 	ack := &peerAck{at: sent}
 	if match {
-		ack.signature = signature
+		// The peer may have confirmed another map until now, but not after this.
+		ack.signature, ack.since = signature, time.Now()
+		if last := n.lastAck.Load(); last != nil && last.signature == signature && sent.Sub(last.at) < clusterLease {
+			ack.since = last.since
+		}
 	}
 	if c == nil || c.fo == nil {
 		n.lastAck.Store(ack)

@@ -2863,7 +2863,7 @@ func (a *adapter) MessageGetDeleted(topic string, forUser t.Uid, opts *t.QueryOp
 	}
 	rows, err := a.db.QueryxContext(ctx, "SELECT topic,deletedfor,delid,low,hi FROM dellog WHERE topic=? AND delid BETWEEN ? AND ?"+
 		" AND (deletedFor=0 OR deletedFor=?)"+
-		" ORDER BY delid LIMIT ?", topic, lower, upper, store.DecodeUid(forUser), limit)
+		" ORDER BY delid,id LIMIT ?", topic, lower, upper, store.DecodeUid(forUser), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -2960,12 +2960,14 @@ func messageDeleteList(tx *sqlx.Tx, topic string, toDel *t.DelMessage) error {
 
 		if len(seqIDs) == 0 {
 			// Nothing to delete. No need to make a log entry. All done.
+			toDel.SeqIdRanges = nil
 			return nil
 		}
 
 		// Recalculate the actual ranges to delete.
 		sort.Ints(seqIDs)
 		delRanges = t.SliceToRanges(seqIDs)
+		toDel.SeqIdRanges = delRanges
 
 		// Compose a new query with the new ranges.
 		where = "m.topic=?"

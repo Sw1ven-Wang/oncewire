@@ -379,6 +379,17 @@ func (t *Topic) unregisterSession(msg *ClientComMessage) {
 // registerSession handles a session join (registration) request
 // received via the Topic.reg channel.
 func (t *Topic) registerSession(msg *ClientComMessage) {
+	// A leave is always received before the join which follows it, but through another
+	// channel. Handled in the wrong order it would detach the session for good.
+	for {
+		select {
+		case leave := <-t.unreg:
+			t.unregisterSession(leave)
+			continue
+		default:
+		}
+		break
+	}
 	// Request to add a connection to this topic
 	if t.isInactive() {
 		msg.sess.queueOut(ErrLockedReply(msg, types.TimeNow()))
@@ -3826,7 +3837,7 @@ func (t *Topic) replyDelMsg(sess *Session, asUid types.Uid, asChan bool, msg *Cl
 		forUser = types.ZeroUid
 		age = globals.msgDeleteAge
 	}
-	delID, err := store.Messages.DeleteList(t.name, t.delID+1, forUser, age, ranges)
+	delID, deleted, err := store.Messages.DeleteList(t.name, t.delID+1, forUser, age, ranges)
 	if err != nil {
 		sess.queueOut(ErrUnknownReply(msg, now))
 		return err
@@ -3834,6 +3845,16 @@ func (t *Topic) replyDelMsg(sess *Session, asUid types.Uid, asChan bool, msg *Cl
 
 	// ID of the delete transaction
 	t.delID = max(t.delID, delID)
+	params := map[string]any{"del": t.delID}
+	if age > 0 {
+		// Messages which are too old stay: report only what is gone.
+		ranges = deleted
+		params["delseq"] = append([]MsgRange{}, rangeDeserialize(ranges)...)
+		if len(ranges) == 0 {
+			sess.queueOut(NoErrParamsReply(msg, now, params))
+			return nil
+		}
+	}
 	dr := rangeDeserialize(ranges)
 	if del.Hard {
 		for uid, pud := range t.perUser {
@@ -3852,10 +3873,10 @@ func (t *Topic) replyDelMsg(sess *Session, asUid types.Uid, asChan bool, msg *Cl
 		}
 
 		// Broadcast the change to all, online and offline, exclude the session making the change.
-		params := &presParams{delID: t.delID, delSeq: dr, actor: asUid.UserId()}
+		pres := &presParams{delID: t.delID, delSeq: dr, actor: asUid.UserId()}
 		filters := &presFilters{filterIn: types.ModeRead}
-		t.presSubsOnline("del", params.actor, params, filters, sess.sid)
-		t.presSubsOffline("del", params, filters, nilPresFilters, sess.sid, true)
+		t.presSubsOnline("del", pres.actor, pres, filters, sess.sid)
+		t.presSubsOffline("del", pres, filters, nilPresFilters, sess.sid, true)
 	} else {
 		pud := t.perUser[asUid]
 		pud.delID = t.delID
@@ -3865,7 +3886,7 @@ func (t *Topic) replyDelMsg(sess *Session, asUid types.Uid, asChan bool, msg *Cl
 		t.presPubMessageDelete(asUid, pud.modeGiven&pud.modeWant, t.delID, dr, sess.sid)
 	}
 
-	sess.queueOut(NoErrParamsReply(msg, now, map[string]int{"del": t.delID}))
+	sess.queueOut(NoErrParamsReply(msg, now, params))
 
 	return nil
 }
@@ -4031,6 +4052,13 @@ func (t *Topic) replyLeaveUnsub(sess *Session, msg *ClientComMessage, asUid type
 	}
 
 	pud := t.perUser[asUid]
+	if t.cat == types.TopicCatP2P && pud.deleted {
+		// Repeated request.
+		if msg.init {
+			sess.queueOut(InfoNoActionReply(msg, now))
+		}
+		return nil
+	}
 	// Delete user's subscription from the database; msg could be nil, so cannot use msg.Original.
 	if pud.isChan {
 		// Handle channel reader.
@@ -4451,6 +4479,19 @@ func (t *Topic) fndRemovePublic(sess *Session) {
 
 func (t *Topic) accessFor(authLvl auth.Level) types.AccessMode {
 	return selectAccessMode(authLvl, t.accessAnon, t.accessAuth, getDefaultAccess(t.cat, true, false))
+}
+
+// isLoading tells if the topic is still being read from the database.
+func (t *Topic) isLoading() bool {
+	if t.initialized == nil {
+		return false
+	}
+	select {
+	case <-t.initialized:
+		return false
+	default:
+		return true
+	}
 }
 
 // subsCount returns the number of topic subscribers. This method is different from subCnt with respect to channels:

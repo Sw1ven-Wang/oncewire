@@ -3368,7 +3368,7 @@ func TestReplyDelMsgHardDelete(t *testing.T) {
 	}
 
 	// Mock the message deletion for hard delete (forUser = types.ZeroUid)
-	helper.mm.EXPECT().DeleteList(topicName, 1, types.ZeroUid, gomock.Any(), []types.Range{{Low: 7, Hi: 9}}).Return(1, nil)
+	helper.mm.EXPECT().DeleteList(topicName, 1, types.ZeroUid, gomock.Any(), []types.Range{{Low: 7, Hi: 9}}).Return(1, []types.Range{{Low: 7, Hi: 9}}, nil)
 
 	// Call the function under test
 	err := helper.topic.replyDelMsg(helper.sessions[0], user1, false, msg)
@@ -3433,7 +3433,7 @@ func TestReplyDelMsgUpdatesUnreadCounters(t *testing.T) {
 	}
 
 	// Mock the message deletion
-	helper.mm.EXPECT().DeleteList(topicName, 1, user1, time.Duration(0), []types.Range{{Low: 7, Hi: 9}}).Return(1, nil)
+	helper.mm.EXPECT().DeleteList(topicName, 1, user1, time.Duration(0), []types.Range{{Low: 7, Hi: 9}}).Return(1, []types.Range{{Low: 7, Hi: 9}}, nil)
 
 	// Call the function under test
 	err := helper.topic.replyDelMsg(helper.sessions[0], user1, false, msg)

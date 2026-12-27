@@ -45,6 +45,10 @@ func TestLeaseGapRequiresReload(t *testing.T) {
 		t.Fatal("served topics loaded without a lease")
 	}
 	c.lease.fenceDone.Store(c.lease.fenceWant.Load())
+	if !c.isPartitioned() {
+		t.Fatal("served while the previous owner may hold a lease")
+	}
+	settle(c)
 	if c.isPartitioned() || !c.leaseHeld() {
 		t.Fatal("majority rejected")
 	}

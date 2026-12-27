@@ -274,3 +274,20 @@ test('unsupported server falls back, logout and a lost chat leave nothing behind
   expect(sessionStorage.tab.size).toBe(0);
   expect(s.open().entries).toEqual([]);
 });
+
+test('reload before the checksum is known: only the file with the same name and time is accepted', async () => {
+  const s = lab(), bytes = randomBytes(5 * MB + 100);
+  const file = (name, data, lastModified = 1000) => new File([data], name, {lastModified});
+  const options = {server: 'http://local', uid: 'usrMe', client: {}, changed: () => {}, http: s.http, send: async e => { s.sent.push(e); }};
+  const before = new Transfers(options);
+  before.pause(before.add('grpTest', file('A.zip', bytes)));
+  const after = new Transfers(options), entry = after.entries[0];
+  expect(entry.sha256).toBeUndefined();
+  for (const other of [file('B.zip', randomBytes(bytes.length)), file('A.zip', randomBytes(bytes.length), 2000)]) {
+    await after.select(entry, other);
+    expect(entry).toMatchObject({state: 'select', error: 'different'});
+  }
+  expect(s.sent).toEqual([]);
+  await after.select(entry, file('A.zip', bytes));
+  expect(s.sent).toHaveLength(1);
+});

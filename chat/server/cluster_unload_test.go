@@ -22,6 +22,7 @@ func serving(c *Cluster) {
 	for _, n := range c.nodes {
 		c.recordAck(n, c.ring.Load().Signature(), time.Now(), true)
 	}
+	settle(c)
 	c.lease.fenceDone.Store(c.lease.fenceWant.Load())
 }
 

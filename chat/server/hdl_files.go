@@ -47,7 +47,8 @@ func largeFileServeHTTP(wrt http.ResponseWriter, req *http.Request) {
 		wrt.WriteHeader(msg.Ctrl.Code)
 		enc.Encode(msg)
 		if err != nil {
-			logs.Warn.Println("media serve:", req.URL.String(), err)
+			// The query may contain credentials.
+			logs.Warn.Println("media serve:", req.URL.Path, err)
 		}
 	}
 

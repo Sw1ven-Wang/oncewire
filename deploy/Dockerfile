@@ -29,7 +29,9 @@ COPY --from=web /src/css ./static/css
 COPY --from=web /src/img ./static/img
 COPY --from=web /src/audio ./static/audio
 ARG BUILD_ID=dev
-RUN echo "$BUILD_ID" > static/build-id.txt && chmod -R a+rX . && mkdir -p /data/uploads && chown -R tinode /data
+# version.js 是后台脚本的缓存名：每次构建都不同，浏览器才会丢弃旧的网页代码。
+RUN sed -i "s/PACKAGE_VERSION = \"[^\"]*/&+$BUILD_ID/" static/version.js && grep -qF "+$BUILD_ID\"" static/version.js && \
+    echo "$BUILD_ID" > static/build-id.txt && chmod -R a+rX . && mkdir -p /data/uploads && chown -R tinode /data
 USER tinode
 EXPOSE 6060
 ENTRYPOINT ["./tinode"]

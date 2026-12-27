@@ -1044,12 +1044,13 @@ func (m *MockMessagesPersistenceInterface) EXPECT() *MockMessagesPersistenceInte
 }
 
 // DeleteList mocks base method.
-func (m *MockMessagesPersistenceInterface) DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, error) {
+func (m *MockMessagesPersistenceInterface) DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, []types.Range, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "DeleteList", topic, delID, forUser, msgDelAge, ranges)
 	ret0, _ := ret[0].(int)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
+	ret1, _ := ret[1].([]types.Range)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
 }
 
 // DeleteList indicates an expected call of DeleteList.

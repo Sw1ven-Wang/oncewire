@@ -60,7 +60,7 @@ function request(base, auth) {
   });
 }
 
-const SAVED = ['key', 'cmid', 'topic', 'name', 'size', 'mime', 'reply', 'sha256', 'id', 'url', 'created'];
+const SAVED = ['key', 'cmid', 'topic', 'name', 'size', 'mime', 'reply', 'modified', 'sha256', 'id', 'url', 'created'];
 
 // States of an upload on the server which can be continued.
 const OPEN_STATES = ['uploading', 'merging', 'completed'];
@@ -119,7 +119,7 @@ export default class Transfers {
   add(topic, file, reply) {
     const entry = {key: clientId(), cmid: clientId(), topic, name: file.name, size: file.size,
       mime: file.type || 'application/octet-stream', reply: reply || null, created: Date.now(),
-      file, state: 'hashing', progress: 0};
+      modified: file.lastModified, file, state: 'hashing', progress: 0};
     this.entries.push(entry);
     this.save();
     this.start(entry);
@@ -177,7 +177,9 @@ export default class Transfers {
   // The user has selected a file again. It must be the same one.
   async select(entry, file) {
     if (entry.run) return entry.run;
-    if (file.size !== entry.size) return this.set(entry, {error: 'different'});
+    // Reloaded before the checksum was known: the contents can't be compared.
+    const other = !entry.sha256 && (file.name !== entry.name || file.lastModified !== entry.modified);
+    if (other || file.size !== entry.size) return this.set(entry, {error: 'different'});
     const before = {file: entry.file, hashes: entry.hashes};
     Object.assign(entry, {file, hashes: null, expected: entry.sha256});
     await this.start(entry);

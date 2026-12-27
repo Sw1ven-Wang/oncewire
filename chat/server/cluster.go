@@ -103,6 +103,8 @@ type clusterConfig struct {
 type peerAck struct {
 	at        time.Time
 	signature string
+	// The peer has been confirming this map without a gap since this moment.
+	since time.Time
 }
 
 // ClusterNode is a client's connection to another node.
@@ -1082,10 +1084,18 @@ func (c *Cluster) isPartitioned() bool {
 	return result || ring == nil || !c.hasQuorum(ring.Signature()) || c.fenced()
 }
 
+// hasQuorum tells if this node and the peers are a majority. Given an ownership
+// map, only those count which cannot have confirmed another one within a lease:
+// they may be still connected to its owners, who don't know about the change.
 func (c *Cluster) hasQuorum(signature string) bool {
+	if signature != "" && time.Since(c.lease.adoptedAt()) < clusterLease {
+		return false
+	}
 	live := 1
 	for _, n := range c.nodes {
-		if ack := n.lastAck.Load(); ack != nil && time.Since(ack.at) < clusterLease && (signature == "" || ack.signature == signature) {
+		ack := n.lastAck.Load()
+		if ack != nil && time.Since(ack.at) < clusterLease &&
+			(signature == "" || ack.signature == signature && time.Since(ack.since) >= clusterLease) {
 			live++
 		}
 	}
@@ -1393,6 +1403,11 @@ func (c *Cluster) rehash(nodes []string) []string {
 	}
 	ring.Add(ringKeys...)
 
+	if old := c.ring.Load(); old != nil && old.Signature() != ring.Signature() {
+		// Before the new map is visible to peers.
+		now := time.Now()
+		c.lease.adopted.Store(&now)
+	}
 	c.ring.Store(ring)
 
 	return ringKeys

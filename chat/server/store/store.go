@@ -669,7 +669,7 @@ func (subsMapper) Delete(topic string, user types.Uid) error {
 type MessagesPersistenceInterface interface {
 	Save(msg *types.Message, attachmentURLs []string, readBySender bool) (error, bool)
 	SaveNumbered(msg *types.Message, attachmentURLs []string, readBySender bool, key types.MessageDedupKey) (types.MessageSaveResult, error)
-	DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, error)
+	DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, []types.Range, error)
 	GetAll(topic string, forUser types.Uid, opt *types.QueryOpt) ([]types.Message, error)
 	GetDeleted(topic string, forUser types.Uid, opt *types.QueryOpt) ([]types.Range, int, error)
 }
@@ -777,8 +777,9 @@ func CommittedSeqId(topic string) (int, error) {
 }
 
 // DeleteList deletes multiple messages defined by a list of ranges. It returns the ID
-// assigned to the deletion: a positive delID is only a suggestion.
-func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, error) {
+// assigned to the deletion, a positive delID is only a suggestion, and the ranges which
+// have been deleted: messages older than msgDelAge stay.
+func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msgDelAge time.Duration, ranges []types.Range) (int, []types.Range, error) {
 	var toDel *types.DelMessage
 	if delID > 0 {
 		toDel = &types.DelMessage{
@@ -792,13 +793,14 @@ func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msg
 			toDel.SetNewerThan(toDel.CreatedAt.Add(-msgDelAge))
 		}
 		if transactional, ok := adp.(transactionalMessageDeleter); ok {
-			return transactional.MessageDeleteNumbered(topic, toDel)
+			delID, err := transactional.MessageDeleteNumbered(topic, toDel)
+			return delID, toDel.SeqIdRanges, err
 		}
 	}
 
 	err := adp.MessageDeleteList(topic, toDel)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
 	// TODO: move to adapter.
@@ -806,18 +808,18 @@ func (messagesMapper) DeleteList(topic string, delID int, forUser types.Uid, msg
 		// Record ID of the delete transaction
 		err = adp.TopicUpdate(topic, map[string]any{"DelId": delID})
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 
 		// Soft-deleting will update one subscription, hard-deleting will ipdate all.
 		// Soft- or hard- is defined by the forUser being defined.
 		err = adp.SubsUpdate(topic, forUser, map[string]any{"DelId": delID})
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
 
-	return delID, nil
+	return delID, ranges, nil
 }
 
 // GetAll returns multiple messages.

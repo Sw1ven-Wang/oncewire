@@ -81,6 +81,10 @@ export default class Topic {
     this._noEarlierMsgs = false;
     // The maximum known deletion ID.
     this._maxDel = 0;
+    // All deletions up to this one are known. A notification may be missed, so
+    // _maxDel proves nothing about earlier ones.
+    this._delSynced = 0;
+    this._delPage = 0;
     // Timer object used to send 'recv' notifications.
     this._recvNotificationTimer = null;
 
@@ -885,6 +889,8 @@ export default class Topic {
         this.clear = Math.max(ctrl.params.del, this.clear);
       }
 
+      // Messages which are too old are not deleted for everybody.
+      ranges = ctrl.params.delseq || ranges;
       ranges.forEach(rec => {
         if (rec.hi) {
           this.flushMessageRange(rec.low, rec.hi);
@@ -1488,6 +1494,16 @@ export default class Topic {
     return this._maxDel;
   }
   /**
+   * Get the deletion ID to request missing deletions from.
+   * @memberof Tinode.Topic#
+   *
+   * @returns {number} the smallest deletion ID which may be unknown.
+   */
+  deletionsSince() {
+    // One deletion may be split between two pages: ask for the last one again.
+    return this._delPage >= 1000 ? this._delSynced : this._delSynced + 1;
+  }
+  /**
    * Get the number of messages in the cache.
    * @memberof Tinode.Topic#
    *
@@ -1965,6 +1981,8 @@ export default class Topic {
       this._processMetaSubs(meta.sub, /* skipSubcnt= */ true);
     }
     if (meta.del) {
+      this._delSynced = Math.max(this._delSynced, meta.del.clear || 0);
+      this._delPage = meta.del.delseq?.length || 0;
       this._processDelMessages(meta.del.clear, meta.del.delseq);
     }
     if (meta.tags) {
@@ -2275,7 +2293,7 @@ export default class Topic {
         this._clientMessageSeq.delete(key);
       }
     });
-    this._maxSeq = this._minSeq = this._maxDel = 0;
+    this._maxSeq = this._minSeq = this._maxDel = this._delSynced = this._delPage = 0;
     // Unknown, not zero: a zero would certify undisplayed history as read after rejoining.
     this.unread = undefined;
     this._noEarlierMsgs = false;

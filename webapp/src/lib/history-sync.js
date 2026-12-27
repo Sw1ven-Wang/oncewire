@@ -2,6 +2,8 @@ import { throttleReason } from './outbox.js';
 
 // One volatile history window per topic. Neither "read" nor the largest seen
 // sequence number is a completeness cursor. All ranges are half open.
+// The most ranges the server returns at once, see max_results.
+const DEL_PAGE = 1000;
 const PAGE = 100;
 const MAX_UNREAD_SPAN = 2000;
 
@@ -340,6 +342,8 @@ export default class HistorySync {
     if (topic === this.current) {
       this.open(topic);
     }
+    // Messages written before reading was turned off.
+    this.outbox.resume?.(topic.name)?.catch(this.outbox.report);
     this.changed();
   }
 
@@ -466,7 +470,13 @@ export default class HistorySync {
     // separately for the upper bound, including background outbox attachments.
     await topic.getMeta(topic.startMetaQuery().withDesc().build());
     if (topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed) {
-      await topic.getMeta(topic.startMetaQuery().withSub().withAux().withDel(topic.maxClearId() + 1).build());
+      await topic.getMeta(topic.startMetaQuery().withSub().withAux().withDel(topic.deletionsSince()).build());
+      // The log of deletions comes in pages.
+      for (let since = topic.deletionsSince(), last = 0; since > last && topic._delPage >= DEL_PAGE && !this.closed &&
+          topic === this.current && !topic._revoked && !topic._readDisabled; since = topic.deletionsSince()) {
+        last = since;
+        await topic.getMeta(topic.startMetaQuery().withDel(since).build());
+      }
     }
   }
 
@@ -598,7 +608,7 @@ export default class HistorySync {
       }
       if (throttleReason(err) && (win.refusals = (win.refusals || 0) + 1) <= 30) {
         // The server is busy and says when to come back. What has been loaded stays.
-        const wait = Math.min(60000, Math.max(250, +err.params.retry_after || 1000));
+        const wait = Math.min(60000, Math.max(250, +err.params?.retry_after || 1000));
         // Requests which have come in the meantime are included.
         const again = metadata || win.again, more = Math.max(extend, win.older || 0);
         win.retry = setTimeout(() => this.request(topic, again, more, preview), wait * (1 + Math.random() / 4));

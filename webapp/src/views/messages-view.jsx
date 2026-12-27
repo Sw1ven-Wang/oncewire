@@ -1921,7 +1921,7 @@ class MessagesView extends React.Component {
                 topicName={this.state.topic}
                 composer={this.props.composer}
                 noInput={!!this.props.forwardMessage}
-                disabled={topic._revoked || !this.state.isWriter || this.state.deleted}
+                disabled={topic._revoked || topic._readDisabled || !this.state.isWriter || this.state.deleted}
                 reply={this.state.reply}
                 initMessage={this.state.contentToEdit}
                 sendOnEnter={this.props.sendOnEnter}

@@ -28,9 +28,30 @@ func (t *Topic) runProxy(hub *Hub) {
 	// {sub} would not be received.
 	unloading := false
 
+	leave := func(msg *ClientComMessage) {
+		// msg.init changes below if the whole session is leaving.
+		counted := msg.init
+		if !t.handleProxyLeaveRequest(msg, killTimer) {
+			sid := "nil"
+			if msg.sess != nil {
+				sid = msg.sess.sid
+			}
+			logs.Warn.Printf("proxy topic[%s]: failed to update proxy topic state for leave request - sid %s", t.name, sid)
+			msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
+		}
+		if counted && msg.sess.inflightReqs != nil {
+			// If it's a client initiated request.
+			msg.sess.inflightReqs.Done()
+		}
+	}
+
 	for {
 		select {
 		case msg := <-t.reg:
+			// See Topic.registerSession.
+			for len(t.unreg) > 0 {
+				leave(<-t.unreg)
+			}
 			// Request to add a connection to this topic
 			if t.isInactive() || unloading {
 				msg.sess.queueOut(ErrLockedReply(msg, types.TimeNow()))
@@ -53,20 +74,7 @@ func (t *Topic) runProxy(hub *Hub) {
 			}
 
 		case msg := <-t.unreg:
-			// msg.init changes below if the whole session is leaving.
-			counted := msg.init
-			if !t.handleProxyLeaveRequest(msg, killTimer) {
-				sid := "nil"
-				if msg.sess != nil {
-					sid = msg.sess.sid
-				}
-				logs.Warn.Printf("proxy topic[%s]: failed to update proxy topic state for leave request - sid %s", t.name, sid)
-				msg.sess.queueOut(ErrServiceUnavailableReply(msg, types.TimeNow()))
-			}
-			if counted && msg.sess.inflightReqs != nil {
-				// If it's a client initiated request.
-				msg.sess.inflightReqs.Done()
-			}
+			leave(msg)
 
 		case msg := <-t.clientMsg:
 			// Content message intended for broadcasting to recipients
@@ -213,7 +221,8 @@ func (t *Topic) handleProxyLeaveRequest(msg *ClientComMessage, killTimer *time.T
 	// because by the time the response arrives this session may be already gone from the session store
 	// and we won't be able to find and remove it by its sid.
 	pssd, result := t.remSession(msg.sess, asUid)
-	if result {
+	if _, attached := t.sessions[msg.sess]; !attached {
+		// Even if it was not attached: otherwise the session is never able to join again.
 		msg.sess.delSub(t.name)
 	}
 	if !msg.init {
@@ -466,11 +475,7 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 			// no processing
 		case ProxyReqLeave:
 			if msg.SrvMsg != nil && msg.SrvMsg.Ctrl != nil {
-				if msg.SrvMsg.Ctrl.Code < 300 {
-					if sess != nil {
-						t.remSession(sess, sess.uid)
-					}
-				}
+				// The session was removed when it asked to leave, and may be attached again.
 				// All sessions are gone. Start the kill timer.
 				if len(t.sessions) == 0 {
 					killTimer.Reset(t.proxyIdleTimeout())

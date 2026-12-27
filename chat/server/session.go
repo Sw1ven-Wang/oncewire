@@ -202,6 +202,9 @@ type Subscription struct {
 
 	// Channel to ping topic with session's updates, copy of Topic.supd
 	supd chan<- *sessionUpdate
+
+	// The session has asked to leave: the topic has to decide if it's still attached.
+	leaving atomic.Bool
 }
 
 // addSub links the session to a topic. It fails if the session is an interface to
@@ -528,14 +531,15 @@ func (s *Session) stopSession(data any) {
 }
 
 func (s *Session) purgeChannels() {
-	for len(s.send) > 0 {
-		<-s.send
-	}
-	for len(s.stop) > 0 {
-		<-s.stop
-	}
-	for len(s.detach) > 0 {
-		<-s.detach
+	// The write loop may be still reading from the same channels: never wait.
+	for {
+		select {
+		case <-s.send:
+		case <-s.stop:
+		case <-s.detach:
+		default:
+			return
+		}
 	}
 }
 
@@ -793,7 +797,7 @@ func (s *Session) subscribe(msg *ClientComMessage) {
 
 	s.inflightReqs.Add(1)
 	// Session can subscribe to topic on behalf of a single user at a time.
-	if sub := s.getSub(msg.RcptTo); sub != nil {
+	if sub := s.getSub(msg.RcptTo); sub != nil && !sub.leaving.Load() {
 		s.queueOut(InfoAlreadySubscribed(msg.Id, msg.Original, msg.Timestamp))
 		s.inflightReqs.Done()
 	} else {
@@ -828,6 +832,7 @@ func (s *Session) leave(msg *ClientComMessage) {
 			s.inflightReqs.Done()
 		} else {
 			// Unlink from topic, topic will send a reply.
+			sub.leaving.Store(true)
 			sub.done <- msg
 		}
 		return

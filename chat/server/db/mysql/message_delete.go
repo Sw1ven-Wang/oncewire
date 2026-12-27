@@ -22,6 +22,7 @@ func (a *adapter) MessageDeleteNumbered(topic string, toDel *t.DelMessage) (int,
 		attempt := *toDel
 		delID, err := a.deleteMessagesAttempt(topic, &attempt)
 		if err == nil {
+			toDel.SeqIdRanges = attempt.SeqIdRanges
 			return delID, nil
 		}
 		var myErr *ms.MySQLError

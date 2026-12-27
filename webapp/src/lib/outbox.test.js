@@ -156,7 +156,8 @@ test('same text sent intentionally twice yields distinct IDs and server sequence
   let seq = 0;
   client.publishMessage.mockImplementation(async () => ({code: 202, params: {seq: ++seq}}));
   await Promise.all([box.enqueue(topic, msg), box.enqueue(topic, msg)]);
-  await Promise.all([...box.entries.values()].map(entry => entry.flight));
+  // One after another.
+  while (box.entries.size) await Promise.all([...box.entries.values()].map(entry => entry.flight || entry.removed));
   const ids = [];
   topic.messages(pub => ids.push(pub.head['x-im-cmid']));
   expect(new Set(ids).size).toBe(2);
@@ -532,4 +533,81 @@ test('after a long refusal the messages continue in order upon reconnect or relo
   await advance(box, 2000);
   expect(contents(client)).toEqual(['a', 'b', 'c', 'd', 'e']);
   expect(box.entries.size).toBe(0);
+});
+
+// Let everything which is due happen.
+const settle = async (box, ms) => {
+  for (let at = 0; at < ms; at += 50) {
+    await jest.advanceTimersByTimeAsync(50);
+    await Promise.all([...box.entries.values()].map(e => e.flight));
+    await new Promise(resolve => setImmediate(resolve));
+  }
+};
+const sent = client => client.publishMessage.mock.calls.map(c => c[0].content).join('');
+
+test('messages written offline keep their order, also with one written after the reconnect', async () => {
+  for (let round = 0; round < 8; round++) {
+    global.indexedDB = new IDBFactory();
+    const {box, topic, client} = setup();
+    let seq = 0;
+    client.publishMessage = jest.fn(async () => ({code: 202, params: {seq: ++seq}}));
+    topic.subscribe = jest.fn(async () => { topic._attached = true; return {code: 200}; });
+    client._authenticated = topic._attached = false;
+    for (const name of '12345') await box.enqueue(topic, {content: name}, 'client-id-' + name + '-000000');
+    expect([...box.entries.values()].every(e => e.draft._failed)).toBe(true);
+    client._authenticated = true;
+    await box.restore(true);
+    await jest.advanceTimersByTimeAsync(100);
+    await box.enqueue(topic, {content: '6'}, 'client-id-6-000000');
+    await settle(box, 5000);
+    expect(sent(client)).toBe('123456');
+    box.close();
+  }
+});
+
+test('a later message waits for the retries of an earlier one, not for a refused one', async () => {
+  const {box, topic, client} = setup();
+  let seq = 0, broken = 2;
+  client.publishMessage = jest.fn(async pub => {
+    if (pub.content === '1' && broken-- > 0) throw {code: 500};
+    if (pub.content === '3') throw {code: 400};
+    return {code: 202, params: {seq: ++seq}};
+  });
+  for (const name of '1234') await box.enqueue(topic, {content: name}, 'client-id-' + name + '-000000');
+  await settle(box, 6000);
+  expect(sent(client)).toBe('111234');
+  expect([...box.entries.values()].map(e => [e.row.failed, e.draft.content])).toEqual([[true, '3']]);
+});
+
+test('a message which cannot be sent at all does not block the chat for ever', async () => {
+  const {box, topic, client} = setup();
+  let seq = 0;
+  client.publishMessage = jest.fn(async pub => {
+    if (pub.content === '1') throw {code: 500};
+    return {code: 202, params: {seq: ++seq}};
+  });
+  for (const name of '12') await box.enqueue(topic, {content: name}, 'client-id-' + name + '-000000');
+  await settle(box, 12000);
+  expect(sent(client)).toBe('11112');
+  expect(first(box).draft._failed).toBe(true);
+});
+
+test('messages wait while the user has turned reading off', async () => {
+  const {box, topic, client} = setup();
+  let seq = 0;
+  box.sync = {revoke: jest.fn(), request: jest.fn(), rejoined: jest.fn(), close: jest.fn()};
+  client.publishMessage = jest.fn(async () => {
+    // The access has changed while the message was on its way.
+    if (!seq++) { topic._readDisabled = true; throw {code: 403}; }
+    return {code: 202, params: {seq}};
+  });
+  for (const name of '12') await box.enqueue(topic, {content: name}, 'client-id-' + name + '-000000');
+  await settle(box, 5000);
+  expect(sent(client)).toBe('1');
+  expect(box.sync.revoke).not.toHaveBeenCalled();
+  expect([...box.entries.values()].map(e => [e.draft._failed, !!e.row.failed])).toEqual([[true, false], [true, false]]);
+  topic._readDisabled = false;
+  await box.resume(topic.name);
+  await settle(box, 3000);
+  expect(sent(client)).toBe('112');
 });

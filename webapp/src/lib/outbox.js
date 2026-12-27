@@ -72,6 +72,7 @@ export default class Outbox {
     this.throttledUntil = 0;
     // One of them is being sent.
     this.pacing = false;
+    this.lastCreated = 0;
   }
 
   active() {
@@ -94,8 +95,9 @@ export default class Outbox {
       throw new Error('Session ended');
     }
     const payload = JSON.stringify({content: pub.content, head: {...pub.head, [CMID]: id}});
-    const row = {server: this.server, uid: this.uid, topic: topic.name, id, payload,
-      created: Date.now(), attempts: 0};
+    // Unique: messages are sent in this order.
+    const created = this.lastCreated = Math.max(Date.now(), this.lastCreated + 1);
+    const row = {server: this.server, uid: this.uid, topic: topic.name, id, payload, created, attempts: 0};
     await transaction('readwrite', store => store.add(row));
     this.track(row, true);
   }
@@ -108,6 +110,38 @@ export default class Outbox {
       await Promise.all([...names].map(name => this.client.getTopic(name).isSubscribed() ?
         this.resume(name) : this.onTerm(name)));
     }
+  }
+
+  // Messages of one chat are sent one at a time in the order they were written.
+  // The others wait until this one is confirmed or left to the user.
+  waiting(name) {
+    return [...this.entries.values()].filter(e => e.row.topic === name && !e.removed && !e.stuck &&
+      !e.row.failed && !e.row.revoked && e.row.attempts <= this.retries)
+      .sort((a, b) => a.row.created - b.row.created);
+  }
+
+  // Sends the next message of the chat. later: the connection has just been
+  // restored, clients should not all send at once.
+  advance(name, later = false) {
+    if (!this.active() || this.revoked.has(name)) return;
+    const queue = this.waiting(name);
+    if (!queue.length) return;
+    const topic = queue[0].topic;
+    if (!this.client.isAuthenticated() || topic._readDisabled) {
+      // Continued by resume().
+      queue.filter(e => !e.flight).forEach(e => { e.draft._failed = true; });
+      topic.onData?.();
+      return;
+    }
+    if (this.recoveries.has(name)) return;
+    if (this.throttled.size || this.pacing) {
+      queue.filter(e => !e.flight && !this.throttled.has(e)).forEach(e => this.hold(e, this.reason));
+      return;
+    }
+    const next = queue[0];
+    if (next.flight || next.timer) return;
+    if (later) this.schedule(next);
+    else this.run(next);
   }
 
   cancelRecovery() {
@@ -123,6 +157,7 @@ export default class Outbox {
       if (!this.active() || entry.removed || entry.row.failed || !this.client.isAuthenticated()) {
         return;
       }
+      entry.stuck = false;
       if (entry.row.attempts > this.retries) {
         const row = await update(entry.row, current => {
           if (current.failed || current.until > Date.now() || current.attempts <= this.retries) {
@@ -141,10 +176,9 @@ export default class Outbox {
       if ((entry.row.waited || entry.row.throttled) && !entry.flight && !this.throttled.has(entry)) {
         // Refused for too long before. Go on one by one, in order.
         this.hold(entry, entry.row.reason, true);
-      } else if (!entry.timer && !entry.flight) {
-        this.schedule(entry);
       }
     }));
+    this.advance(name, true);
     this.pace();
   }
 
@@ -285,7 +319,7 @@ export default class Outbox {
                   this.giveUp(e);
                 } else if (!e.flight && !e.timer) {
                   // Nothing is going to send it: offer a manual retry.
-                  e.draft._failed = true;
+                  e.stuck = e.draft._failed = true;
                   topic.onData?.();
                 }
               });
@@ -359,10 +393,8 @@ export default class Outbox {
         entry.row = row;
         this.throttledUntil = Math.max(this.throttledUntil, Math.min(row.resume || 0, Date.now() + 60000));
         this.hold(entry, row.reason, Date.now() - row.throttled >= THROTTLE_LIMIT);
-      } else if (initial) {
-        this.run(entry);
       } else {
-        this.schedule(entry);
+        this.advance(row.topic, !initial);
       }
     }
   }
@@ -396,6 +428,7 @@ export default class Outbox {
       this.release(entry);
       clearTimeout(entry.timer);
       entry.removed = removal;
+      this.advance(row.topic);
     }
     return removal;
   }
@@ -420,17 +453,20 @@ export default class Outbox {
     clearTimeout(entry.timer);
     entry.timer = null;
     this.release(entry);
+    entry.stuck = false;
     // A Web Lock also covers suspended tabs. In insecure contexts use the IDB
     // claim alone, with a bounded expiry so a crashed page cannot strand a draft.
     const locks = globalThis.navigator?.locks;
     const flight = locks ? locks.request('outbox:' + JSON.stringify(key(entry.row)), {ifAvailable: true},
       lock => lock ? this.attempt(entry, manual, true) : this.schedule(entry)) : this.attempt(entry, manual);
     entry.flight = flight.catch(err => {
-      entry.draft._failed = true;
+      entry.stuck = entry.draft._failed = true;
       entry.topic.onData?.();
       this.report(err);
     }).finally(() => {
       entry.flight = null;
+      // Otherwise it has a timer, or waits for the connection.
+      if (this.waiting(entry.row.topic)[0] !== entry) this.advance(entry.row.topic);
     });
     return entry.flight;
   }
@@ -514,6 +550,18 @@ export default class Outbox {
       }
       // A declined first invitation is not revocation of an existing
       // subscription. Keep the original draft available for manual retry.
+      if (err.code === 403 && topic._readDisabled) {
+        // The user has turned reading off and may turn it on again.
+        await update(row, current => {
+          if (current.attempts !== row.attempts) return false;
+          current.attempts = row.attempts = Math.max(0, row.attempts - 1);
+          current.until = row.until = 0;
+          return true;
+        });
+        draft._failed = true;
+        topic.onData?.();
+        return;
+      }
       if (!topic._previewPeer && (err.code === 403 || err.code === 404)) {
         if (!topic.isSubscribed() && this.sync) {
           this.sync.revoke(topic);

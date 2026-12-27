@@ -243,7 +243,7 @@ export default class MetaGetBuilder {
   withLaterDel(limit) {
     // Specify 'since' only if we have already received some messages. If
     // we have no locally cached messages then we don't care if any messages were deleted.
-    return this.withDel(this.topic._maxSeq > 0 ? this.topic._maxDel + 1 : undefined, limit);
+    return this.withDel(this.topic._maxSeq > 0 ? this.topic.deletionsSince() : undefined, limit);
   }
 
   /**
