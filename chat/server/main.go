@@ -11,8 +11,10 @@ package main
 //go:generate protoc --go_out=../pbx --go_opt=paths=source_relative --go-grpc_out=../pbx --go-grpc_opt=paths=source_relative ../pbx/model.proto
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
+	"github.com/tinode/chat/server/notify"
 	"net/http"
 	"os"
 	"runtime"
@@ -45,7 +47,6 @@ import (
 
 	// Push notifications
 	"github.com/tinode/chat/server/push"
-	_ "github.com/tinode/chat/server/push/fcm"
 	_ "github.com/tinode/chat/server/push/stdout"
 	_ "github.com/tinode/chat/server/push/tnpg"
 
@@ -380,6 +381,9 @@ func main() {
 	flag.Parse()
 
 	logs.Init(os.Stderr, *logFlags)
+	if startNotificationFixture() {
+		return
+	}
 
 	curwd, err := os.Getwd()
 	if err != nil {
@@ -416,6 +420,12 @@ func main() {
 		file.Close()
 	}
 
+	if os.Getenv("ONCEWIRE_NOTIFY_ROLE") == "worker" {
+		if err = runNotificationWorker(&config); err != nil {
+			logs.Err.Fatal(err)
+		}
+		return
+	}
 	if *listenOn != "" {
 		config.Listen = *listenOn
 	}
@@ -727,6 +737,7 @@ func main() {
 		}()
 	}
 
+	registerOldNotificationFixture()
 	pushHandlers, err := push.Init(config.Push)
 	if err != nil {
 		logs.Err.Fatal("Failed to initialize push notifications:", err)
@@ -758,6 +769,11 @@ func main() {
 		traceNode = globals.cluster.thisNodeName
 	}
 
+	stopNotifications, err := notify.Start(context.Background(), metrics.registry, store.Store.GetAdapter(), *clusterSelf, nil, notificationHooks())
+	if err != nil {
+		logs.Err.Fatal(err)
+	}
+	defer stopNotifications()
 	// Keep inactive LP sessions for 15 seconds
 	globals.sessionStore = NewSessionStore(idleSessionTimeout + 15*time.Second)
 	// The hub (the main message router)

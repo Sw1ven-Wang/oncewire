@@ -60,6 +60,7 @@ type ChannelReq struct {
 
 // Payload is content of the push.
 type Payload struct {
+	Instance string `json:"-"`
 	// Action type of the push: new message (msg), new subscription (sub), etc.
 	What string `json:"what"`
 	// If this is a silent push: perform action but do not show a notification to the user.

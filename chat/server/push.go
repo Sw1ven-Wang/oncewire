@@ -34,6 +34,7 @@ func (t *Topic) pushForData(fromUid types.Uid, data *MsgServerData, msgMarkedAsR
 		To: make(map[types.Uid]push.Recipient, t.subsCount()),
 		Payload: push.Payload{
 			What:        push.ActMsg,
+			Instance:    data.Instance,
 			Silent:      false,
 			Topic:       t.name,
 			From:        data.From,

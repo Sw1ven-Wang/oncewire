@@ -44,6 +44,7 @@ type Handler struct {
 	channel   chan *push.ChannelReq
 	stop      chan bool
 	projectID string
+	delivery  *configType
 
 	client *legacy.Client
 	v1     *fcmv1.Service
