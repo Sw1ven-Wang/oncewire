@@ -1,13 +1,27 @@
-# im-525f319 2026-12-27 02:01:01 bash tests/backup.sh
-校验通过 .run/backup-mod-20261227-020115-qzSmjL
-已备份 .run/backup-mod-20261227-020124-Teh1K7
-已恢复 .run/backup-mod-20261227-020115-qzSmjL。请启动与该备份相同版本的程序。
-PASS 空卷恢复数据库、附件和分片
+# im-0729321 2026-12-27 06:31:33 bash tests/backup.sh
+校验通过 .run/backup-mod-20261227-063147-D181uc
+已备份 .run/backup-mod-20261227-063157-5yztj6
+已恢复 .run/backup-mod-20261227-063147-D181uc。请启动与该备份相同版本的程序。
+PASS 解包中断后正常备份，空卷恢复数据库、附件和分片
 PASS 校验失败不覆盖现有数据
-已备份 .run/backup-mod-20261227-020146-KZHZ6H
-已恢复 .run/backup-mod-20261227-020139-Xe1TIJ。请启动与该备份相同版本的程序。
+已备份 .run/backup-mod-20261227-063224-U4CS3f
+已恢复 .run/backup-mod-20261227-063216-jSf8MJ。请启动与该备份相同版本的程序。
 PASS 恢复前的配套备份可回读
-已备份 .run/backup-mod-20261227-020155-cuB07P
-已恢复 .run/backup-mod-20261227-020115-qzSmjL/../legacy-im-backup-test.sql。请启动与该备份相同版本的程序。
+已备份 .run/backup-mod-20261227-063233-l2q5eb
+已恢复 .run/backup-mod-20261227-063147-D181uc/../legacy-im-backup-test.sql。请启动与该备份相同版本的程序。
 PASS 旧 SQL 只恢复数据库
+mysqldump: Couldn't execute 'SHOW FIELDS FROM `invalid`': View 'tinode.invalid' references invalid table(s) or column(s) or function(s) or definer/invoker of view lack rights to use them (1356)
+PASS 导出失败保留原库
+中断现场仅供排查，不能作为备份恢复
+中断现场仅供排查，不能作为备份恢复
+PASS 建立版本表之前中断，另存现有数据后恢复
+中断现场仅供排查，不能作为备份恢复
+中断现场仅供排查，不能作为备份恢复
+PASS 替换附件时中断，临时文件不进备份
+已备份 .run/backup-mod-20261227-063309-BIIjpN
+ERROR 1146 (42S02) at line 61: Table 'tinode.no_such_table' doesn't exist
+中断现场仅供排查，不能作为备份恢复
+中断现场仅供排查，不能作为备份恢复
+校验通过 .run/backup-mod-20261227-063325-Xskk82
+PASS 已有版本表的导入中断仍标为不完整，恢复成功后可正常备份
 exit 0

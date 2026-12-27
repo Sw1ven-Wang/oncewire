@@ -1,22 +1,22 @@
-# im-525f319 2026-12-27 02:12:13 node tests/run-m3.mjs
+# im-0729321 2026-12-27 06:43:12 node tests/run-m3.mjs
 ====================================================================
-M3 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-525f319
+M3 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-0729321
 ====================================================================
 
 >>> 并行运行：m3-longlist.mjs（10,000条 T09）+ m3-product.mjs（3上下文产品流）+ m3-qa-extra.mjs（外部补充E1-E6）...
-  [PASS] M3_T09_longlist_10k (49654ms) T09 万条混合高度虚拟化长列表、锚定、搜索、多选与跟底 — {"baseline":false,"result":{"rows":69,"peakRows":190,"nodes":736,"longTasks":1,"maxTaskMs":64,"totalTaskMs":64,"heapMiB":12},"shifts":{"prepend":{"before":{"seq":9947,"offset":-6.03125},"after":{"seq":9947,"offset":-5.328125},"delta":0.703125},"middlePrepend":{"before":{"seq":7455,"offset":-30.65625},"after":{"seq":7455,"offset":-30.65625},"delta":0},"insert":{"before":{"seq":5012,"offset":-21.65625},"after":{"seq":5012,"offset":-21.65625},"delta":0},"image":{"before":{"seq":5012,"offset":-21.65625},"after":{"seq":5012,"offset":-21.65625},"delta":0},"resize":{"before":{"seq":5012,"offset":-21.65625},"after":{"seq":5012,"offset":-21.65625},"delta":0},"arrival":{"before":{"seq":5012,"offset":-21.65625},"after":{"seq":5012,"offset":-21.65625},"delta":0}},"errors":[]} | PASS anchors, virtualized search, selection, unread barrier, new message count and bottom follow
-  [PASS] M3_product_3ctx (29013ms) M3 三独立上下文产品流、断线重连、上传重试、390×844 与退出再登录 — im-rv 28.3 PASS I4 无效令牌 404 | im-rv 28.3 PASS
-  [PASS] M3_scroll_race (6975ms) 滚动瞬间恰好重绘，阅读位置不被拉回 — PASS 滚到 60 重绘后首行 60 | PASS 滚到 250 重绘后首行 250
-  [PASS] M3_create_group (7877ms) 建群应答前后的切换、后退、断线与被拒，不重复建群 — PASS 建成后应答丢失：给出提示，重连后不重复建群 | PASS 重连后能打开已建成的群
-  [PASS] E1_T09_real_insert_lazy_image_fast_drag (15015ms) T09 外部补充：真实服务端图片延迟加载 + 真实WS历史中部插入 + 快速拖动滚动条无长时间空白 — virtual=true realInsertDelta=0.00px realLazyImgDelta=0.00px(natH=320) fastDragBlank=0/15(max0ms,peakRows=67)
-  [PASS] E2_narrow_390x844_and_360x640 (2874ms) 窄屏 390×844 与 360×640 列表/聊天/信息页无横向溢出且输入框可用 — 390x844 & 360x640 list/chat/info overflow=0 inputUsable=true backNav=ok
-  [PASS] E3_keyboard_only_full_journey (3107ms) 纯键盘全流程（零鼠标点击）：登录→搜索→私聊→建群→发送→退群 + 图标中文可读名 — keyboardOnly(login->search->p2p->group->send->leave)=PASS unnamedIcons=0
-  [PASS] E4_chinese_ui_english_residue_scan (5177ms) 中文界面残留英文全量扫描（登录/列表/新建/聊天/菜单/群信息/账号设置） — scanned=12 screens englishResidues=0
-  [PASS] E5_logout_switch_different_account_isolation (4552ms) 退出换登不同账号隔离：同一浏览器上下文换账号不见前账号消息、联系人与未发草稿 — uBEmptyList=true uBSeesNoAData=true leakedDraftPubs=0
-  [PASS] E6_owner_delete_group_info_security (3357ms) 群主通过 信息→安全→删除聊天 删除群组应成功且无运行时异常 — ownerDeleteGroupViaSecurity=PASS
+  [PASS] M3_T09_longlist_10k (46661ms) T09 万条混合高度虚拟化长列表、锚定、搜索、多选与跟底 — {"baseline":false,"result":{"rows":69,"peakRows":190,"nodes":736,"longTasks":1,"maxTaskMs":63,"totalTaskMs":63,"heapMiB":12},"shifts":{"prepend":{"before":{"seq":9947,"offset":-6.03125},"after":{"seq":9947,"offset":-5.328125},"delta":0.703125},"middlePrepend":{"before":{"seq":7455,"offset":-30.65625},"after":{"seq":7455,"offset":-30.65625},"delta":0},"insert":{"before":{"seq":5012,"offset":-21.65625},"after":{"seq":5012,"offset":-21.65625},"delta":0},"image":{"before":{"seq":5012,"offset":-21.65625},"after":{"seq":5012,"offset":-21.65625},"delta":0},"resize":{"before":{"seq":5012,"offset":-21.65625},"after":{"seq":5012,"offset":-21.65625},"delta":0},"arrival":{"before":{"seq":5012,"offset":-21.65625},"after":{"seq":5012,"offset":-21.65625},"delta":0}},"errors":[]} | PASS anchors, virtualized search, selection, unread barrier, new message count and bottom follow
+  [PASS] M3_product_3ctx (26356ms) M3 三独立上下文产品流、断线重连、上传重试、390×844 与退出再登录 — im-rv 26 PASS I4 无效令牌 404 | im-rv 26 PASS
+  [PASS] M3_scroll_race (5840ms) 滚动瞬间恰好重绘，阅读位置不被拉回 — PASS 滚到 60 重绘后首行 60 | PASS 滚到 250 重绘后首行 250
+  [PASS] M3_create_group (7869ms) 建群应答前后的切换、后退、断线与被拒，不重复建群 — PASS 建成后应答丢失：给出提示，重连后不重复建群 | PASS 重连后能打开已建成的群
+  [PASS] E1_T09_real_insert_lazy_image_fast_drag (13810ms) T09 外部补充：真实服务端图片延迟加载 + 真实WS历史中部插入 + 快速拖动滚动条无长时间空白 — virtual=true realInsertDelta=0.00px realLazyImgDelta=0.00px(natH=320) fastDragBlank=0/15(max0ms,peakRows=67)
+  [PASS] E2_narrow_390x844_and_360x640 (2737ms) 窄屏 390×844 与 360×640 列表/聊天/信息页无横向溢出且输入框可用 — 390x844 & 360x640 list/chat/info overflow=0 inputUsable=true backNav=ok
+  [PASS] E3_keyboard_only_full_journey (2828ms) 纯键盘全流程（零鼠标点击）：登录→搜索→私聊→建群→发送→退群 + 图标中文可读名 — keyboardOnly(login->search->p2p->group->send->leave)=PASS unnamedIcons=0
+  [PASS] E4_chinese_ui_english_residue_scan (5296ms) 中文界面残留英文全量扫描（登录/列表/新建/聊天/菜单/群信息/账号设置） — scanned=12 screens englishResidues=0
+  [PASS] E5_logout_switch_different_account_isolation (4477ms) 退出换登不同账号隔离：同一浏览器上下文换账号不见前账号消息、联系人与未发草稿 — uBEmptyList=true uBSeesNoAData=true leakedDraftPubs=0
+  [PASS] E6_owner_delete_group_info_security (3312ms) 群主通过 信息→安全→删除聊天 删除群组应成功且无运行时异常 — ownerDeleteGroupViaSecurity=PASS
 
 ==================== M3 逐项验收结果汇总 ====================
-目标: http://127.0.0.1:6290 (im-rv, build=im-525f319) | 总耗时: 49.7s
+目标: http://127.0.0.1:6290 (im-rv, build=im-0729321) | 总耗时: 46.7s
   PASS | M3_T09_longlist_10k                          | T09 万条混合高度虚拟化长列表、锚定、搜索、多选与跟底
   PASS | M3_product_3ctx                              | M3 三独立上下文产品流、断线重连、上传重试、390×844 与退出再登录
   PASS | M3_scroll_race                               | 滚动瞬间恰好重绘，阅读位置不被拉回

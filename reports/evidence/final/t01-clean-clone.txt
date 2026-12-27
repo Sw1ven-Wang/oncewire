@@ -1,20 +1,20 @@
-# 全新克隆 525f319 2026-12-27 02:22:31 tests/t01.sh
-PASS im-525f319 群聊 重启后重新登录，发送人、序号和正文一致
-PASS im-525f319 私聊 重启后重新登录，发送人、序号和正文一致
+# im-0729321 2026-12-27 06:50:07 bash tests/t01.sh
+PASS im-0729321 群聊 重启后重新登录，发送人、序号和正文一致
+PASS im-0729321 私聊 重启后重新登录，发送人、序号和正文一致
 ====================================================================
-M1 独立验收总入口 | BASE=http://127.0.0.1:6296 | PROJECT=im-t01 | BUILD=im-525f319
+M1 独立验收总入口 | BASE=http://127.0.0.1:6296 | PROJECT=im-t01 | BUILD=im-0729321
 ====================================================================
 
 >>> 运行套件: m1-browser.mjs ...
-  [PASS] B1_T01_login_group_p2p (7586ms) T01 三账号登录、改造版标识、建群与私聊 — group=QA群-72282 build=im-525f319 3-user group+p2p verified
-  [PASS] B2_T02_drop_ack_retry_single_bubble (8773ms) T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 — cmid=5e8bf35c-b44b-4c7f-897f-178534be881e seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
-  [PASS] B3_r2_202_noseq_unconfirmed (142ms) r2 无 params.seq 的 202 判为待确认，重试后单气泡 — 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
-  [PASS] B4_refresh_recovery (1857ms) 刷新恢复：未送达草稿刷新后恢复并可重试送达 — recoveredStatus=unconfirmed -> delivered alice=1 bob=1
-  [PASS] B5_T05_logout_switch_account (4475ms) T05 退出换账号不见他人待发草稿 — carolSeesAliceDraft=false leakedPubs=0 aliceSwitchBackRecovered=true
-  [PASS] B6_offline_external_network (1046ms) 断外网仍可正常加载页面且无外部依赖 — externalRequests=0 pageErrors=0 loadedFonts=Material Icons,Roboto
+  [PASS] B1_T01_login_group_p2p (7388ms) T01 三账号登录、改造版标识、建群与私聊 — group=QA群-31485 build=im-0729321 3-user group+p2p verified
+  [PASS] B2_T02_drop_ack_retry_single_bubble (8794ms) T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 — cmid=bed5b877-dd00-4c59-8ad5-1c4f3ec2e0d3 seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
+  [PASS] B3_r2_202_noseq_unconfirmed (126ms) r2 无 params.seq 的 202 判为待确认，重试后单气泡 — 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
+  [PASS] B4_refresh_recovery (1896ms) 刷新恢复：未送达草稿刷新后恢复并可重试送达 — recoveredStatus=unconfirmed -> delivered alice=1 bob=1
+  [PASS] B5_T05_logout_switch_account (4500ms) T05 退出换账号不见他人待发草稿 — carolSeesAliceDraft=false leakedPubs=0 aliceSwitchBackRecovered=true
+  [PASS] B6_offline_external_network (1067ms) 断外网仍可正常加载页面且无外部依赖 — externalRequests=0 pageErrors=0 loadedFonts=Material Icons,Roboto
 
 ==================== M1 逐项验收结果汇总 ====================
-目标: http://127.0.0.1:6296 (im-t01, build=im-525f319) | 总耗时: 24.4s
+目标: http://127.0.0.1:6296 (im-t01, build=im-0729321) | 总耗时: 24.2s
   PASS | B1_T01_login_group_p2p               | T01 三账号登录、改造版标识、建群与私聊
   PASS | B2_T02_drop_ack_retry_single_bubble  | T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡
   PASS | B3_r2_202_noseq_unconfirmed          | r2 无 params.seq 的 202 判为待确认，重试后单气泡

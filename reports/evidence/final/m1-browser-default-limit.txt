@@ -1,10 +1,10 @@
-# im-525f319 2026-12-27 02:15:34 node tests/m1-browser.mjs
-=== M1 Browser Acceptance | BASE=http://127.0.0.1:6290 BUILD=im-525f319 ===
-[PASS] B1_T01_login_group_p2p T01 三账号登录、改造版标识、建群与私聊 (7380ms) group=QA群-38759 build=im-525f319 3-user group+p2p verified
-[PASS] B2_T02_drop_ack_retry_single_bubble T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 (8792ms) cmid=9843d183-e9a2-4d79-8fe3-3e9fc10d1f07 seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
-[PASS] B3_r2_202_noseq_unconfirmed r2 无 params.seq 的 202 判为待确认，重试后单气泡 (131ms) 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
-[PASS] B4_refresh_recovery 刷新恢复：未送达草稿刷新后恢复并可重试送达 (1998ms) recoveredStatus=unconfirmed -> delivered alice=1 bob=1
-[PASS] B5_T05_logout_switch_account T05 退出换账号不见他人待发草稿 (4546ms) carolSeesAliceDraft=false leakedPubs=0 aliceSwitchBackRecovered=true
-[PASS] B6_offline_external_network 断外网仍可正常加载页面且无外部依赖 (1057ms) externalRequests=0 pageErrors=0 loadedFonts=Material Icons,Roboto
+# im-0729321 2026-12-27 06:46:30 node tests/m1-browser.mjs
+=== M1 Browser Acceptance | BASE=http://127.0.0.1:6290 BUILD=im-0729321 ===
+[PASS] B1_T01_login_group_p2p T01 三账号登录、改造版标识、建群与私聊 (7484ms) group=QA群-94409 build=im-0729321 3-user group+p2p verified
+[PASS] B2_T02_drop_ack_retry_single_bubble T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 (8793ms) cmid=5acf0673-1f77-4ffd-a9bd-d2106b6fba3f seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
+[PASS] B3_r2_202_noseq_unconfirmed r2 无 params.seq 的 202 判为待确认，重试后单气泡 (133ms) 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
+[PASS] B4_refresh_recovery 刷新恢复：未送达草稿刷新后恢复并可重试送达 (2041ms) recoveredStatus=unconfirmed -> delivered alice=1 bob=1
+[PASS] B5_T05_logout_switch_account T05 退出换账号不见他人待发草稿 (4500ms) carolSeesAliceDraft=false leakedPubs=0 aliceSwitchBackRecovered=true
+[PASS] B6_offline_external_network 断外网仍可正常加载页面且无外部依赖 (1049ms) externalRequests=0 pageErrors=0 loadedFonts=Material Icons,Roboto
 --- Browser Summary: PASS=6 FAIL=0 ---
 exit 0
