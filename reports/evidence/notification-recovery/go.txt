@@ -1,0 +1,49 @@
+## go-all
+server/db/postgres/tests/postgres_test.go:1385:16: undefined: backend.GetTestAdapter
+server/db/rethinkdb/tests/rethink_test.go:1552:16: undefined: backend.GetTestAdapter
+server/db/mongodb/tests/mongo_test.go:1256:16: undefined: backend.GetTestAdapter
+ok  	github.com/tinode/chat/server	34.908s
+ok  	github.com/tinode/chat/server/db	1.040s
+ok  	github.com/tinode/chat/server/db/common	1.017s
+FAIL	github.com/tinode/chat/server/db/mongodb/tests [build failed]
+ok  	github.com/tinode/chat/server/db/mysql	81.133s
+ok  	github.com/tinode/chat/server/db/mysql/tests	3.136s
+FAIL	github.com/tinode/chat/server/db/postgres/tests [build failed]
+FAIL	github.com/tinode/chat/server/db/rethinkdb/tests [build failed]
+ok  	github.com/tinode/chat/server/drafty	1.020s
+ok  	github.com/tinode/chat/server/media	1.014s
+ok  	github.com/tinode/chat/server/media/fs	1.038s
+ok  	github.com/tinode/chat/server/notify	3.250s
+ok  	github.com/tinode/chat/server/push	1.020s
+ok  	github.com/tinode/chat/server/push/fcm	1.047s
+ok  	github.com/tinode/chat/server/ringhash	1.017s
+ok  	github.com/tinode/chat/server/store	1.018s
+WARNING: DATA RACE
+WARNING: DATA RACE
+--- FAIL: TestUidGeneratorInitConcurrent (0.00s)
+FAIL
+FAIL	github.com/tinode/chat/server/store/types	0.307s
+FAIL
+## go-selected
+ok  	github.com/tinode/chat/server	33.832s
+ok  	github.com/tinode/chat/server/db	1.023s
+ok  	github.com/tinode/chat/server/db/common	1.018s
+ok  	github.com/tinode/chat/server/db/mysql	73.978s
+ok  	github.com/tinode/chat/server/db/mysql/tests	3.610s
+ok  	github.com/tinode/chat/server/drafty	1.019s
+ok  	github.com/tinode/chat/server/media	1.019s
+ok  	github.com/tinode/chat/server/media/fs	1.049s
+ok  	github.com/tinode/chat/server/notify	3.468s
+ok  	github.com/tinode/chat/server/push	1.008s
+ok  	github.com/tinode/chat/server/push/fcm	1.040s
+ok  	github.com/tinode/chat/server/ringhash	1.017s
+ok  	github.com/tinode/chat/server/store	1.017s
+ok  	github.com/tinode/chat/server/store/types	1.341s
+## go-fault
+ok  	github.com/tinode/chat/server	32.268s
+ok  	github.com/tinode/chat/server/db/mysql	74.322s
+ok  	github.com/tinode/chat/server/notify	2.946s
+ok  	github.com/tinode/chat/server/push	1.018s
+ok  	github.com/tinode/chat/server/push/fcm	1.038s
+## go-notify
+ok  	github.com/tinode/chat/server/notify	12.474s

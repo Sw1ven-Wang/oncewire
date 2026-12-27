@@ -1,0 +1,12 @@
+2026-12-27T21:20:22Z build im-71633c8 im-3da460b
+{"step":"before","events":4,"unpublished":0,"unplanned":3,"open":3,"oldest_ms":128,"accepted":1,"pending":3,"failed":0,"skipped":0,"tasks":1,"accepted_tasks":1,"retry_tasks":0,"failed_tasks":0,"skipped_tasks":0,"attempts":1}
+2026-12-27T21:20:45Z stop-ingress
+2026-12-27T21:20:46Z off
+{"step":"off","checked":4,"next":5,"duplicate":true,"deleted":false,"routes":"1,1,1,1,0","events":4,"unpublished":0,"unplanned":0,"open":0,"oldest_ms":0,"accepted":1,"pending":0,"failed":0,"skipped":3,"tasks":1,"accepted_tasks":1,"retry_tasks":0,"failed_tasks":0,"skipped_tasks":0,"attempts":1}
+2026-12-27T21:20:57Z mismatch-detected
+2026-12-27T21:21:17Z restored 4	1	4	3
+2026-12-27T21:21:24Z old-binary im-3da460b
+{"step":"old","checked":5,"next":6,"duplicate":true,"deleted":true,"routes":"1,1,1,1,0,0","events":4,"unpublished":0,"unplanned":0,"open":0,"oldest_ms":0,"accepted":1,"pending":0,"failed":0,"skipped":3,"tasks":1,"accepted_tasks":1,"retry_tasks":0,"failed_tasks":0,"skipped_tasks":0,"attempts":1}
+2026-12-27T21:21:34Z upgraded-again im-71633c8
+{"step":"again","checked":6,"next":7,"duplicate":true,"deleted":false,"routes":"1,1,1,1,0,0,0","events":4,"unpublished":0,"unplanned":0,"open":0,"oldest_ms":0,"accepted":1,"pending":0,"failed":0,"skipped":3,"tasks":1,"accepted_tasks":1,"retry_tasks":0,"failed_tasks":0,"skipped_tasks":0,"attempts":1}
+2026-12-27T21:21:34Z done
