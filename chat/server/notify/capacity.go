@@ -87,12 +87,18 @@ func (s *service) sample(ctx context.Context) (int64, map[string]int64, time.Dur
 				return 0, nil, 0, err
 			}
 			counts["events"] = n
-			for _, state := range []string{"ready", "sending", "retry", "accepted", "skipped", "failed"} {
-				if err = tx.GetContext(ctx, &n, "SELECT COUNT(*) FROM notify_tasks WHERE state=?", state); err != nil {
-					return 0, nil, 0, err
-				}
-				counts[state] = n
-				counts["tasks"] += n
+			// READ COMMITTED takes a new snapshot per statement. Count every
+			// state together so transitions cannot hide tasks or count them twice.
+			var states []struct {
+				State string
+				N     int64
+			}
+			if err = tx.SelectContext(ctx, &states, "SELECT state,COUNT(*) AS n FROM notify_tasks GROUP BY state"); err != nil {
+				return 0, nil, 0, err
+			}
+			for _, r := range states {
+				counts[r.State] = r.N
+				counts["tasks"] += r.N
 			}
 			if err = tx.GetContext(ctx, &old, "SELECT COALESCE(TIMESTAMPDIFF(SECOND,MIN(createdat),UTC_TIMESTAMP(3)),0) FROM notify_outbox WHERE purgeat IS NULL"); err != nil {
 				return 0, nil, 0, err
