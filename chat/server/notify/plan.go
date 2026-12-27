@@ -16,7 +16,8 @@ func (s *service) consume(ctx context.Context) {
 	for ctx.Err() == nil {
 		client, err := s.client(kgo.ConsumeTopics(topic), kgo.ConsumerGroup(group), kgo.DisableAutoCommit(),
 			kgo.BlockRebalanceOnPoll(), kgo.SessionTimeout(9*time.Second), kgo.HeartbeatInterval(2*time.Second),
-			kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.FetchMaxWait(100*time.Millisecond))
+			kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+			kgo.FetchMinBytes(8<<10), kgo.FetchMaxWait(120*time.Millisecond))
 		if err != nil {
 			s.count("kafka_error", 1)
 			sleep(ctx, time.Second)

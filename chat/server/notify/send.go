@@ -146,7 +146,7 @@ func (s *service) dispatch(ctx context.Context) {
 		}
 		if len(rows) == 0 {
 			<-slots
-			sleep(ctx, 60*time.Millisecond)
+			sleep(ctx, 100*time.Millisecond)
 			continue
 		}
 		// Use the same visibility rules as normal group pushes for badges.

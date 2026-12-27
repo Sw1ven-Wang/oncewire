@@ -108,6 +108,9 @@ func (s *service) relay(ctx context.Context, shard int) {
 			sleep(ctx, 500*time.Millisecond)
 			continue
 		}
+		// Coalesce light traffic into a single mark per shard per window.
+		// Full batches and slow publishes need no additional delay.
+		next := time.Now().Add(150 * time.Millisecond)
 		rows, err := s.head(ctx, l, shard)
 		if err != nil {
 			s.count("db_error", 1)
@@ -115,7 +118,7 @@ func (s *service) relay(ctx context.Context, shard int) {
 			continue
 		}
 		if len(rows) == 0 {
-			sleep(ctx, 40*time.Millisecond)
+			sleep(ctx, time.Until(next))
 			continue
 		}
 		if s.hooks.AfterClaim != nil {
@@ -151,6 +154,8 @@ func (s *service) relay(ctx context.Context, shard int) {
 			closeClient()
 			s.count("kafka_error", 1)
 			sleep(ctx, 250*time.Millisecond)
+		} else if len(rows) < 128 {
+			sleep(ctx, time.Until(next))
 		}
 	}
 }
