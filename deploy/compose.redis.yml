@@ -4,14 +4,21 @@ x-rate: &rate
     ONCEWIRE_RATE_MODE: redis
     ONCEWIRE_RATE_REDIS_ADDR: redis:6379
     ONCEWIRE_RATE_REDIS_PASSWORD: ${ONCEWIRE_RATE_REDIS_PASSWORD:-}
-  networks: [default, quota]
+# Each node listens for RPC on one address. Keep the default network
+# first, and never advertise a second peer address on a shared network.
 services:
-  tinode-0: *rate
-  tinode-1: *rate
-  tinode-2: *rate
+  tinode-0:
+    <<: *rate
+    networks: {default: {priority: 100}, quota0: {}}
+  tinode-1:
+    <<: *rate
+    networks: {default: {priority: 100}, quota1: {}}
+  tinode-2:
+    <<: *rate
+    networks: {default: {priority: 100}, quota2: {}}
   redis:
     image: redis:7.4.12-alpine
-    networks: [quota]
+    networks: [quota0, quota1, quota2]
     mem_limit: 192m
     restart: on-failure
     volumes: ["quota-data:/data"]
@@ -35,6 +42,8 @@ services:
         unset ONCEWIRE_RATE_REDIS_PASSWORD
         exec docker-entrypoint.sh "$$@"
 networks:
-  quota: {internal: true}
+  quota0: {internal: true}
+  quota1: {internal: true}
+  quota2: {internal: true}
 volumes:
   quota-data: {}
