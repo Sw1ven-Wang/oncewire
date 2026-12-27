@@ -168,8 +168,9 @@ type MsgClientLogin struct {
 
 // MsgClientSub is a subscription request {sub} message.
 type MsgClientSub struct {
-	Id    string `json:"id,omitempty"`
-	Topic string `json:"topic"`
+	Instance string `json:"instance,omitempty"`
+	Id       string `json:"id,omitempty"`
+	Topic    string `json:"topic"`
 
 	// Mirrors {set}.
 	Set *MsgSetQuery `json:"set,omitempty"`
@@ -425,6 +426,7 @@ func (src *MsgAccessMode) describe() string {
 
 // MsgTopicDesc is a topic description, S2C in Meta message.
 type MsgTopicDesc struct {
+	Instance  string     `json:"instance,omitempty"`
 	CreatedAt *time.Time `json:"created,omitempty"`
 	UpdatedAt *time.Time `json:"updated,omitempty"`
 	// Timestamp of the last message
@@ -498,6 +500,7 @@ func (src *MsgTopicDesc) describe() string {
 
 // MsgTopicSub is topic subscription details, sent in Meta message.
 type MsgTopicSub struct {
+	Instance string `json:"instance,omitempty"`
 	// Fields common to all subscriptions
 
 	// Timestamp when the subscription was last updated
@@ -617,7 +620,8 @@ func (src *MsgServerCtrl) describe() string {
 
 // MsgServerData is a server {data} message.
 type MsgServerData struct {
-	Topic string `json:"topic"`
+	Instance string `json:"instance,omitempty"`
+	Topic    string `json:"topic"`
 	// ID of the user who originated the message as {pub}, could be empty if sent by the system
 	From      string         `json:"from,omitempty"`
 	Timestamp time.Time      `json:"ts"`
@@ -651,6 +655,7 @@ func (src *MsgServerData) describe() string {
 
 // MsgServerPres is presence notification {pres} (authoritative update).
 type MsgServerPres struct {
+	Instance  string     `json:"instance,omitempty"`
 	Topic     string     `json:"topic"`
 	Src       string     `json:"src,omitempty"`
 	What      string     `json:"what"`
@@ -730,8 +735,9 @@ func (src *MsgServerPres) describe() string {
 
 // MsgServerMeta is a topic metadata {meta} update.
 type MsgServerMeta struct {
-	Id    string `json:"id,omitempty"`
-	Topic string `json:"topic"`
+	Instance string `json:"instance,omitempty"`
+	Id       string `json:"id,omitempty"`
+	Topic    string `json:"topic"`
 
 	Timestamp *time.Time `json:"ts,omitempty"`
 
@@ -791,6 +797,7 @@ func (src *MsgServerMeta) describe() string {
 
 // MsgServerInfo is the server-side copy of MsgClientNote with From and optionally Src added (non-authoritative).
 type MsgServerInfo struct {
+	Instance string `json:"instance,omitempty"`
 	// Topic to send event to.
 	Topic string `json:"topic"`
 	// Topic where the even has occurred (set only when Topic='me').

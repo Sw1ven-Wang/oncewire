@@ -8,18 +8,18 @@
 
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
-| [`publishHash`](../../../chat/server/topic.go#L1544) | 正文、消息头、附件 | 内容指纹，用来发现“同编号不同内容” |
+| [`publishHash`](../../../chat/server/topic.go#L1562) | 正文、消息头、附件 | 内容指纹，用来发现“同编号不同内容” |
 | [`MessageSaveTransactional`](../../../chat/server/db/mysql/message_save.go#L60) | 消息、编号 | 遇到死锁等临时错误时重试整个事务 |
 | [`saveMessageAttempt`](../../../chat/server/db/mysql/message_save.go#L94) | 同上 | 一次事务，返回序号和是否重复 |
 | [`duplicate`](../../../chat/server/db/mysql/message_save.go#L36) | 已有记录 | 内容相同返回原序号，不同则报冲突 |
 
 一次事务依次做：
 
-1. [锁住会话行](../../../chat/server/db/mysql/message_save.go#L108 "SELECT seqid,state FROM topics WHERE name=? FOR UPDATE")，同一会话的保存排队进行。
+1. [锁住会话行](../../../chat/server/db/mysql/message_save.go#L109 "SELECT seqid,state,")，同一会话的保存排队进行。私聊会在锁内核对会话标识，防止旧消息发到重开的会话。
 2. 查去重表。已有记录就直接返回。
 3. 写消息，序号为“当前最新 + 1”。
 4. 写去重记录，更新会话最新序号，关联附件。
-5. [提交](../../../chat/server/db/mysql/message_save.go#L188 "err = tx.Commit()")。前面任何一步失败，全部撤销。
+5. [提交](../../../chat/server/db/mysql/message_save.go#L192 "err = tx.Commit()")。前面任何一步失败，全部撤销。
 
 **断点**：需要一个临时数据库。
 

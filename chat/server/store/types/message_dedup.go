@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+var ErrChatInstance = errors.New("chat instance changed")
+
+type ChatDeletion struct {
+	Instance string
+	Final    bool
+}
+
 var ErrAttachmentMissing = errors.New("attachment missing")
 var ErrMessageIDConflict = errors.New("message id conflict")
 

@@ -180,6 +180,11 @@ func decodeStoreErrorExplicitTs(err error, id, topic string, serverTs, incomingR
 
 	if err == nil {
 		errmsg = NoErrExplicitTs(id, topic, serverTs, incomingReqTs)
+	} else if err == types.ErrChatInstance {
+		errmsg = ErrMalformedExplicitTs(id, topic, serverTs, incomingReqTs)
+		errmsg.Ctrl.Code = 409
+		errmsg.Ctrl.Text = err.Error()
+		params = map[string]any{"what": "instance"}
 	} else if storeErr, ok := err.(types.StoreError); !ok {
 		errmsg = ErrUnknownExplicitTs(id, topic, serverTs, incomingReqTs)
 	} else {

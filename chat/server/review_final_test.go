@@ -275,15 +275,17 @@ func TestMasterForgetsUsersGoneElsewhere(t *testing.T) {
 	defer h.tearDown()
 	hub.unreg = make(chan *topicUnreg, 1)
 	globals.hub = hub
-	h.topic.userGone = make(chan types.Uid, 8)
+	h.topic.userGone = make(chan *ClusterUserGone, 8)
 	h.topic.killTimer = time.NewTimer(time.Hour)
 	name, a, b := h.topic.name, h.uids[0], h.uids[1]
 	c := &Cluster{}
 	gone := func(uid types.Uid) {
-		if err := c.UserGone(&ClusterUserGone{Topic: name, User: uid.UserId()}, new(bool)); err != nil {
+		done := make(chan error, 1)
+		go func() { done <- c.UserGone(&ClusterUserGone{Topic: name, User: uid.UserId()}, new(bool)) }()
+		h.topic.handleUserGone(<-h.topic.userGone)
+		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		h.topic.handleUserGone(<-h.topic.userGone)
 	}
 	gomock.InOrder(
 		h.ss.EXPECT().Get(name, a, false).Return(&types.Subscription{}, nil), // Has started over.

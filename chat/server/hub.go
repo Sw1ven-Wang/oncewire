@@ -33,6 +33,7 @@ var outgoingMessageSizeDistribution = []float64{1, 2, 4, 8, 16, 32, 64, 128, 256
 
 // Request to hub to remove the topic
 type topicUnreg struct {
+	expected *Topic
 	// Original request, could be nil.
 	pkt *ClientComMessage
 	// Session making the request, could be nil.
@@ -208,7 +209,7 @@ func (h *Hub) run() {
 					meta:        make(chan *ClientComMessage, 64),
 					userStatus:  make(chan *userStatusReq, 1),
 					userDelete:  make(chan *userDeleteReq),
-					userGone:    make(chan types.Uid, 8),
+					userGone:    make(chan *ClusterUserGone, 8),
 					perUser:     make(map[types.Uid]perUserData),
 					exit:        make(chan *shutDown, 1),
 					done:        make(chan struct{}),
@@ -329,6 +330,9 @@ func (h *Hub) run() {
 			go h.topicsStateForUser(status.forUser, status.state == types.StateSuspended)
 
 		case unreg := <-h.unreg:
+			if unreg.expected != nil && h.topicGet(unreg.rcptTo) != unreg.expected {
+				continue
+			}
 			reason := StopNone
 			if unreg.del {
 				reason = StopDeleted
@@ -683,7 +687,13 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 			if !(sub.ModeGiven & sub.ModeWant).IsOwner() {
 				// Case 1.2.2.1 Not the owner, but possibly last subscription in a P2P topic.
 
-				if err := store.Subs.Delete(topic, asUid); err != nil {
+				var change types.ChatDeletion
+				if tcat == types.TopicCatP2P {
+					change, err = store.DeleteChatSubscription(topic, asUid, sub.Instance)
+				} else {
+					err = store.Subs.Delete(topic, asUid)
+				}
+				if err != nil {
 					if err == types.ErrNotFound {
 						sess.queueOut(InfoNoActionReply(msg, now))
 						err = nil
@@ -693,7 +703,9 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 					return err
 				}
 
-				if tcat == types.TopicCatP2P && len(subs) < 2 {
+				if change.Final {
+					pluginTopic(&Topic{name: topic}, plgActDel)
+				} else if tcat == types.TopicCatP2P && change.Instance == "" && len(subs) < 2 {
 					// The other user has left before: delete the entire topic, unless that user has just
 					// started over. If it fails, the next load of the topic will finish it.
 					if deleted, err := store.Topics.DeleteUnused(topic); err != nil {
@@ -705,7 +717,7 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 				}
 
 				// Notify user's other sessions that the subscription is gone
-				presSingleUserOfflineOffline(asUid, msg.Original, "gone", nilPresParams, sess.sid)
+				presSingleUserOfflineOffline(asUid, msg.Original, "gone", &presParams{instance: change.Instance}, sess.sid)
 				if tcat == types.TopicCatP2P && len(subs) == 2 {
 					uname1 := asUid.UserId()
 					uid2 := types.ParseUserId(msg.Original)
@@ -722,7 +734,13 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 				if tcat == types.TopicCatP2P {
 					// The master of the topic may have it loaded. Reply when it knows:
 					// the user may start over right away.
-					globals.cluster.userGone(topic, asUid, func() { sess.queueOut(NoErrReply(msg, now)) })
+					globals.cluster.userGone(topic, asUid, change, func(err error) {
+						if err != nil {
+							sess.queueOut(ErrServiceUnavailableReply(msg, now))
+						} else {
+							sess.queueOut(NoErrReply(msg, now))
+						}
+					})
 					return nil
 				}
 			} else {

@@ -316,6 +316,10 @@ class MessagesView extends React.Component {
       }
 
       if (topic) {
+        topic.onInstanceChanged = () => {
+          this.pendingJump = this.previewPosition = null;
+          this.cancelReads();
+        };
         topic.onData = this.handleMessageUpdate;
         topic.onAllMessagesReceived = this.handleAllMessagesReceived;
         topic.onInfo = this.handleInfoReceipt;
@@ -628,7 +632,7 @@ class MessagesView extends React.Component {
     }
     // Clear callbacks before waiting for a leave response. A later re-open
     // may already have installed a different set by the time it arrives.
-    oldTopic.onData = oldTopic.onAllMessagesReceived = oldTopic.onInfo = undefined;
+    oldTopic.onInstanceChanged = oldTopic.onData = oldTopic.onAllMessagesReceived = oldTopic.onInfo = undefined;
     oldTopic.onMetaDesc = oldTopic.onSubsUpdated = oldTopic.onPres = oldTopic.onAuxUpdated = undefined;
     if (oldTopic.isSubscribed()) {
       oldTopic.leave(false).catch(() => {});
@@ -1864,7 +1868,7 @@ class MessagesView extends React.Component {
               </button>
               <div id="messages-panel" tabIndex={0} ref={this.handleScrollReference} data-testid="msg-list"
                 data-synced-to={win?.syncedTo || 0} data-sync-state={syncError ? 'error' : win?.state || 'idle'}>
-                <MessageWindow key={topic.name}
+                <MessageWindow key={topic.instance || topic.name}
                   position={this.previewPosition?.topic === topic.name ? this.previewPosition : null}
                   onDetach={position => {
                     this.previewPosition = this.state.topic === topic.name ? {...position, topic: topic.name} : null;

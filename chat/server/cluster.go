@@ -1074,8 +1074,11 @@ func (c *Cluster) topicGone(name string) {
 
 // ClusterUserGone names a user who has deleted a P2P topic at a node where it was not loaded.
 type ClusterUserGone struct {
-	Topic string
-	User  string
+	Instance string
+	Final    bool
+	handled  chan error
+	Topic    string
+	User     string
 }
 
 // UserGone is called at the master of a P2P topic: it must not serve a copy with the old members.
@@ -1084,31 +1087,39 @@ func (c *Cluster) UserGone(req *ClusterUserGone, unused *bool) error {
 	if t == nil || t.isProxy {
 		return nil
 	}
+	timer := time.NewTimer(clusterRPCDeadline / 2)
+	defer timer.Stop()
+	req.handled = make(chan error, 1)
 	select {
-	case t.userGone <- types.ParseUserId(req.User):
+	case t.userGone <- req:
 	case <-t.done:
-	case <-time.After(clusterRPCDeadline / 2):
+		return nil
+	case <-timer.C:
 		return errors.New("cluster: topic is busy")
 	}
-	return nil
+	select {
+	case err := <-req.handled:
+		return err
+	case <-t.done:
+		return nil
+	case <-timer.C:
+		return errors.New("cluster: topic is busy")
+	}
 }
 
-// userGone tells the master of a P2P topic that the subscription of the user is deleted,
-// then calls done. It must not wait: called by the hub.
-func (c *Cluster) userGone(name string, uid types.Uid, done func()) {
+// Called from the hub. Only the RPC goroutine may wait for the topic actor.
+func (c *Cluster) userGone(name string, uid types.Uid, change types.ChatDeletion, done func(error)) {
 	if !c.isRemoteTopic(name) {
-		done()
+		done(nil)
 		return
 	}
 	go func() {
-		defer done()
 		node := c.nodes[c.ring.Load().Get(name)]
 		if node == nil {
+			done(errors.New("cluster: no master"))
 			return
 		}
-		if err := node.call("Cluster.UserGone", &ClusterUserGone{Topic: name, User: uid.UserId()}, new(bool)); err != nil {
-			logs.Warn.Println("cluster: master is not told about a deleted subscription", name, err)
-		}
+		done(node.call("Cluster.UserGone", &ClusterUserGone{Topic: name, User: uid.UserId(), Instance: change.Instance, Final: change.Final}, new(bool)))
 	}()
 }
 

@@ -256,6 +256,9 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 		if stopic, err = store.Topics.Get(t.name); err != nil {
 			return err
 		}
+		if pktsub.Instance != "" && (stopic == nil || stopic.Instance != pktsub.Instance) {
+			return types.ErrChatInstance
+		}
 		if stopic == nil {
 			break
 		}
@@ -264,7 +267,18 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 		if subs, err = store.Topics.GetUsers(t.name, nil); err != nil {
 			return err
 		}
-		if len(subs) > 0 {
+		if pktsub.Instance != "" {
+			found := false
+			for _, sub := range subs {
+				if types.ParseUid(sub.User).UserId() == sreg.AsUser {
+					found = true
+				}
+			}
+			if !found {
+				return types.ErrChatInstance
+			}
+		}
+		if t.isProxy || len(subs) > 0 {
 			break
 		}
 		// Case 3, finish the deletion. If another node has just done it and created the topic anew, read that one.
@@ -280,6 +294,7 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 	}
 
 	if stopic != nil {
+		t.instance = stopic.Instance
 		t.created = stopic.CreatedAt
 		t.updated = stopic.UpdatedAt
 		if !stopic.TouchedAt.IsZero() {
@@ -465,12 +480,17 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 			sub2.ModeWant = sub2.ModeWant&globals.typesModeCP2P | types.ModeApprove
 		}
 
-		// Create everything
-		if stopic == nil {
+		// Proxies need both participants for addressing and filtering, but the master
+		// is the only node allowed to create or restore their subscriptions.
+		keepAbsent := pktsub.Instance != "" && !user1only
+		if t.isProxy || keepAbsent {
+			pktsub.Created, pktsub.Newsub = false, false
+		} else if stopic == nil {
 			if err = store.Topics.CreateP2P(sub1, sub2); err != nil {
 				return err
 			}
 
+			t.instance = sub1.Instance
 			t.created = sub1.CreatedAt
 			t.updated = sub1.UpdatedAt
 			t.touched = t.updated
@@ -487,6 +507,7 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 			} else {
 				subToMake = sub2
 			}
+			subToMake.Instance = t.instance
 			if err = store.Subs.Create(subToMake); err != nil {
 				return err
 			}
@@ -513,6 +534,7 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 		t.perUser[userID1] = userData
 
 		t.perUser[userID2] = perUserData{
+			deleted:   keepAbsent,
 			public:    sub2.GetPublic(),
 			trusted:   sub2.GetTrusted(),
 			topicName: userID1.UserId(),

@@ -13,6 +13,7 @@ import (
 
 // presParams defines parameters for creating a presence notification.
 type presParams struct {
+	instance  string
 	userAgent string
 	seqID     int
 	delID     int
@@ -331,7 +332,7 @@ func (t *Topic) presSubsOnline(what, src string, params *presParams, filter *pre
 	}
 
 	globals.hub.routeSrv <- &ServerComMessage{
-		Pres: &MsgServerPres{
+		Pres: &MsgServerPres{Instance: t.instance,
 			Topic:       t.xoriginal,
 			What:        what,
 			Src:         src,
@@ -388,7 +389,7 @@ func (t *Topic) isIncognito() bool {
 // This is needed because the session(s) may be already disconnected by the time it's routed through topic.
 func (t *Topic) presSubsOnlineDirect(what string, params *presParams, filter *presFilters, skipSid string) {
 	msg := &ServerComMessage{
-		Pres: &MsgServerPres{
+		Pres: &MsgServerPres{Instance: t.instance,
 			Topic:  t.xoriginal,
 			What:   what,
 			Acs:    params.packAcs(),
@@ -509,7 +510,7 @@ func (t *Topic) presSubsOffline(what string, params *presParams,
 		}
 
 		globals.hub.routeSrv <- &ServerComMessage{
-			Pres: &MsgServerPres{
+			Pres: &MsgServerPres{Instance: t.instance,
 				Topic:       "me",
 				What:        what,
 				Src:         t.original(uid),
@@ -543,6 +544,7 @@ func (t *Topic) infoSubsOffline(from types.Uid, what string, seq int, skipSid st
 
 		globals.hub.routeSrv <- &ServerComMessage{
 			Info: &MsgServerInfo{
+				Instance:  t.instance,
 				Topic:     "me",
 				Src:       t.original(uid),
 				From:      user,
@@ -570,13 +572,14 @@ func (t *Topic) infoCallSubsOffline(from string, target types.Uid, event string,
 	}
 	msg := &ServerComMessage{
 		Info: &MsgServerInfo{
-			Topic:   "me",
-			Src:     t.original(target),
-			From:    from,
-			What:    "call",
-			Event:   event,
-			SeqId:   seq,
-			Payload: sdp,
+			Instance: t.instance,
+			Topic:    "me",
+			Src:      t.original(target),
+			From:     from,
+			What:     "call",
+			Event:    event,
+			SeqId:    seq,
+			Payload:  sdp,
 		},
 		RcptTo:  target.UserId(),
 		SkipSid: skipSid,
@@ -664,7 +667,7 @@ func (t *Topic) presSingleUserOffline(uid types.Uid, mode types.AccessMode,
 		}
 
 		globals.hub.routeSrv <- &ServerComMessage{
-			Pres: &MsgServerPres{
+			Pres: &MsgServerPres{Instance: t.instance,
 				Topic:     "me",
 				What:      what,
 				Src:       t.original(uid),
@@ -698,7 +701,7 @@ func presSingleUserOfflineOffline(uid types.Uid, original, what string, params *
 	}
 
 	globals.hub.routeSrv <- &ServerComMessage{
-		Pres: &MsgServerPres{
+		Pres: &MsgServerPres{Instance: params.instance,
 			Topic:     "me",
 			What:      what,
 			Src:       original,

@@ -73,6 +73,7 @@ export default class Outbox {
     // One of them is being sent.
     this.pacing = false;
     this.lastCreated = 0;
+    this.firstContacts = new Map();
   }
 
   active() {
@@ -90,7 +91,7 @@ export default class Outbox {
     this.throttled.clear();
   }
 
-  async enqueue(topic, pub, id = clientId()) {
+  async enqueue(topic, pub, id = clientId(), instance = topic.instance) {
     if (!this.active() || this.revoked.has(topic.name)) {
       throw new Error('Session ended');
     }
@@ -98,6 +99,14 @@ export default class Outbox {
     // Unique: messages are sent in this order.
     const created = this.lastCreated = Math.max(Date.now(), this.lastCreated + 1);
     const row = {server: this.server, uid: this.uid, topic: topic.name, id, payload, created, attempts: 0};
+    if (topic.isP2PType()) {
+      row.instance = instance;
+      row.published = instance === null;
+      if (!instance && !row.published) {
+        if (!this.firstContacts.has(row.topic)) this.firstContacts.set(row.topic, id);
+        row.batch = this.firstContacts.get(row.topic);
+      }
+    }
     await transaction('readwrite', store => store.add(row));
     this.track(row, true);
   }
@@ -300,6 +309,13 @@ export default class Outbox {
       try {
         // Background senders need an attachment only. The selected topic
         // reconciles from its own continuous cursor after reattachment.
+        const pending = this.waiting(name)[0];
+        if (topic.isP2PType() && !topic.instance) {
+          // A first contact is created only in attempt(), after a durable claim.
+          this.recoveries.delete(name);
+          if (pending) await this.resume(name);
+          return;
+        }
         await topic.subscribe(name === 'me' ?
           topic.startMetaQuery().withSub().withDesc().withTags().withCred().build() : undefined);
         if (!topic.isSubscribed()) {
@@ -307,6 +323,12 @@ export default class Outbox {
         }
       } catch (err) {
         if (this.recoveries.get(name) === task) {
+          if (err.params?.what === 'instance') {
+            this.recoveries.delete(name);
+            this.instanceLost(topic);
+            this.sync?.unavailable(topic, err);
+            return;
+          }
           if (attempt < 6 && needed() && !definiteFailure(err)) {
             retry(attempt + 1);
           } else {
@@ -364,6 +386,56 @@ export default class Outbox {
     }).catch(this.report);
   }
 
+  // Persist the first subscription for the other drafts typed while it was pending.
+  async bindBatch(row, instance) {
+    if (!row.batch) return;
+    const belongs = peer => peer.topic === row.topic && peer.batch === row.batch &&
+      !peer.instance && peer.published === false;
+    await transaction('readwrite', store => {
+      const request = store.index('account').getAll([row.server, row.uid]);
+      request.onsuccess = () => request.result.filter(belongs).forEach(peer => store.put({...peer, instance}));
+    });
+    for (const entry of this.entries.values()) {
+      if (belongs(entry.row)) entry.row.instance = instance;
+    }
+    this.firstContacts.delete(row.topic);
+  }
+
+  // An absent contact is still actionable from the global pending-message notice.
+  notifyPending() {
+    if (this.active()) this.onPending?.([...this.entries.values()].filter(e => e.row.detached && !e.removed));
+  }
+
+  instanceLost(topic, force = false) {
+    for (const entry of this.entries.values()) {
+      if (entry.row.topic === topic.name && !entry.removed && !entry.row.detached &&
+          (force || ((entry.row.instance || entry.row.published !== false) &&
+          (!topic.instance || entry.row.instance !== topic.instance || !topic.isSubscribed())))) {
+        this.detach(entry);
+      }
+    }
+  }
+
+  detach(entry) {
+    const {row, draft, topic} = entry;
+    this.release(entry);
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    row.detached = row.failed = draft._failed = draft._fatal = true;
+    draft._retry = () => {
+      if (!this.confirmResend || this.confirmResend(entry)) return this.run(entry, true);
+    };
+    this.notifyPending();
+    topic.onData?.();
+    this.advance(row.topic);
+    return update(row, current => {
+      if (current.instance !== row.instance || current.attempts !== row.attempts) return false;
+      current.detached = current.failed = true;
+      current.until = 0;
+      return true;
+    }).catch(this.report);
+  }
+
   track(row, initial = false) {
     if (!this.active()) {
       return;
@@ -386,6 +458,10 @@ export default class Outbox {
       draft._discard = () => this.remove(row);
       draft._confirmed = () => this.remove(row);
       topic.onData?.();
+    }
+    if (topic.isP2PType() && (row.detached || (!row.instance && row.published !== false) ||
+        (row.instance && topic.instance && row.instance !== topic.instance))) {
+      return this.detach(entry);
     }
     if (this.revoked.has(row.topic)) {
       return this.failRevoked(entry);
@@ -421,6 +497,7 @@ export default class Outbox {
     }
     const removal = transaction('readwrite', store => store.delete(key(row))).then(() => {
       this.entries.delete(k);
+      if (entry?.row.detached) this.notifyPending();
       entry?.topic.discardClientDraft(row.id);
     }).catch(err => {
       if (entry) {
@@ -451,7 +528,8 @@ export default class Outbox {
   }
 
   run(entry, manual = false) {
-    if (entry.flight || entry.removed || entry.row.revoked || this.revoked.has(entry.row.topic) || !this.active()) {
+    if (entry.flight || entry.removed || !this.active() ||
+        (!(manual && entry.row.detached) && (entry.row.revoked || this.revoked.has(entry.row.topic)))) {
       return entry.flight;
     }
     clearTimeout(entry.timer);
@@ -476,7 +554,8 @@ export default class Outbox {
   }
 
   async attempt(entry, manual, locked = false) {
-    if (!this.active() || entry.removed || this.revoked.has(entry.row.topic)) {
+    const rebind = manual && entry.row.detached;
+    if (!this.active() || entry.removed || (!rebind && this.revoked.has(entry.row.topic))) {
       return;
     }
     const {topic, draft} = entry;
@@ -490,7 +569,7 @@ export default class Outbox {
     }
     let claimed = false;
     const row = await update(entry.row, current => {
-      if (current.revoked || (!locked && current.until > Date.now()) ||
+      if ((current.revoked && !rebind) || (!locked && current.until > Date.now()) ||
           (!manual && (current.failed || current.attempts > this.retries))) {
         return false;
       }
@@ -508,6 +587,7 @@ export default class Outbox {
     }
     entry.row = row;
     if (!claimed) {
+      if (row.detached) return this.detach(entry);
       if (row.revoked) {
         draft._retry = undefined;
       }
@@ -520,19 +600,51 @@ export default class Outbox {
     draft._failed = draft._fatal = draft._reupload = false;
     topic.onData?.();
     try {
-      if (!this.active() || entry.removed || this.revoked.has(entry.row.topic)) {
+      if (!this.active() || entry.removed || (!rebind && this.revoked.has(entry.row.topic))) {
         throw new Error('Session ended');
       }
+      const peer = topic.isP2PType();
+      if (peer && !rebind && (row.detached || (!row.instance && row.published !== false) ||
+          (topic.instance && row.instance && row.instance !== topic.instance))) {
+        return this.detach(entry);
+      }
       if (!topic.isSubscribed()) {
-        await topic.subscribe();
+        if (peer) await topic.subscribe(undefined, undefined, rebind ? null : row.instance);
+        else await topic.subscribe();
         this.sync?.rejoined(topic);
+      }
+      if (peer) {
+        const instance = topic.instance;
+        if (!instance || (!rebind && row.instance && instance !== row.instance)) return this.detach(entry);
+        if (!row.instance && !rebind) await this.bindBatch(row, instance);
+        // Commit the binding and the "may have published" bit before putting any bytes on the wire.
+        let bound = false;
+        const saved = await update(row, current => {
+          if (current.attempts !== row.attempts || current.until !== row.until ||
+              (!rebind && (current.failed || current.revoked || (current.instance && current.instance !== instance)))) return false;
+          current.instance = instance;
+          current.published = true;
+          current.detached = current.revoked = false;
+          bound = true;
+          return true;
+        });
+        if (!saved) return this.remove(row);
+        if (!bound) return this.detach(entry);
+        Object.assign(row, saved);
+        if (rebind) {
+          this.revoked.delete(row.topic);
+          this.notifyPending();
+        }
+        if (topic.instance !== instance) return this.detach(entry);
       }
       if (!this.active() || entry.removed || this.revoked.has(row.topic) || !this.client.isAuthenticated() || Date.now() >= row.until - this.timeout) {
         throw new Error('Session or claim expired');
       }
       if (!topic.isClientMessageConfirmed(row.id)) {
         // Never serialize the bubble, which can contain upload progress or UI mutations.
-        await topic.publishMessage({...JSON.parse(row.payload), topic: row.topic, from: row.uid,
+        const payload = JSON.parse(row.payload);
+        if (peer) payload.head['x-im-instance'] = row.instance;
+        await topic.publishMessage({...payload, topic: row.topic, from: row.uid,
           ts: draft.ts, noecho: false}, this.timeout);
       }
       if (!topic.isClientMessageConfirmed(row.id)) {
@@ -549,6 +661,7 @@ export default class Outbox {
       if (topic.isClientMessageConfirmed(row.id)) {
         return this.remove(row);
       }
+      if (err.params?.what === 'instance' || row.detached) return this.detach(entry);
       if (this.revoked.has(row.topic)) {
         return this.failRevoked(entry);
       }

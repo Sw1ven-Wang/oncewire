@@ -247,6 +247,17 @@ export default class HistorySync {
     this.revoked = new Set();
     this.reopening = new Map();
     this.periodic();
+    client.onChatChanged = topic => {
+      if (this.closed) return;
+      clearTimeout(this.windows.get(topic.name)?.retry);
+      this.windows.delete(topic.name);
+      this.revoked.delete(topic.name);
+      outbox.revoked.delete(topic.name);
+      topic.onInstanceChanged?.();
+      outbox.instanceLost(topic);
+      if (this.current === topic) queueMicrotask(() => this.request(topic, true));
+      this.changed();
+    };
   }
 
   window(topic) {
@@ -317,7 +328,7 @@ export default class HistorySync {
       return;
     }
     if (!this.reopening.has(topic)) {
-      const flight = topic.subscribe().then(() => {
+      const flight = topic.subscribe(undefined, undefined, null).then(() => {
         if (this.closed || this.client.cacheGetTopic(topic.name) !== topic || !topic.isSubscribed()) {
           return;
         }
@@ -370,7 +381,8 @@ export default class HistorySync {
       this.release();
     }
     this.windows.delete(topic.name);
-    this.outbox.revoke(topic.name);
+    if (topic.isP2PType()) this.outbox.instanceLost(topic, true);
+    else this.outbox.revoke(topic.name);
     this.revoked.delete(topic.name);
     this.outbox.revoked.delete(topic.name);
     this.client.cacheRemTopic(topic.name);
@@ -385,12 +397,13 @@ export default class HistorySync {
     }
     this.revoked.add(topic.name);
     closeNotifications(topic.name);
-    this.onGone?.(topic.name);
+    if (!topic.isP2PType()) this.onGone?.(topic.name);
     const win = this.windows.get(topic.name);
     clearTimeout(win?.retry);
     this.windows.delete(topic.name);
     topic.clearHistory();
-    this.outbox.revoke(topic.name);
+    if (topic.isP2PType()) this.outbox.instanceLost(topic, true);
+    else this.outbox.revoke(topic.name);
     this.refreshCounts();
     this.changed();
   }
@@ -465,14 +478,15 @@ export default class HistorySync {
   }
 
   async metadata(topic) {
+    const instance = topic.instance;
     // A sub ack does not imply its bundled metadata has arrived. Always ask
     // separately for the upper bound, including background outbox attachments.
     await topic.getMeta(topic.startMetaQuery().withDesc().build());
-    if (topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed) {
+    if (instance === topic.instance && topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed) {
       await topic.getMeta(topic.startMetaQuery().withSub().withAux().build());
       // The log of deletions comes in pages.
       // On its own: a combined request is over after the first of the replies.
-      for (let since = topic.deletionsSince(); topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed;) {
+      for (let since = topic.deletionsSince(); instance === topic.instance && topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed;) {
         topic._delPage = 0;
         await topic.getMeta(topic.startMetaQuery().withDel(since).build());
         // The server merges adjacent ranges: a full page may look short, and the rest
@@ -604,7 +618,16 @@ export default class HistorySync {
         this.revoke(topic);
         return;
       }
-      if (err.code === 409) {
+      if (err.code === 409 && err.params?.what === 'instance') {
+        topic._resetSub();
+        this.outbox.instanceLost(topic);
+        topic.clearHistory();
+        this.revoked.add(topic.name);
+        win.state = 'error';
+        this.refreshCounts();
+        return;
+      }
+      if (err.code === 409 && err.params?.what !== 'cmid') {
         topic._resetSub();
       }
       const progress = win.start + ':' + win.syncedTo;

@@ -208,6 +208,7 @@ func ParseUserId(s string) Uid {
 
 // TopicCounts is the state of a topic as seen by one of its subscribers.
 type TopicCounts struct {
+	Instance  string `db:"instance" json:"-" bson:"-" rethinkdb:"-"`
 	SeqId     int
 	ReadSeqId int
 	// Visible messages of other users above ReadSeqId, up to a limit.
@@ -899,6 +900,7 @@ type LastSeenUA struct {
 
 // Subscription to a topic
 type Subscription struct {
+	Instance  string `db:"instance" json:"-" bson:"-" rethinkdb:"-"`
 	ObjHeader `bson:",inline"`
 	// User who has relationship with the topic
 	User string
@@ -1113,6 +1115,7 @@ func (kvm KVMap) Value() (driver.Value, error) {
 
 // Topic stored in database. Topic's name is Id
 type Topic struct {
+	Instance  string `db:"instance" json:"-" bson:"-" rethinkdb:"-"`
 	ObjHeader `bson:",inline"`
 
 	// State of the topic: normal (ok), suspended, deleted
@@ -1219,6 +1222,7 @@ type SoftDelete struct {
 
 // Message is a stored {data} message
 type Message struct {
+	Instance  string `db:"instance" json:"-" bson:"-" rethinkdb:"-"`
 	ObjHeader `bson:",inline"`
 	DeletedAt *time.Time `json:"DeletedAt,omitempty" bson:",omitempty"`
 

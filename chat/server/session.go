@@ -190,6 +190,7 @@ type Session struct {
 
 // Subscription is a mapper of sessions to topics.
 type Subscription struct {
+	instance string
 	// Channel to communicate with the topic, copy of Topic.clientMsg
 	broadcast chan<- *ClientComMessage
 
@@ -797,8 +798,30 @@ func (s *Session) subscribe(msg *ClientComMessage) {
 
 	s.inflightReqs.Add(1)
 	// Session can subscribe to topic on behalf of a single user at a time.
-	if sub := s.getSub(msg.RcptTo); sub != nil && !sub.leaving.Load() {
-		s.queueOut(InfoAlreadySubscribed(msg.Id, msg.Original, msg.Timestamp))
+	sub := s.getSub(msg.RcptTo)
+	// A remote delete may already be committed while this proxy still has the eviction queued.
+	if sub != nil && sub.instance != "" && !sub.leaving.Load() {
+		current, member, err := store.ChatMembership(msg.RcptTo, types.ParseUserId(msg.AsUser))
+		if err != nil {
+			s.queueOut(ErrServiceUnavailableReply(msg, msg.Timestamp))
+			s.inflightReqs.Done()
+			return
+		}
+		if current != sub.instance || !member {
+			s.delSub(msg.RcptTo)
+			sub = nil
+		}
+	}
+	if sub != nil && !sub.leaving.Load() {
+		reply := InfoAlreadySubscribed(msg.Id, msg.Original, msg.Timestamp)
+		if sub.instance != "" {
+			if msg.Sub.Instance != "" && sub.instance != msg.Sub.Instance {
+				reply = decodeStoreErrorExplicitTs(types.ErrChatInstance, msg.Id, msg.Original, types.TimeNow(), msg.Timestamp, nil)
+			} else {
+				reply.Ctrl.Params = map[string]any{"instance": sub.instance}
+			}
+		}
+		s.queueOut(reply)
 		s.inflightReqs.Done()
 	} else {
 		select {

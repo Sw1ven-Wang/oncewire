@@ -258,7 +258,7 @@ export default class Topic {
    * @param {Tinode.SetParams=} setParams - set parameters.
    * @returns {Promise} Promise to be resolved/rejected when the server responds to the request.
    */
-  subscribe(getParams, setParams) {
+  subscribe(getParams, setParams, instance = this.instance) {
     // Clear request to leave topic.
     clearTimeout(this._delayedLeaveTimer);
     this._delayedLeaveTimer = null;
@@ -274,9 +274,15 @@ export default class Topic {
     // Send subscribe message, handle async response.
     // If topic name is explicitly provided, use it. If no name, then it's a new group topic,
     // use "new".
-    const flight = this._tinode.subscribe(this.name || Const.TOPIC_NEW, getParams, setParams).then(ctrl => {
+    const flight = this._tinode.subscribe(this.name || Const.TOPIC_NEW, getParams, setParams, instance).then(ctrl => {
       if (this._subscribePromise !== flight) {
         throw new CommError('Subscription invalidated', 503);
+      }
+      if (ctrl.code < 300 || ctrl.code === 304) {
+        const actual = ctrl.params?.instance;
+        if ((instance && actual !== instance) || !this._acceptInstance(actual, true)) {
+          throw new CommError('Chat instance changed', 409, {what: 'instance'});
+        }
       }
       if (ctrl.code === 304) {
         // The server retained the attachment but did not execute sub.get.
@@ -416,8 +422,10 @@ export default class Topic {
     }
 
     const cmid = this._ownClientId(pub);
+    const instance = this.instance;
     return this._tinode.publishMessage(pub, attachments, timeout).then(ctrl => {
       pub._sending = false;
+      if (instance !== this.instance) throw new CommError('Chat instance changed', 409, {what: 'instance'});
       if (cmid) {
         if (!this._acceptClientMessage(pub, ctrl)) {
           throw new Error('Missing publish confirmation');
@@ -433,7 +441,7 @@ export default class Topic {
       this._tinode.logger("WARNING: Message rejected by the server", err);
       pub._sending = false;
       pub._failed = true;
-      if (CommError.isAttachRequired(err)) {
+      if (this.instance === instance && CommError.isAttachRequired(err)) {
         this._resetSub();
       }
       if (this.onData) {
@@ -1887,8 +1895,33 @@ export default class Topic {
     this._messageVersions[targetSeq] = versions;
   }
 
+  // Only a membership snapshot, description or subscribe reply may start a new lifetime.
+  _acceptInstance(instance, joining = false) {
+    if (!instance || !this.isP2PType() || instance === this.instance) return true;
+    if (this._retired?.has(instance)) return false;
+    const old = this.instance;
+    this.instance = instance;
+    if (old) {
+      (this._retired ||= new Set()).add(old);
+      const flight = this._subscribePromise;
+      this.clearHistory(true);
+      if (joining) this._subscribePromise = flight;
+      this._revoked = this._deleted = this._readDisabled = false;
+      this.seq = this.read = this.recv = this.clear = 0;
+      this.touched = this.updated = this.created = undefined;
+      this._tinode.onChatChanged?.(this);
+      this.onData?.();
+    }
+    return true;
+  }
+
+  _stale(instance) {
+    return instance && this.instance && instance !== this.instance;
+  }
+
   // Process data message
   _routeData(data) {
+    if (this._stale(data.instance)) return;
     if (this._revoked || !Number.isInteger(data.seq) || data.seq < 1 || data.seq >= Const.LOCAL_SEQID) {
       return;
     }
@@ -1955,6 +1988,7 @@ export default class Topic {
 
   // The second, asynchronous response is a count only, never a membership update.
   _applyCounts(snapshot) {
+    if (this._stale(snapshot.instance)) return false;
     if (this._revoked || this._deleted || this._readDisabled ||
         (snapshot.read || 0) < (this.read || 0) || (snapshot.seq || 0) < (this.seq || 0)) {
       return false;
@@ -1967,6 +2001,8 @@ export default class Topic {
 
   // Process metadata message
   _routeMeta(meta) {
+    if (this._stale(meta.instance) && !meta.desc) return;
+    if (this._retired?.has(meta.desc?.instance)) return;
     if (meta.desc) {
       if (!meta.id && !meta.desc.acs && Number.isInteger(meta.desc.unread)) {
         if (this._applyCounts(meta.desc)) {
@@ -2001,6 +2037,7 @@ export default class Topic {
   }
   // Process presence change message
   _routePres(pres) {
+    if (this._stale(pres.instance)) return;
     let user, uid;
     switch (pres.what) {
       case 'del':
@@ -2074,6 +2111,7 @@ export default class Topic {
   }
   // Process {info} message
   _routeInfo(info) {
+    if (this._stale(info.instance)) return;
     switch (info.what) {
       case 'recv':
       case 'read':
@@ -2138,6 +2176,7 @@ export default class Topic {
   // Called by Tinode when meta.desc packet is received.
   // Called by 'me' topic on contact update (desc._noForwarding is true).
   _processMetaDesc(desc) {
+    if (!this._acceptInstance(desc.instance)) return;
     if (this.isP2PType()) {
       // Synthetic desc may include defacs for p2p topics which is useless.
       // Remove it.
@@ -2282,7 +2321,7 @@ export default class Topic {
     }
   }
   // Retain only unsent local drafts, which remain available for copying.
-  clearHistory() {
+  clearHistory(changing = false) {
     this._revoked = true;
     this._reportedRead = 0;
     this._resetSub();
@@ -2300,7 +2339,7 @@ export default class Topic {
     this._noEarlierMsgs = false;
     this._aux = {};
     this._users = {};
-    this.onData?.();
+    if (!changing) this.onData?.();
   }
 
   // Reset subscribed state

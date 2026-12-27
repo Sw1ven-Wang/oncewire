@@ -116,6 +116,7 @@ func (t *Topic) replyCounts(req *countsRequest) {
 			// Topics which cannot be read are not counted.
 			if n, ok := req.counts[c.topic]; ok {
 				meta.Sub = append(meta.Sub, MsgTopicSub{
+					Instance:  n.Instance,
 					Topic:     c.name,
 					SeqId:     n.SeqId,
 					ReadSeqId: n.ReadSeqId,
@@ -127,7 +128,7 @@ func (t *Topic) replyCounts(req *countsRequest) {
 		}
 	} else if ok && pud.canRead() {
 		if n, ok := req.counts[req.topics[0].topic]; ok {
-			meta.Desc = &MsgTopicDesc{SeqId: n.SeqId, ReadSeqId: n.ReadSeqId, Unread: n.Unread}
+			meta.Desc = &MsgTopicDesc{Instance: n.Instance, SeqId: n.SeqId, ReadSeqId: n.ReadSeqId, Unread: n.Unread}
 		}
 	}
 	if meta.isCounts() {

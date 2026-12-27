@@ -29,6 +29,7 @@ import (
 
 // Topic is an isolated communication channel
 type Topic struct {
+	instance string
 	// Еxpanded/unique name of the topic.
 	name string
 	// For single-user topics session-specific topic name, such as 'me',
@@ -134,7 +135,7 @@ type Topic struct {
 	// User account deletion requests. Unbuffered to synchronize with the topic loop.
 	userDelete chan *userDeleteReq
 	// Users who have deleted this P2P topic at a node where it was not loaded. Buffered.
-	userGone chan types.Uid
+	userGone chan *ClusterUserGone
 	// Channel to terminate topic  -- either the topic is deleted or system is being shut down. Buffered = 1.
 	exit chan *shutDown
 	// Closed when the topic run loop exits.
@@ -400,6 +401,8 @@ func (t *Topic) registerSession(msg *ClientComMessage) {
 		msg.sess.queueOut(ErrLockedReply(msg, types.TimeNow()))
 	} else if globals.cluster.isPartitioned() {
 		msg.sess.queueOut(ErrClusterUnreachableReply(msg, types.TimeNow()))
+	} else if t.instance != "" && !t.checkChatJoin(msg) {
+		// checkChatJoin sent the error.
 	} else if msg.sess.getSub(t.name) != nil {
 		// Session is already subscribed to topic. Subscription is checked in session.go,
 		// but there is a gap between topic creation/un-pausing and processing the
@@ -1342,7 +1345,14 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		delete(head, "sender")
 	}
 
+	expected, hasInstance := head["x-im-instance"]
+	delete(head, "x-im-instance")
+	if hasInstance && t.cat == types.TopicCatP2P && (expected != t.instance || t.instance == "") {
+		msg.reply(decodeStoreErrorExplicitTs(types.ErrChatInstance, msg.Id, t.original(asUid), types.TimeNow(), msg.Timestamp, nil))
+		return false, types.ErrChatInstance
+	}
 	outgoing := &types.Message{
+		Instance:  t.instance,
 		ObjHeader: types.ObjHeader{CreatedAt: msg.Timestamp},
 		SeqId:     t.lastID + 1,
 		Topic:     t.name,
@@ -1381,6 +1391,14 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		})
 	}
 	switch {
+	case t.instance != "" && (errors.Is(err, types.ErrChatInstance) || errors.Is(err, types.ErrNotFound)):
+		t.retireChat()
+		if hasInstance {
+			msg.reply(decodeStoreErrorExplicitTs(types.ErrChatInstance, msg.Id, t.original(asUid), types.TimeNow(), msg.Timestamp, nil))
+		} else {
+			msg.reply(ErrServiceUnavailableReply(msg, types.TimeNow()))
+		}
+		return false, err
 	case errors.Is(err, errNewCallRejected):
 		msg.reply(callRejection)
 		return false, nil
@@ -1446,7 +1464,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		return false, nil
 	}
 	data := &ServerComMessage{
-		Data: &MsgServerData{
+		Data: &MsgServerData{Instance: t.instance,
 			Topic:     msg.Original,
 			From:      msg.AsUser,
 			Timestamp: msg.Timestamp,
@@ -1515,7 +1533,7 @@ func (t *Topic) recoverBroadcasts(through int) bool {
 				t.perUser[uid] = pud
 			}
 			from := uid.UserId()
-			data := &ServerComMessage{Data: &MsgServerData{
+			data := &ServerComMessage{Data: &MsgServerData{Instance: t.instance,
 				Topic: t.xoriginal, From: from, Timestamp: m.CreatedAt, SeqId: m.SeqId, Head: m.Head, Content: m.Content,
 			}, RcptTo: t.name, AsUser: from, Timestamp: m.CreatedAt}
 			t.announceMessage(uid, data, read)
@@ -1751,7 +1769,7 @@ func (t *Topic) handleNote(msg *ClientComMessage, visibleUnread bool) {
 	t.infoSubsOffline(asUid, msg.Note.What, seq, msg.sess.sid)
 
 	info := &ServerComMessage{
-		Info: &MsgServerInfo{
+		Info: &MsgServerInfo{Instance: t.instance,
 			Topic: msg.Original,
 			From:  msg.AsUser,
 			What:  msg.Note.What,
@@ -1937,6 +1955,7 @@ func (t *Topic) subscriptionReply(asChan bool, msg *ClientComMessage) error {
 	if hasJoined {
 		// Subscription successfully created. Link topic to session.
 		attached = msg.sess.addSub(t.name, &Subscription{
+			instance:  t.instance,
 			broadcast: t.clientMsg,
 			done:      t.unreg,
 			meta:      t.meta,
@@ -1960,6 +1979,9 @@ func (t *Topic) subscriptionReply(asChan bool, msg *ClientComMessage) error {
 	}
 
 	params := map[string]any{}
+	if t.instance != "" {
+		params["instance"] = t.instance
+	}
 	// Report back the assigned access mode.
 	if modeChanged != nil {
 		params["acs"] = modeChanged
@@ -2178,7 +2200,13 @@ func (t *Topic) thisUserSub(sess *Session, pkt *ClientComMessage, asUid types.Ui
 				Private:   userData.private,
 			}
 
+			sub.Instance = t.instance
 			if err := store.Subs.Create(sub); err != nil {
+				if err == types.ErrChatInstance {
+					t.retireChat()
+					sess.queueOut(ErrServiceUnavailableReply(pkt, now))
+					return nil, err
+				}
 				sess.queueOut(ErrUnknownReply(pkt, now))
 				return nil, err
 			}
@@ -2526,7 +2554,13 @@ func (t *Topic) anotherUserSub(sess *Session, asUid, target types.Uid, asChan bo
 			ModeGiven: modeGiven,
 		}
 
+		sub.Instance = t.instance
 		if err := store.Subs.Create(sub); err != nil {
+			if err == types.ErrChatInstance {
+				t.retireChat()
+				sess.queueOut(ErrServiceUnavailableReply(pkt, now))
+				return nil, err
+			}
 			sess.queueOut(ErrUnknownReply(pkt, now))
 			return nil, err
 		}
@@ -2623,7 +2657,7 @@ func (t *Topic) replyGetDesc(sess *Session, asUid types.Uid, _ bool, opts *MsgGe
 	ifUpdated := opts == nil || opts.IfModifiedSince == nil || opts.IfModifiedSince.Before(t.updated)
 
 	var unreadTopic string
-	desc := &MsgTopicDesc{}
+	desc := &MsgTopicDesc{Instance: t.instance}
 	if opts == nil || opts.IfModifiedSince == nil {
 		// Send CreatedAt only when the user requests full information (nothing is cached at the client).
 		desc.CreatedAt = new(t.created)
@@ -2723,7 +2757,7 @@ func (t *Topic) replyGetDesc(sess *Session, asUid types.Uid, _ bool, opts *MsgGe
 		}
 	}
 
-	sess.queueOut(&ServerComMessage{Meta: &MsgServerMeta{Id: id, Topic: msg.Original, Desc: desc, Timestamp: &now}})
+	sess.queueOut(&ServerComMessage{Meta: &MsgServerMeta{Instance: t.instance, Id: id, Topic: msg.Original, Desc: desc, Timestamp: &now}})
 	if unreadTopic != "" && unreadStore.enabled() {
 		t.countUnread(&countsRequest{sess: sess, uid: asUid, original: msg.Original, topics: []countedTopic{{msg.Original, unreadTopic}}})
 	}
@@ -3083,7 +3117,7 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 		return nil
 	}
 
-	meta := &MsgServerMeta{
+	meta := &MsgServerMeta{Instance: t.instance,
 		Id:        id,
 		Topic:     msg.Original,
 		Sub:       make([]MsgTopicSub, 0, len(subs)),
@@ -3098,7 +3132,7 @@ func (t *Topic) replyGetSub(sess *Session, asUid types.Uid, authLevel auth.Level
 		// Indicator if the requester has provided a cut off date for ts of pub & priv updates.
 		var sendPubPriv bool
 		var banned bool
-		mts := MsgTopicSub{Acs: &MsgAccessMode{}}
+		mts := MsgTopicSub{Instance: sub.Instance, Acs: &MsgAccessMode{}}
 		deleted := sub.DeletedAt != nil
 
 		if ifModified.IsZero() {
@@ -3388,7 +3422,7 @@ func (t *Topic) replyGetData(sess *Session, asUid types.Uid, asChan bool, req *M
 						from = types.ParseUid(mm.From).UserId()
 					}
 					outgoingMessages[i] = &ServerComMessage{
-						Data: &MsgServerData{
+						Data: &MsgServerData{Instance: t.instance,
 							Topic:     toriginal,
 							Head:      mm.Head,
 							SeqId:     mm.SeqId,
@@ -3452,7 +3486,7 @@ func (t *Topic) replyGetTags(sess *Session, asUid types.Uid, msg *ClientComMessa
 
 			if found != "" {
 				sess.queueOut(&ServerComMessage{
-					Meta: &MsgServerMeta{
+					Meta: &MsgServerMeta{Instance: t.instance,
 						Id:        msg.Id,
 						Topic:     msg.Original,
 						Timestamp: &now,
@@ -3479,7 +3513,7 @@ func (t *Topic) replyGetTags(sess *Session, asUid types.Uid, msg *ClientComMessa
 
 	if len(t.tags) > 0 {
 		sess.queueOut(&ServerComMessage{
-			Meta: &MsgServerMeta{
+			Meta: &MsgServerMeta{Instance: t.instance,
 				Id:        msg.Id,
 				Topic:     t.original(asUid),
 				Timestamp: &now,
@@ -3613,7 +3647,7 @@ func (t *Topic) replyGetCreds(sess *Session, asUid types.Uid, msg *ClientComMess
 			creds[i] = &MsgCredServer{Method: sc.Method, Value: sc.Value, Done: sc.Done}
 		}
 		sess.queueOut(&ServerComMessage{
-			Meta: &MsgServerMeta{
+			Meta: &MsgServerMeta{Instance: t.instance,
 				Id:        id,
 				Topic:     t.original(asUid),
 				Timestamp: &now,
@@ -3677,7 +3711,7 @@ func (t *Topic) replyGetAux(sess *Session, asUid types.Uid, msg *ClientComMessag
 
 	if len(t.aux) > 0 {
 		sess.queueOut(&ServerComMessage{
-			Meta: &MsgServerMeta{
+			Meta: &MsgServerMeta{Instance: t.instance,
 				Id:        msg.Id,
 				Topic:     t.original(asUid),
 				Timestamp: &now,
@@ -3746,7 +3780,7 @@ func (t *Topic) replyGetDel(sess *Session, asUid types.Uid, req *MsgGetOpts, msg
 
 		if len(ranges) > 0 {
 			sess.queueOut(&ServerComMessage{
-				Meta: &MsgServerMeta{
+				Meta: &MsgServerMeta{Instance: t.instance,
 					Id:    id,
 					Topic: toriginal,
 					Del: &MsgDelValues{
@@ -4030,7 +4064,7 @@ func (t *Topic) replyDelSub(sess *Session, asUid types.Uid, msg *ClientComMessag
 	pluginSubscription(&types.Subscription{Topic: t.name, User: uid.String()}, plgActDel)
 
 	// If all P2P users were deleted, suspend the topic to let it shut down.
-	if t.cat == types.TopicCatP2P && t.subsCount() == 0 {
+	if t.cat == types.TopicCatP2P && t.instance == "" && t.subsCount() == 0 {
 		t.markPaused(true)
 		globals.hub.unreg <- &topicUnreg{del: true, sess: nil, rcptTo: t.name, pkt: nil}
 	}
@@ -4040,7 +4074,17 @@ func (t *Topic) replyDelSub(sess *Session, asUid types.Uid, msg *ClientComMessag
 
 // handleUserGone brings the loaded P2P topic in line with the database after the user has
 // deleted it at another node.
-func (t *Topic) handleUserGone(uid types.Uid) {
+func (t *Topic) handleUserGone(req *ClusterUserGone) {
+	var result error
+	defer func() { req.handled <- result }()
+	if t.cat != types.TopicCatP2P || t.isInactive() || req.Instance != t.instance {
+		return
+	}
+	if req.Final {
+		t.finishChat()
+		return
+	}
+	uid := types.ParseUserId(req.User)
 	pud, ok := t.perUser[uid]
 	if t.cat != types.TopicCatP2P || !ok || pud.deleted || t.isInactive() {
 		return
@@ -4048,6 +4092,7 @@ func (t *Topic) handleUserGone(uid types.Uid) {
 	// The user may have started over already.
 	if sub, err := store.Subs.Get(t.name, uid, false); err != nil || sub != nil {
 		if err != nil {
+			result = err
 			logs.Err.Println("topic: deleted subscription is not checked", t.name, err)
 		}
 		return
@@ -4055,11 +4100,80 @@ func (t *Topic) handleUserGone(uid types.Uid) {
 	// The node which has deleted the subscription has sent the notifications.
 	t.evictUser(uid, true, "")
 	if t.subsCount() == 0 {
+		if t.instance != "" {
+			t.retireChat()
+			return
+		}
 		t.markPaused(true)
 		globals.hub.unreg <- &topicUnreg{del: true, rcptTo: t.name}
 	} else if len(t.sessions) == 0 {
 		t.killTimer.Reset(idleMasterTopicTimeout)
 	}
+}
+
+// Evict both participants before the final acknowledgement. A proxy can be
+// reused immediately: its multiplexed FIFO delivers these evictions before the
+// new join response. Let the proxy close that FIFO when it actually unloads.
+func (t *Topic) finishChat() {
+	for uid, pud := range t.perUser {
+		if !pud.deleted {
+			t.evictUser(uid, true, "")
+		}
+	}
+	for sess := range t.sessions {
+		if sess.isMultiplex() {
+			sess.delSub(t.name)
+			delete(t.sessions, sess)
+		}
+	}
+	t.retireChat()
+}
+
+// Invalidate before acknowledging deletion. The hub must never wait on the actor
+// which asks it to unload, and a delayed unload must not touch a replacement.
+func (t *Topic) retireChat() {
+	if t.isInactive() {
+		return
+	}
+	t.markPaused(true)
+	h := globals.hub
+	req := &topicUnreg{rcptTo: t.name, expected: t}
+	select {
+	case h.unreg <- req:
+	default:
+		go func() {
+			select {
+			case h.unreg <- req:
+			case <-t.done:
+			}
+		}()
+	}
+}
+
+// One snapshot on every cached MySQL join, including joins arriving before UserGone.
+func (t *Topic) checkChatJoin(msg *ClientComMessage) bool {
+	uid := types.ParseUserId(msg.AsUser)
+	current, member, err := store.ChatMembership(t.name, uid)
+	now := types.TimeNow()
+	if err != nil {
+		msg.sess.queueOut(ErrServiceUnavailableReply(msg, now))
+		return false
+	}
+	if current != t.instance {
+		t.retireChat()
+	}
+	if msg.Sub.Instance != "" && (msg.Sub.Instance != current || !member) {
+		msg.sess.queueOut(decodeStoreErrorExplicitTs(types.ErrChatInstance, msg.Id, msg.Original, now, msg.Timestamp, nil))
+		return false
+	}
+	if t.isInactive() {
+		msg.sess.queueOut(ErrServiceUnavailableReply(msg, now))
+		return false
+	}
+	if !member && !t.perUser[uid].deleted {
+		t.evictUser(uid, true, "")
+	}
+	return true
 }
 
 // replyLeaveUnsub is a request to unsubscribe user and detach all user's sessions from topic.
@@ -4096,7 +4210,15 @@ func (t *Topic) replyLeaveUnsub(sess *Session, msg *ClientComMessage, asUid type
 		return nil
 	}
 	// Delete user's subscription from the database; msg could be nil, so cannot use msg.Original.
-	if pud.isChan {
+	var change types.ChatDeletion
+	if t.cat == types.TopicCatP2P {
+		change, err = store.DeleteChatSubscription(t.name, asUid, t.instance)
+		if err == types.ErrChatInstance {
+			t.retireChat()
+			sess.queueOut(ErrServiceUnavailableReply(msg, now))
+			return err
+		}
+	} else if pud.isChan {
 		// Handle channel reader.
 		err = store.Subs.Delete(types.GrpToChn(t.name), asUid)
 	} else {
@@ -4135,6 +4257,9 @@ func (t *Topic) replyLeaveUnsub(sess *Session, msg *ClientComMessage, asUid type
 
 	// Evict all user's sessions, clear cached data, send notifications.
 	t.evictUser(asUid, true, sess.sid)
+	if change.Final {
+		t.finishChat()
+	}
 
 	// The user may join again as soon as the reply is received: all nodes must have detached
 	// the user's sessions by then.
@@ -4151,7 +4276,7 @@ func (t *Topic) replyLeaveUnsub(sess *Session, msg *ClientComMessage, asUid type
 	}
 
 	// If all P2P users were deleted, suspend the topic to let it shut down.
-	if t.cat == types.TopicCatP2P && t.subsCount() == 0 {
+	if t.cat == types.TopicCatP2P && t.instance == "" && t.subsCount() == 0 {
 		t.markPaused(true)
 		globals.hub.unreg <- &topicUnreg{del: true, sess: nil, rcptTo: t.name, pkt: nil}
 	}
@@ -4195,6 +4320,9 @@ func (t *Topic) evictUser(uid types.Uid, unsub bool, skip string) {
 	// Detach all user's sessions
 	msg := NoErrEvicted("", t.original(uid), now)
 	msg.Ctrl.Params = map[string]any{"unsub": unsub}
+	if t.instance != "" {
+		msg.Ctrl.Params.(map[string]any)["instance"] = t.instance
+	}
 	msg.SkipSid = skip
 	msg.uid = uid
 	msg.AsUser = uid.UserId()

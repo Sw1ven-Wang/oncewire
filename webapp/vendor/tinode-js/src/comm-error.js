@@ -16,7 +16,7 @@
  */
 export default class CommError extends Error {
   static isAttachRequired(err) {
-    return err.code === 409 && err.params?.what !== 'cmid' && /must attach first/i.test(err.text || err.message);
+    return err.code === 409 && err.params?.what !== 'cmid' && err.params?.what !== 'instance' && /must attach first/i.test(err.text || err.message);
   }
 
   static isDefiniteFailure(err) {

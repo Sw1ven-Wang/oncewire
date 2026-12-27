@@ -446,12 +446,21 @@ func (t *Topic) proxyMasterResponse(msg *ClusterResp, killTimer *time.Timer) {
 			// 208. They must not attach a session which has left in the meantime.
 			attached := false
 			if ctrl.Code == http.StatusOK && sess != nil {
+				if t.cat == types.TopicCatP2P {
+					if params, ok := ctrl.Params.(map[string]any); ok {
+						if id, ok := params["instance"].(string); ok && id != t.instance {
+							t.invalidateProxySessions()
+							t.instance = id
+						}
+					}
+				}
 				sess.sessionStoreLock.Lock()
 				// Make sure the session isn't gone yet.
 				if session := globals.sessionStore.Get(msg.OrigSid); session != nil {
 					// Successful subscriptions.
 					t.addSession(session, msg.SrvMsg.uid, types.IsChannel(ctrl.Topic))
 					session.addSub(t.name, &Subscription{
+						instance:  t.instance,
 						broadcast: t.clientMsg,
 						done:      t.unreg,
 						meta:      t.meta,
@@ -522,6 +531,9 @@ func (t *Topic) handleProxyBroadcast(msg *ServerComMessage) {
 // proxyCtrlBroadcast broadcasts a ctrl command to certain sessions attached to this proxy topic.
 func (t *Topic) proxyCtrlBroadcast(msg *ServerComMessage) {
 	if msg.Ctrl.Code == http.StatusResetContent && msg.Ctrl.Text == "evicted" {
+		if params, ok := msg.Ctrl.Params.(map[string]any); ok && params["instance"] != nil && params["instance"] != t.instance {
+			return
+		}
 		// We received a ctrl command for evicting a user.
 		if msg.uid.IsZero() {
 			logs.Err.Panicf("proxy topic[%s]: proxy received evict message with empty uid", t.name)

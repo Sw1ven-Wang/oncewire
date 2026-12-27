@@ -79,7 +79,7 @@ func (a *adapter) MessageSaveTransactional(msg *t.Message, fids []string, readBy
 		// The next transaction rechecks the committed key once it owns the topic lock.
 		lastErr = err
 	}
-	if key.ID != "" {
+	if key.ID != "" && msg.Instance == "" {
 		ctx, cancel := a.getContext()
 		if cancel != nil {
 			defer cancel()
@@ -105,11 +105,15 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 
 	var seq int
 	var state t.ObjState
-	if err := tx.QueryRowContext(ctx, "SELECT seqid,state FROM topics WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq, &state); err != nil {
+	var actual string
+	if err := tx.QueryRowContext(ctx, "SELECT seqid,state,"+chatInstance+" FROM topics t WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq, &state, &actual); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return result, t.ErrNotFound
 		}
 		return result, err
+	}
+	if msg.Instance != "" && msg.Instance != actual {
+		return result, t.ErrChatInstance
 	}
 	if state == t.StateDeleted {
 		return result, t.ErrNotFound
@@ -218,10 +222,14 @@ func (a *adapter) verifyMessageCommit(msg *t.Message, userID int64, key t.Messag
 	}
 	defer tx.Rollback()
 	var seq int
-	if err := tx.QueryRowContext(ctx, "SELECT seqid FROM topics WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq); err != nil {
+	var actual string
+	if err := tx.QueryRowContext(ctx, "SELECT seqid,"+chatInstance+" FROM topics t WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq, &actual); err != nil {
 		return t.MessageSaveResult{}, fmt.Errorf("message commit: %w (verification: %v)", commitErr, err)
 	}
 
+	if msg.Instance != "" && msg.Instance != actual {
+		return t.MessageSaveResult{}, t.ErrChatInstance
+	}
 	if key.ID != "" {
 		record, err := lookupMessageDedup(ctx, tx, msg.Topic, userID, key.ID)
 		if err == nil {

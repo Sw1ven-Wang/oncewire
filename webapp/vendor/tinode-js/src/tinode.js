@@ -542,10 +542,15 @@ export class Tinode {
     let promise;
     if (id) {
       promise = this.#makePromise(id, timeout);
+      if (pkt.get && Tinode.isP2PTopicName(pkt.get.topic)) {
+        this._pendingPromises[id].instance = this.cacheGetTopic(pkt.get.topic)?.instance;
+      }
     }
     pkt = simplify(pkt);
     let msg = JSON.stringify(pkt);
-    this.logger("out: " + (this._trimLongStrings ? JSON.stringify(pkt, jsonLoggerHelper) : msg));
+    if (!pkt.pub?.head?.['x-im-instance']) {
+      this.logger("out: " + (this._trimLongStrings ? JSON.stringify(pkt, jsonLoggerHelper) : msg));
+    }
     try {
       this._connection.sendText(msg);
     } catch (err) {
@@ -593,6 +598,7 @@ export class Tinode {
         this.onMessage(pkt);
       }
 
+      const expected = this._pendingPromises[pkt.ctrl?.id || pkt.meta?.id]?.instance;
       if (pkt.ctrl) {
         // Handling {ctrl} message
         if (this.onCtrlMessage) {
@@ -606,17 +612,18 @@ export class Tinode {
             this._latePublishes.delete(pkt.ctrl.id);
             const topic = this.#cacheGet('topic', late.topic);
             const draft = topic?.getClientMessage(late.cmid);
-            if (draft && this.isMe(draft.from) && draft.head?.['x-im-cmid'] === late.cmid) {
+            if (draft && topic.instance === late.instance && this.isMe(draft.from) && draft.head?.['x-im-cmid'] === late.cmid) {
               topic._acceptClientMessage(draft, pkt.ctrl);
             }
           }
           this.#execPromise(pkt.ctrl.id, pkt.ctrl.code, pkt.ctrl, pkt.ctrl.text);
         }
         setTimeout(_ => {
+          if (expected && expected !== this.cacheGetTopic(pkt.ctrl.topic)?.instance) return;
           if (pkt.ctrl.code == 205 && pkt.ctrl.text == 'evicted') {
             // User evicted from topic.
             const topic = this.#cacheGet('topic', pkt.ctrl.topic);
-            if (topic) {
+            if (topic && !topic._stale(pkt.ctrl.params?.instance)) {
               topic._resetSub();
               // Losing read access also evicts, without necessarily unsubscribing.
               if (this.onTopicRevoked && topic.isCommType()) {
@@ -648,6 +655,10 @@ export class Tinode {
             // Handling a {meta} message.
             // Preferred API: Route meta to topic, if one is registered
             const topic = this.#cacheGet('topic', pkt.meta.topic);
+            if (expected && expected !== topic?.instance) {
+              this.#execPromise(pkt.meta.id, 503, null, 'Stale metadata');
+              return;
+            }
             if (topic) {
               topic._routeMeta(pkt.meta);
             }
@@ -664,6 +675,7 @@ export class Tinode {
             // Handling {data} message
             // Preferred API: Route data to topic, if one is registered
             const topic = this.#cacheGet('topic', pkt.data.topic);
+            if (topic?._stale(pkt.data.instance)) return;
             if (topic) {
               topic._routeData(pkt.data);
             }
@@ -676,6 +688,13 @@ export class Tinode {
             // Handling {pres} message
             // Preferred API: Route presence to topic, if one is registered
             const topic = this.#cacheGet('topic', pkt.pres.topic);
+            const target = pkt.pres.topic === 'me' ? this.cacheGetTopic(pkt.pres.src) : topic;
+            if (target?._stale(pkt.pres.instance)) {
+              if (pkt.pres.topic === 'me' && !target._retired?.has(pkt.pres.instance)) {
+                topic?.getMeta(topic.startMetaQuery().withOneSub(undefined, pkt.pres.src).build()).catch(() => {});
+              }
+              return;
+            }
             if (topic) {
               topic._routePres(pkt.pres);
             }
@@ -688,6 +707,8 @@ export class Tinode {
             // {info} message - read/received notifications and key presses
             // Preferred API: Route {info}} to topic, if one is registered
             const topic = this.#cacheGet('topic', pkt.info.topic);
+            const target = pkt.info.topic === 'me' ? this.cacheGetTopic(pkt.info.src) : topic;
+            if (target?._stale(pkt.info.instance)) return;
             if (topic) {
               topic._routeInfo(pkt.info);
             }
@@ -1645,12 +1666,13 @@ export class Tinode {
    *
    * @returns {Promise} Promise which will be resolved/rejected on receiving server reply.
    */
-  subscribe(topicName, getParams, setParams) {
+  subscribe(topicName, getParams, setParams, instance) {
     const pkt = this.#initPacket('sub', topicName)
     if (!topicName) {
       topicName = Const.TOPIC_NEW;
     }
 
+    if (instance && Tinode.isP2PTopicName(topicName)) pkt.sub.instance = instance;
     pkt.sub.get = getParams;
 
     if (setParams) {
@@ -1776,7 +1798,7 @@ export class Tinode {
       return result.catch(err => {
         if (err.code === 504 && err.text === 'timeout') {
           // Keep only identifiers, never the content of expired requests.
-          this._latePublishes.set(pub.id, {topic: pub.topic, cmid});
+          this._latePublishes.set(pub.id, {topic: pub.topic, cmid, instance: pub.head?.['x-im-instance']});
           if (this._latePublishes.size > 1024) {
             this._latePublishes.delete(this._latePublishes.keys().next().value);
           }

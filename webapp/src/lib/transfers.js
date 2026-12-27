@@ -60,7 +60,7 @@ function request(base, auth) {
   });
 }
 
-const SAVED = ['key', 'cmid', 'topic', 'name', 'size', 'mime', 'reply', 'modified', 'sha256', 'id', 'url', 'created'];
+const SAVED = ['instance', 'key', 'cmid', 'topic', 'name', 'size', 'mime', 'reply', 'modified', 'sha256', 'id', 'url', 'created'];
 
 // States of an upload on the server which can be continued.
 const OPEN_STATES = ['uploading', 'merging', 'completed'];
@@ -71,6 +71,7 @@ export default class Transfers {
   // changed: an upload was added, removed or changed its state. The frequent
   // progress reports go to onProgress, so that they don't redraw the whole page.
   constructor({client, server, uid, changed, send, http}) {
+    this.client = client;
     this.storageKey = JSON.stringify(['tinode-transfers', server, uid]);
     this.changed = changed;
     this.send = send;
@@ -117,7 +118,8 @@ export default class Transfers {
   }
 
   add(topic, file, reply) {
-    const entry = {key: clientId(), cmid: clientId(), topic, name: file.name, size: file.size,
+    const entry = {key: clientId(), cmid: clientId(), topic, name: file.name,
+      instance: this.client?.cacheGetTopic?.(topic)?.instance, size: file.size,
       mime: file.type || 'application/octet-stream', reply: reply || null, created: Date.now(),
       modified: file.lastModified, file, state: 'hashing', progress: 0};
     this.entries.push(entry);

@@ -1561,6 +1561,9 @@ func (a *adapter) UserGetUnvalidated(lastUpdatedBefore time.Time, limit int) ([]
 	return uids, err
 }
 
+// Derived entirely from the parent. Neither subscription timestamps nor the P2P name identify a lifetime.
+const chatInstance = "IF(LEFT(t.name,3)='p2p',CONCAT(t.id,'-',TIMESTAMPDIFF(MICROSECOND,'1970-01-01',t.createdat) DIV 1000),'')"
+
 func (a *adapter) topicCreate(tx *sqlx.Tx, topic *t.Topic) error {
 	_, err := tx.Exec("INSERT INTO topics(createdat,updatedat,touchedat,state,name,usebt,owner,access,public,trusted,tags,aux) "+
 		"VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1647,6 +1650,15 @@ func (a *adapter) TopicCreateP2P(initiator, invited *t.Subscription) error {
 		}
 	}()
 
+	topic := &t.Topic{ObjHeader: t.ObjHeader{Id: initiator.Topic}}
+	topic.ObjHeader.MergeTimes(&initiator.ObjHeader)
+	topic.TouchedAt = initiator.GetTouchedAt()
+	if err = a.topicCreate(tx, topic); err != nil {
+		return err
+	}
+	if err = tx.Get(&initiator.Instance, "SELECT "+chatInstance+" FROM topics t WHERE name=?", topic.Id); err != nil {
+		return err
+	}
 	err = createSubscription(tx, initiator, false)
 	if err != nil {
 		return err
@@ -1654,14 +1666,6 @@ func (a *adapter) TopicCreateP2P(initiator, invited *t.Subscription) error {
 
 	// If the second subscription exists, don't overwrite it. Just make sure it's not deleted.
 	err = createSubscription(tx, invited, true)
-	if err != nil {
-		return err
-	}
-
-	topic := &t.Topic{ObjHeader: t.ObjHeader{Id: initiator.Topic}}
-	topic.ObjHeader.MergeTimes(&initiator.ObjHeader)
-	topic.TouchedAt = initiator.GetTouchedAt()
-	err = a.topicCreate(tx, topic)
 	if err != nil {
 		return err
 	}
@@ -1679,8 +1683,8 @@ func (a *adapter) TopicGet(topic string) (*t.Topic, error) {
 	// Fetch topic by name
 	var tt = new(t.Topic)
 	if err := a.db.GetContext(ctx, tt,
-		"SELECT createdat,updatedat,state,stateat,touchedat,name AS id,usebt,access,owner,seqid,delid,subcnt,public,trusted,tags,aux "+
-			"FROM topics WHERE name=?", topic); err != nil {
+		"SELECT "+chatInstance+" AS instance,createdat,updatedat,state,stateat,touchedat,name AS id,usebt,access,owner,seqid,delid,subcnt,public,trusted,tags,aux "+
+			"FROM topics t WHERE name=?", topic); err != nil {
 		if err == sql.ErrNoRows {
 			// Nothing found - clear the error
 			err = nil
@@ -1717,8 +1721,9 @@ func (a *adapter) TopicGet(topic string) (*t.Topic, error) {
 func (a *adapter) TopicsForUser(uid t.Uid, keepDeleted bool, opts *t.QueryOpt) ([]t.Subscription, error) {
 	// Fetch ALL user's subscriptions, even those which has not been modified recently.
 	// We are going to use these subscriptions to fetch topics and users which may have been modified recently.
-	q := `SELECT createdat,updatedat,deletedat,topic,delid,recvseqid,
-		readseqid,modewant,modegiven,private FROM subscriptions WHERE userid=?`
+	q := `SELECT s.createdat,s.updatedat,s.deletedat,s.topic,s.delid,s.recvseqid,
+  s.readseqid,s.modewant,s.modegiven,s.private,COALESCE(` + chatInstance + `,'') AS instance
+  FROM subscriptions s LEFT JOIN topics t ON t.name=s.topic WHERE s.userid=?`
 	args := []any{store.DecodeUid(uid)}
 	if !keepDeleted {
 		// Filter out deleted rows.
@@ -1817,8 +1822,8 @@ func (a *adapter) TopicsForUser(uid t.Uid, keepDeleted bool, opts *t.QueryOpt) (
 
 	// Fetch grp topics and join to subscriptions.
 	if len(topq) > 0 {
-		q = "SELECT updatedat,state,touchedat,name AS id,usebt,access,seqid,delid,subcnt,public,trusted " +
-			"FROM topics WHERE name IN (?)"
+		q = "SELECT " + chatInstance + " AS instance,updatedat,state,touchedat,name AS id,usebt,access,seqid,delid,subcnt,public,trusted " +
+			"FROM topics t WHERE name IN (?)"
 		q, args, _ = sqlx.In(q, topq)
 
 		if !keepDeleted {
@@ -1854,6 +1859,10 @@ func (a *adapter) TopicsForUser(uid t.Uid, keepDeleted bool, opts *t.QueryOpt) (
 				break
 			}
 			sub := join[top.Id]
+			if sub.Instance != top.Instance {
+				delete(join, top.Id)
+				continue
+			}
 			// Check if sub.UpdatedAt needs to be adjusted to earlier or later time.
 			sub.UpdatedAt = common.SelectLatestTime(sub.UpdatedAt, top.UpdatedAt)
 			sub.SetState(top.State)
@@ -2117,6 +2126,30 @@ func (a *adapter) TopicShare(topic string, shares []*t.Subscription) error {
 		}
 	}()
 
+	if strings.HasPrefix(topic, "p2p") {
+		defer tx.Rollback()
+		var actual string
+		err = tx.Get(&actual, "SELECT "+chatInstance+" FROM topics t WHERE name=? FOR UPDATE", topic)
+		if errors.Is(err, sql.ErrNoRows) {
+			return t.ErrChatInstance
+		}
+		if err != nil {
+			return err
+		}
+		// An existing topic with no live subscriptions is already abandoned.
+		var active int
+		if err = tx.Get(&active, "SELECT COUNT(*) FROM subscriptions WHERE topic=? AND deletedat IS NULL FOR UPDATE", topic); err != nil {
+			return err
+		}
+		if active == 0 {
+			return t.ErrChatInstance
+		}
+		for _, sub := range shares {
+			if sub.Instance != actual {
+				return t.ErrChatInstance
+			}
+		}
+	}
 	for _, sub := range shares {
 		err = createSubscription(tx, sub, true)
 		if err != nil {
@@ -2190,21 +2223,7 @@ func (a *adapter) topicDelete(topic string, isChan, hard, unused bool) (deleted 
 	}
 
 	if hard {
-		// Delete subscriptions. If this is a channel, delete both group subscriptions and channel subscriptions.
-		q, args, _ := sqlx.In("DELETE FROM subscriptions WHERE topic IN (?)", args)
-		if _, err = tx.Exec(tx.Rebind(q), args...); err != nil {
-			return false, err
-		}
-
-		if err = messageDeleteList(tx, topic, nil); err != nil {
-			return false, err
-		}
-
-		if _, err = tx.Exec("DELETE FROM topictags WHERE topic=?", topic); err != nil {
-			return false, err
-		}
-
-		if _, err = tx.Exec("DELETE FROM topics WHERE name=?", topic); err != nil {
+		if err = deleteTopicRows(tx, topic, args); err != nil {
 			return false, err
 		}
 	} else {
@@ -2224,6 +2243,28 @@ func (a *adapter) topicDelete(topic string, isChan, hard, unused bool) (deleted 
 		return false, err
 	}
 	return true, nil
+}
+
+func deleteTopicRows(tx *sqlx.Tx, topic string, args []any) error {
+	var err error
+	// Delete subscriptions. If this is a channel, delete both group subscriptions and channel subscriptions.
+	q, args, _ := sqlx.In("DELETE FROM subscriptions WHERE topic IN (?)", args)
+	if _, err = tx.Exec(tx.Rebind(q), args...); err != nil {
+		return err
+	}
+
+	if err = messageDeleteList(tx, topic, nil); err != nil {
+		return err
+	}
+
+	if _, err = tx.Exec("DELETE FROM topictags WHERE topic=?", topic); err != nil {
+		return err
+	}
+
+	if _, err = tx.Exec("DELETE FROM topics WHERE name=?", topic); err != nil {
+		return err
+	}
+	return nil
 }
 
 // TopicUpdateOnMessage updates topic's seqid and touchedat when a new message is posted.
@@ -2367,8 +2408,9 @@ func (a *adapter) SubsForUser(forUser t.Uid) ([]t.Subscription, error) {
 // The difference between UsersForTopic vs SubsForTopic is that the former loads user.public+trusted,
 // the latter does not.
 func (a *adapter) SubsForTopic(topic string, keepDeleted bool, opts *t.QueryOpt) ([]t.Subscription, error) {
-	q := `SELECT createdat,updatedat,deletedat,userid AS user,topic,delid,recvseqid,
-		readseqid,modewant,modegiven,private FROM subscriptions WHERE topic=?`
+	q := `SELECT s.createdat,s.updatedat,s.deletedat,s.userid AS user,s.topic,s.delid,s.recvseqid,
+  s.readseqid,s.modewant,s.modegiven,s.private,COALESCE(` + chatInstance + `,'') AS instance
+  FROM subscriptions s LEFT JOIN topics t ON t.name=s.topic WHERE s.topic=?`
 
 	args := []any{topic}
 	if !keepDeleted {
@@ -2462,16 +2504,36 @@ func (a *adapter) SubsUpdate(topic string, user t.Uid, update map[string]any) er
 
 // SubsDelete marks at most one subscription as deleted (soft-deleting).
 func (a *adapter) SubsDelete(topic string, user t.Uid) error {
-	return a.deleteSubscription(topic, user, false)
+	return a.deleteSubscription(topic, user, false, nil)
 }
 
 // RemoveMember revokes the saved grant atomically with deletion. Voluntary
 // leave retains its grant, while an expelled user must be invited again.
 func (a *adapter) RemoveMember(topic string, user t.Uid) error {
-	return a.deleteSubscription(topic, user, true)
+	return a.deleteSubscription(topic, user, true, nil)
 }
 
-func (a *adapter) deleteSubscription(topic string, user t.Uid, revoke bool) error {
+func (a *adapter) ChatMembership(name string, uid t.Uid) (string, bool, error) {
+	ctx, cancel := a.getContext()
+	if cancel != nil {
+		defer cancel()
+	}
+	var instance string
+	var member bool
+	err := a.db.QueryRowContext(ctx, "SELECT "+chatInstance+",s.userid IS NOT NULL FROM topics t LEFT JOIN subscriptions s ON s.topic=t.name AND s.userid=? AND s.deletedat IS NULL WHERE t.name=?", store.DecodeUid(uid), name).Scan(&instance, &member)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return instance, member, err
+}
+
+func (a *adapter) DeleteChatSubscription(topic string, user t.Uid, expected string) (t.ChatDeletion, error) {
+	result := t.ChatDeletion{Instance: expected}
+	err := a.deleteSubscription(topic, user, false, &result)
+	return result, err
+}
+
+func (a *adapter) deleteSubscription(topic string, user t.Uid, revoke bool, chat *t.ChatDeletion) error {
 	ctx, cancel := a.getContextForTx()
 	if cancel != nil {
 		defer cancel()
@@ -2491,6 +2553,21 @@ func (a *adapter) deleteSubscription(topic string, user t.Uid, revoke bool) erro
 	decoded_id := store.DecodeUid(user)
 	now := t.TimeNow()
 
+	if chat != nil {
+		defer tx.Rollback()
+		var actual string
+		err = tx.Get(&actual, "SELECT "+chatInstance+" FROM topics t WHERE name=? FOR UPDATE", topic)
+		if errors.Is(err, sql.ErrNoRows) {
+			return t.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if chat.Instance != "" && actual != chat.Instance {
+			return t.ErrChatInstance
+		}
+		chat.Instance = actual
+	}
 	// Mark subscription as deleted.
 	query := "UPDATE subscriptions SET updatedat=?,deletedat=?"
 	if revoke {
@@ -2510,6 +2587,19 @@ func (a *adapter) deleteSubscription(topic string, user t.Uid, revoke bool) erro
 		return err
 	}
 
+	if chat != nil {
+		var n int
+		if err = tx.Get(&n, "SELECT COUNT(*) FROM subscriptions WHERE topic=? AND deletedat IS NULL FOR UPDATE", topic); err != nil {
+			return err
+		}
+		if n == 0 {
+			chat.Final = true
+			if err = deleteTopicRows(tx, topic, []any{topic}); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
+	}
 	// Channel readers cannot delete messages.
 	if !t.IsChannel(topic) {
 		// Remove records of messages soft-deleted by this user.

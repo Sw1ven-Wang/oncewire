@@ -43,7 +43,7 @@ const topicCountsTimeout = time.Second
 // A single statement reads a single snapshot, so the count belongs to these
 // positions. Topics without unread messages are included, but not the ones the
 // user cannot read.
-const topicCountsQuery = "SELECT /*+ MAX_EXECUTION_TIME(1000) */ s.topic,COALESCE(t.seqid,0),COALESCE(s.readseqid,0),COUNT(unread.seqid)" +
+const topicCountsQuery = "SELECT /*+ MAX_EXECUTION_TIME(1000) */ s.topic," + chatInstance + ",COALESCE(t.seqid,0),COALESCE(s.readseqid,0),COUNT(unread.seqid)" +
 	unreadSubs + " LEFT JOIN" + unreadRows
 
 const fileAccessQuery = `SELECT EXISTS(SELECT 1 FROM fileuploads WHERE id=? AND userid=?)
@@ -108,7 +108,7 @@ func (a *adapter) UnreadByTopic(uid t.Uid, topic string) (map[string]t.TopicCoun
 		query += " AND s.topic=?"
 		args = append(args, topic)
 	}
-	rows, err := a.db.QueryContext(ctx, query+" GROUP BY s.topic,t.seqid,s.readseqid", args...)
+	rows, err := a.db.QueryContext(ctx, query+" GROUP BY s.topic,t.id,t.name,t.createdat,t.seqid,s.readseqid", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (a *adapter) UnreadByTopic(uid t.Uid, topic string) (map[string]t.TopicCoun
 	for rows.Next() {
 		var name string
 		var count t.TopicCounts
-		if err := rows.Scan(&name, &count.SeqId, &count.ReadSeqId, &count.Unread); err != nil {
+		if err := rows.Scan(&name, &count.Instance, &count.SeqId, &count.ReadSeqId, &count.Unread); err != nil {
 			return nil, err
 		}
 		counts[name] = count

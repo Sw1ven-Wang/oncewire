@@ -287,6 +287,7 @@ class TinodeWeb extends React.Component {
       uploadFailures: [],
       // Large files uploaded in chunks.
       transfers: [],
+      pendingChats: [],
       loginDisabled: false,
       displayMobile: (window.innerWidth <= MEDIA_BREAKPOINT),
       infoPanel: undefined,
@@ -911,6 +912,8 @@ class TinodeWeb extends React.Component {
       this.outbox = new Outbox(this.tinode, server, () =>
         this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err'),
         {selectedTopic: () => this.state.topicSelected});
+      this.outbox.onPending = pendingChats => this.setState({pendingChats});
+      this.outbox.confirmResend = () => window.confirm('原会话已删除或无法确认，消息可能已送达。确定重新发送到当前私聊？');
     }
     const outbox = this.outbox, transfers = this.transfers;
     const restore = () => outbox.restore(reconnected).catch(outbox.report).then(() => transfers.restore());
@@ -1299,6 +1302,7 @@ class TinodeWeb extends React.Component {
     }
 
     const outbox = this.outbox;
+    const instance = topic.instance;
     try {
       const id = clientId();
       if (uploadCompletionPromise) {
@@ -1320,7 +1324,7 @@ class TinodeWeb extends React.Component {
           return false;
         }
       }
-      await outbox.enqueue(topic, pub, id);
+      await outbox.enqueue(topic, pub, id, instance);
       return true;
     } catch (err) {
       this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err');
@@ -1329,7 +1333,7 @@ class TinodeWeb extends React.Component {
   }
 
   // A large file has been uploaded: put the message with it into the outbox.
-  async sendUploadedFile({topic: name, name: filename, mime, size, url, reply, cmid}) {
+  async sendUploadedFile({topic: name, name: filename, mime, size, url, reply, cmid, instance}) {
     const topic = this.tinode.getTopic(name);
     if (topic._deleted || topic._revoked) throw new Error('No access');
     let msg = Drafty.attachFile(null, {mime: attachmentMime(mime), filename, size, refurl: url});
@@ -1337,7 +1341,7 @@ class TinodeWeb extends React.Component {
     const pub = topic.createMessage(msg, false);
     if (reply) pub.head = {...pub.head, reply: '' + reply.seq};
     try {
-      await this.outbox.enqueue(topic, pub, cmid);
+      await this.outbox.enqueue(topic, pub, cmid, instance || null);
     } catch (err) {
       // It is there already: the page was closed before the upload was forgotten.
       if (err.name !== 'ConstraintError') throw err;
@@ -1760,7 +1764,7 @@ class TinodeWeb extends React.Component {
     this.transfers?.close();
     this.transfers = null;
     Transfers.clear();
-    this.setState({transfers: []});
+    this.setState({transfers: [], pendingChats: []});
     this.outbox?.close();
     updateFavicon(0);
 
@@ -2359,6 +2363,17 @@ class TinodeWeb extends React.Component {
           :
           null
         }
+        {this.state.pendingChats.length > 0 && this.outbox?.active() &&
+          <details className="pending-chats">
+            <summary>原私聊已删除或无法确认，{this.state.pendingChats.length} 条消息可能已送达</summary>
+            {this.state.pendingChats.map(({draft, topic, row}) =>
+              <div key={row.id}>
+                <p>{topic.public?.fn || row.topic} · {typeof draft.content === 'string' ? draft.content :
+                  draft.content?.txt?.trim() || '附件'}</p>
+                <button onClick={draft._retry}>重新发送</button>
+                <button onClick={draft._discard}>丢弃</button>
+              </div>)}
+          </details>}
         {this.state.alertVisible ?
           <Alert
             title={this.state.alertParams.title}

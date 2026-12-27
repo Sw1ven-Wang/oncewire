@@ -1,6 +1,6 @@
 // 集群中从任意节点删除：为所有人删除消息、群主删群、双方删除私聊后重新开始。每次都必须及时得到应答，节点间不断链。
 // 用法：NODES=url,url,url node tests/cluster_delete.mjs（单机时只给一个地址）
-import { signup, group, cmid, CMID, sleep } from './lib/tn.mjs';
+import { signup, group, cmid, CMID, sleep, until } from './lib/tn.mjs';
 const nodes = (process.env.NODES || 'http://127.0.0.1:6081,http://127.0.0.1:6082,http://127.0.0.1:6083').split(','), N = nodes.length;
 let bad = 0; const ok = (v, ...m) => { console.log(v ? 'PASS' : 'FAIL', ...m); if (!v) bad++; };
 const pub = (c, topic, content) => c.req('pub', { topic, head: { [CMID]: cmid() }, content });
@@ -60,6 +60,52 @@ const restart = async (n, twoDevices) => {
   await a.remove(); await b.remove(); for (const c of [a, a2, b]) c.close();
 };
 await Promise.all(nodes.flatMap((_, n) => [0, 1, 2].flatMap(() => [restart(n, false), restart(n, true)])));
+// A1 没拿到确认并断线。A2 和 B 都删除后，旧编号不能重建会话或进入新段。
+for (let n = 0; n < N; n++) {
+  const a = await signup(nodes[n]), b = await signup(nodes[(n + 1) % N]);
+  const a2 = await login(nodes[(n + 2) % N], a), b2 = await login(nodes[n], b);
+  const first = await a.sub(b.uid), old = first.params?.instance, id = cmid();
+  await b.sub(a.uid);
+  const head = {[CMID]: id, 'x-im-instance': old};
+  a.dropAck = c => c.code === 202;
+  const lost = a.pub(b.uid, '首条', head, 5000).catch(() => null);
+  await until(() => b.data.some(d => d.seq === 1));
+  a.close();
+  await lost;
+  const retry = await a2.sub(b.uid, {instance: old});
+  const dup = await a2.pub(b.uid, '首条', head);
+  ok(!!old && retry.params?.instance === old && dup.params?.dup && dup.params.seq === 1 &&
+    b.data[0].instance === old && !('x-im-instance' in b.data[0].head), '原段重试只确认一次，回显无条件头');
+  for (let i = 0; i < 3; i++) await pub(a2, b.uid, '已有');
+  b.note(a.uid, 'read', 4);
+  for (let i = 0; i < 20; i++) {
+    if ((await b.req('get', {topic: a.uid, what: 'desc'})).desc?.read === 4) break;
+    await sleep(50);
+  }
+  ok(b.meta.some(m => m.desc?.read === 4), '旧段已读 4');
+  const left = await a2.req('del', {topic: b.uid, what: 'topic'});
+  const last = await b2.req('del', {topic: a.uid, what: 'topic'});
+  const join = await b.sub(a.uid);
+  const fresh = join.params?.instance;
+  ok(left.code === 200 && last.code === 200 && join.code === 200 && fresh && fresh !== old,
+    '删除确认后立即跨节点重开', left.code, last.code, join.code);
+  const stale = await a2.sub(b.uid, {instance: old});
+  ok(stale.code === 409 && stale.params?.what === 'instance', '禁止旧订阅进入新段', stale.code);
+  await a2.sub(b.uid);
+  const oldPub = await a2.pub(b.uid, '首条', head);
+  const sent = await pub(a2, b.uid, '重开');
+  const desc = (await b.req('get', {topic: a.uid, what: 'desc'})).desc;
+  const count = await until(() => b.meta.find(m => m.desc?.instance === fresh && m.desc?.unread === 1));
+  ok(oldPub.code === 409 && oldPub.params?.what === 'instance' && sent.params?.seq === 1 &&
+    desc?.instance === fresh && desc.seq === 1 && !desc.read && !count.desc.read, '新段序号 1，已读 0，未读 1');
+  await a2.req('del', {topic: b.uid, what: 'topic'});
+  await b.req('del', {topic: a.uid, what: 'topic'});
+  const missing = await a2.sub(b.uid, {instance: fresh});
+  ok(missing.code === 409 && missing.params?.what === 'instance', '条件订阅不得重建已删除的私聊', missing.code, missing.text);
+  await a2.req('del', {what: 'user', hard: true});
+  await b.remove();
+  for (const c of [a2, b, b2]) c.close();
+}
 // 删除账号：该账号在每个节点上的会话都断开，其他人尚未登录的连接不受影响。
 for (let n = 0; n < N; n++) {
   const a = await signup(nodes[n]), others = await Promise.all(nodes.map(base => login(base, a)));

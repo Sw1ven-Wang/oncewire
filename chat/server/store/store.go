@@ -627,6 +627,27 @@ func (topicsMapper) DeleteUnused(topic string) (bool, error) {
 	return true, adp.TopicDelete(topic, false, true)
 }
 
+// ChatMembership reads a single snapshot for a cached MySQL P2P join.
+func ChatMembership(name string, uid types.Uid) (string, bool, error) {
+	if a, ok := adp.(interface {
+		ChatMembership(string, types.Uid) (string, bool, error)
+	}); ok {
+		return a.ChatMembership(name, uid)
+	}
+	return "", false, types.ErrUnsupported
+}
+
+// DeleteChatSubscription removes the last subscription and its parent atomically on MySQL.
+// Other adapters retain the non-atomic Delete + DeleteUnused fallback (empty instance).
+func DeleteChatSubscription(topic string, uid types.Uid, expected string) (types.ChatDeletion, error) {
+	if a, ok := adp.(interface {
+		DeleteChatSubscription(string, types.Uid, string) (types.ChatDeletion, error)
+	}); ok {
+		return a.DeleteChatSubscription(topic, uid, expected)
+	}
+	return types.ChatDeletion{}, Subs.Delete(topic, uid)
+}
+
 // SubsPersistenceInterface is an interface which defines methods for persistent storage of subscriptions.
 type SubsPersistenceInterface interface {
 	Create(subs ...*types.Subscription) error

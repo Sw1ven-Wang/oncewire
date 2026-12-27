@@ -84,6 +84,7 @@ export default class TopicMe extends Topic {
       if (sub.deleted) {
         cont = sub;
         const removed = this._tinode.cacheGetTopic(topicName);
+        if (removed?._stale(sub.instance)) return;
         if (removed && this._tinode.onTopicRevoked) {
           removed._deleted = true;
           this._tinode.onTopicRevoked(removed);
@@ -100,6 +101,7 @@ export default class TopicMe extends Topic {
         }
 
         const topic = this._tinode.getTopic(topicName);
+        if (!topic._acceptInstance(sub.instance)) return;
         if (topic._new) {
           delete topic._new;
         }
@@ -184,6 +186,7 @@ export default class TopicMe extends Topic {
 
   // Process presence change message
   _routePres(pres) {
+    if (pres.src && this._tinode.cacheGetTopic(pres.src)?._stale(pres.instance)) return;
     if (pres.what == 'term') {
       // The server also routes invalidations for other topics via 'me'.
       const target = !pres.src || pres.src === Const.TOPIC_ME ? this : this._tinode.cacheGetTopic(pres.src);
