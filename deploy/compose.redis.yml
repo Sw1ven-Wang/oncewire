@@ -10,8 +10,7 @@ x-rate: &rate
     - sh
     - -ec
     - |
-      umask 077
-      sed -E 's/"tinode-([012]):12000"/"rpc-\1:12000"/g' /etc/tinode/tinode.conf >/tmp/cluster.conf
+      (umask 077 && sed -E 's/"tinode-([012]):12000"/"rpc-\1:12000"/g' /etc/tinode/tinode.conf >/tmp/cluster.conf)
       exec ./tinode "$$@" --config=/tmp/cluster.conf
     - --
 services:
@@ -30,6 +29,8 @@ services:
     mem_limit: 192m
     restart: on-failure
     volumes: ["quota-data:/data"]
+    # A fresh directory on each start, separate from the persistent AOF.
+    tmpfs: [/run/quota]
     environment:
       ONCEWIRE_RATE_REDIS_PASSWORD: ${ONCEWIRE_RATE_REDIS_PASSWORD:-}
     # Write only the password digest to a private ACL file. No secret in argv.
@@ -41,9 +42,9 @@ services:
         if [ -n "$$ONCEWIRE_RATE_REDIS_PASSWORD" ]; then
           hash=$$(printf %s "$$ONCEWIRE_RATE_REDIS_PASSWORD" | sha256sum | cut -d' ' -f1)
           umask 077
-          printf 'user default on #%s ~* &* +@all\n' "$$hash" > /tmp/quota.acl
-          chown redis:redis /tmp/quota.acl
-          set -- "$$@" --aclfile /tmp/quota.acl
+          printf 'user default on #%s ~* &* +@all\n' "$$hash" > /run/quota/users.acl
+          chown redis:redis /run/quota/users.acl
+          set -- "$$@" --aclfile /run/quota/users.acl
         else
           set -- "$$@" --protected-mode no
         fi

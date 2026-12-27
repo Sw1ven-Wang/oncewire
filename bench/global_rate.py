@@ -62,6 +62,11 @@ def measure(command, services, work):
                     for name, pid in pids.items():
                         try:
                             current = ticks(pid)
+                            if name == "redis":
+                                status_text = Path(f"/proc/{pid}/status").read_text()
+                                rss = re.search(r"VmHWM:\s+(\d+)", status_text)
+                                if rss:
+                                    peaks[name] = max(peaks[name], int(rss[1]))
                         except (FileNotFoundError, ProcessLookupError):
                             continue
                         if name in previous:
@@ -75,12 +80,13 @@ def measure(command, services, work):
                 p.terminate()
                 raise
         output.seek(0)
-        if p.returncode:
-            raise RuntimeError(f"测试退出码 {p.returncode}")
-        row = json.load(output)
+        row = {"issues": [f"exit {p.returncode}"]} if p.returncode else json.load(output)
     elapsed = time.monotonic() - start
     for service in services:
-        peaks[service] = peak_rss(box(service))
+        try:
+            peaks[service] = max(peaks[service], peak_rss(box(service)))
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            row.setdefault("issues", []).append(f"{service} stopped")
     row.update(elapsed_s=round(elapsed, 3), peak_rss_kib=dict(peaks),
                cpu_pct={k: round(100 * v / elapsed, 2) for k, v in cpu.items()},
                peak_cpu_pct={k: round(v, 2) for k, v in peak_cpu.items()})
@@ -120,6 +126,8 @@ def benchmark(work, services, rate, groups, shared):
     if groups != 1:
         args.append("-separate")
     row = measure([work / "bench", "-url", urls, "-cohort", cohort, "-db", box("db"), *args], services, work)
+    if row.get("issues"):
+        return dict(row, client_args=shlex.join(args))
     bodies = [read("docker", "exec", box(node), "wget", "-qO-", "http://127.0.0.1:6061/metrics")
               for node in NODES]
     row.update(parse_metrics(*bodies), **counters(bodies), client_args=shlex.join(args),
