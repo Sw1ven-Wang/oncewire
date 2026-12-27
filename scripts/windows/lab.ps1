@@ -35,22 +35,26 @@ function Invoke-Snapshot([string]$Operation, [string]$Path) {
     }
     $target = '/backup/legacy.sql'; $legacy = @('legacy.sql')
   }
-  if ($Operation -eq 'backup') { $access = '' }
+  if ($Operation -in 'backup','preserve') { $access = '' }
   $mount = "$($item.FullName):$target$access"
   Native docker @compose -f deploy/compose.backup.yml run --rm --no-deps -T -v $mount db $Operation @legacy
 }
-function Backup {
+function Backup([string]$Operation = 'backup') {
   $out = ".run/backup-$Mode-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N'))"
   New-Item -ItemType Directory -Force .run | Out-Null
   New-Item -ItemType Directory $out | Out-Null
   Native docker @compose down
   Native docker @compose up -d --wait db
-  Invoke-Snapshot backup $out
-  Write-Host "已备份 $out"
+  Invoke-Snapshot $Operation $out
+  if ((Get-Content -LiteralPath "$out/version") -eq 'partial') {
+    Write-Host "已另存中断现场 $out"
+  } else {
+    Write-Host "已备份 $out"
+  }
 }
 function Restore {
   Invoke-Snapshot verify $File
-  Backup
+  Backup preserve
   Invoke-Snapshot restore $File
   Write-Host "已恢复 $File。请启动与该备份相同版本的程序。"
 }

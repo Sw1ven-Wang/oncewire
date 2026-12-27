@@ -7,6 +7,8 @@ test('the Windows launcher exposes the same verified archive workflow', () => {
   const ps = read('scripts/windows/lab.ps1');
   assert.ok(ps.includes("'verify'") && ps.includes('compose.backup.yml'));
   assert.ok(ps.indexOf('Backup', ps.indexOf('function Restore')) > ps.indexOf('function Restore'));
+  assert.match(ps, /Invoke-Snapshot verify \$File\s+Backup preserve\s+Invoke-Snapshot restore \$File/);
+  assert.ok(ps.includes('Invoke-Snapshot $Operation $out') && ps.includes('已另存中断现场 $out'));
 });
 
 test('only the manual backup action prints the restart command', () => {

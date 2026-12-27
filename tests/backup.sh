@@ -47,3 +47,43 @@ lab restore "$archive/../legacy-$PROJECT.sql"
 test "$(sql <<<"SELECT value FROM tinode.kvmeta")" = 118
 files 'test -f /uploads/extra'
 echo 'PASS 旧 SQL 只恢复数据库'
+
+# Recreate a cut before kvmeta, and a cut while replacing uploads.
+partial() {
+  local notice
+  notice=$(lab restore "$archive")
+  if grep -q '^已备份 ' <<<"$notice"; then echo 'FAIL 中断现场报告为正常备份'; exit 1; fi
+  saved=$(sed -n 's/^已另存中断现场 //p' <<<"$notice")
+  test -d "$saved" && test -s "$saved/tinode.sql" && test -s "$saved/uploads.tar" || { echo 'FAIL 中断现场未另存'; exit 1; }
+  (cd "$saved" && sha256sum -c SHA256SUMS >/dev/null)
+  if lab verify "$saved" || lab restore "$saved"; then echo 'FAIL 中断现场被当成配套备份'; exit 1; fi
+  test "$(sql <<<"SELECT value FROM tinode.kvmeta")" = 118
+  files 'test "$(cat /uploads/one)" = data && test "$(cat /uploads/.chunked/part)" = partial'
+  if tar -tf "$saved/uploads.tar" | grep -F '.restore.'; then echo 'FAIL 残留还原目录混入备份'; exit 1; fi
+}
+sql <<<"DROP TABLE tinode.kvmeta; CREATE TABLE tinode.early (id int); INSERT INTO tinode.early VALUES(17)"
+# An invalid view forces a real mysqldump error, even without kvmeta.
+sql <<<"CREATE TABLE tinode.source (id int); CREATE VIEW tinode.invalid AS SELECT * FROM tinode.source; DROP TABLE tinode.source"
+if lab restore "$archive"; then echo 'FAIL 导出失败仍然覆盖了数据'; exit 1; fi
+test "$(sql <<<"SELECT id FROM tinode.early")" = 17
+sql <<<"DROP VIEW tinode.invalid"
+echo 'PASS 导出失败保留原库'
+partial
+grep -q 'INSERT INTO `early` VALUES (17)' "$saved/tinode.sql"
+tar -tf "$saved/uploads.tar" | grep -q './extra'
+echo 'PASS 建立版本表之前中断，另存现有数据后恢复'
+files 'cd /uploads; mkdir .restore.interrupted; mv one .restore.interrupted/; echo other >other'
+partial
+tar -tf "$saved/uploads.tar" | grep -q './other'
+files 'test ! -e /uploads/.restore.interrupted && test ! -e /uploads/other'
+echo 'PASS 替换附件时中断，临时文件不进备份'
+
+# Simulate a broken import after the version has already been restored.
+broken="$archive/../broken-$PROJECT.sql"
+cp "$archive/tinode.sql" "$broken"
+printf '\nSELECT * FROM tinode.no_such_table;\n-- Dump completed\n' >> "$broken"
+if lab restore "$broken"; then echo 'FAIL 导入错误被忽略'; exit 1; fi
+rm "$broken"
+partial
+lab verify "$(lab backup | sed -n 's/^已备份 //p')"
+echo 'PASS 已有版本表的导入中断仍标为不完整，恢复成功后可正常备份'

@@ -53,7 +53,7 @@ snapshot() {
   else
     echo "请指定备份目录或旧版 .sql 文件" >&2; return 1
   fi
-  if [ "$action" = backup ]; then option=; fi
+  if [[ $action = backup || $action = preserve ]]; then option=; fi
   dc -f deploy/compose.backup.yml run --rm --no-deps -T -v "$path:$target$option" db "$action" "$legacy"
 }
 backup() {
@@ -62,8 +62,12 @@ backup() {
   dir=$(mktemp -d ".run/backup-$MODE-$(date +%Y%m%d-%H%M%S)-XXXXXX")
   dc down
   dc up -d --wait db
-  snapshot backup "$dir"
-  echo "已备份 $dir"
+  snapshot "${1:-backup}" "$dir"
+  if grep -qx partial "$dir/version"; then
+    echo "已另存中断现场 $dir"
+  else
+    echo "已备份 $dir"
+  fi
 }
 case $ACTION in
   build) build ;;
@@ -83,7 +87,7 @@ case $ACTION in
   verify) snapshot verify "${1:-}"; echo "校验通过 $1" ;;
   restore)
     snapshot verify "${1:-}"
-    backup
+    backup preserve
     snapshot restore "$1"
     echo "已恢复 $1。请启动与该备份相同版本的程序。" ;;
   upgrade) backup; INIT_FLAGS=--upgrade "$ROOT/scripts/lab.sh" "$MODE" up ;;

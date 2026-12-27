@@ -5,9 +5,14 @@ export MYSQL_PWD=$MYSQL_ROOT_PASSWORD
 cd /backup
 db() { mysql --host=db --user=root --batch --skip-column-names "$@"; }
 version() {
-  if [[ $(db -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='tinode'") = 0 ]]; then
+  local exists meta
+  exists=$(db -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='tinode'") || return
+  if [[ $exists = 0 ]]; then
     echo empty
-  else
+    return
+  fi
+  meta=$(db -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='tinode' AND table_name='kvmeta'") || return
+  if [[ $meta != 0 ]]; then
     db tinode -e 'SELECT value FROM kvmeta WHERE `key`="version"'
   fi
 }
@@ -22,22 +27,32 @@ verify() {
   # Require the complete list, including the metadata (not just any valid line).
   sha256sum version tinode.sql uploads.tar > /tmp/actual
   test "$(cat SHA256SUMS)" = "$(cat /tmp/actual)"
-  grep -Eq '^(empty|[0-9]+)$' version
+  if grep -qx partial version; then
+    [[ ${1:-} = preserve ]] || { echo '中断现场仅供排查，不能作为备份恢复' >&2; exit 1; }
+  else
+    grep -Eq '^(empty|[0-9]+)$' version
+  fi
   check_sql tinode.sql
   tar -tf uploads.tar >/dev/null
 }
 legacy=${2:-}
 case $1 in
-  backup)
-    version >version
-    if grep -qx empty version; then
+  backup|preserve)
+    current=$(version)
+    if [[ -z $current ]] || compgen -G '/uploads/.restore.*' >/dev/null; then
+      [[ $1 = preserve ]] || { echo '恢复尚未完成，请先用完整备份恢复' >&2; exit 1; }
+      echo partial >version
+    else
+      echo "$current" >version
+    fi
+    if [[ $current = empty ]]; then
       echo '-- Dump completed (empty)' > tinode.sql
     else
       mysqldump --host=db --user=root --single-transaction --databases tinode >tinode.sql
     fi
-    tar -cf uploads.tar -C /uploads .
+    tar -cf uploads.tar --exclude='./.restore.*' -C /uploads .
     sha256sum version tinode.sql uploads.tar >SHA256SUMS
-    verify ;;
+    verify "$1" ;;
   verify) verify ;;
   restore)
     verify
@@ -47,12 +62,15 @@ case $1 in
       trap 'rm -rf -- "$stage"' EXIT
       tar -xf uploads.tar -C "$stage"
     fi
+    # A valid kvmeta row alone does not prove that the rest of the import finished.
+    touch /uploads/.restore.pending
     { echo 'DROP DATABASE IF EXISTS tinode;'; cat -- "${legacy:-tinode.sql}"; } | db
     if [[ -z $legacy ]]; then
       test "$(version)" = "$(cat version)"
-      find /uploads -mindepth 1 -maxdepth 1 ! -path "$stage" -exec rm -rf -- {} +
+      find /uploads -mindepth 1 -maxdepth 1 ! -path "$stage" ! -name .restore.pending -exec rm -rf -- {} +
       find "$stage" -mindepth 1 -maxdepth 1 -exec mv -t /uploads -- {} +
       chown 1000:1000 /uploads
-    fi ;;
+    fi
+    rm /uploads/.restore.pending ;;
   *) exit 2 ;;
 esac
