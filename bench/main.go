@@ -6,6 +6,7 @@
 package main
 
 import (
+	crand "crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
@@ -14,6 +15,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +37,7 @@ type ctrl struct {
 }
 
 type client struct {
+	index int
 	ws    *websocket.Conn
 	lock  sync.Mutex
 	next  int
@@ -51,19 +54,20 @@ type client struct {
 	seqs map[int]int
 }
 
-// room 是一个群。got 按发送编号记录每条消息被送达的次数。
+// room 是一个群。
 type room struct {
 	name    string
 	members []*client
 }
 
 type sample struct {
-	at  time.Duration // 相对采样开始的计划时刻
-	ack time.Duration // 0 表示没有确认
-	got []time.Duration
+	at         time.Duration // 相对采样开始的计划时刻
+	ack        time.Duration // 0 表示没有确认
+	topic      string
+	targets    map[*client]receipt
+	unexpected int
 	// 确认码，0=超时或断线
 	code  int
-	extra int // 重复送达
 	flood bool
 	seq   int
 }
@@ -72,7 +76,6 @@ var (
 	lock    sync.Mutex
 	samples []*sample
 	started time.Time
-	pad     string
 )
 
 func dial(base string) (*client, error) {
@@ -121,19 +124,24 @@ func (c *client) read() {
 				ch <- *msg.Ctrl
 			}
 		}
-		if msg.Data != nil && (c.slow || *scenario == "storm") {
+		if msg.Data != nil {
 			c.lock.Lock()
-			c.seqs[msg.Data.Seq]++
+			tracked := c.slow || *scenario == "storm"
+			if tracked {
+				c.seqs[msg.Data.Seq]++
+			}
 			c.lock.Unlock()
-		} else if msg.Data != nil {
+			if tracked {
+				continue
+			}
 			var text string
 			json.Unmarshal(msg.Data.Content, &text)
 			head, _, _ := strings.Cut(text, "|")
 			if n, err := strconv.Atoi(head); err == nil {
 				lock.Lock()
-				if n < len(samples) {
+				if n >= 0 && n < len(samples) {
 					s := samples[n]
-					s.got = append(s.got, now.Sub(started.Add(s.at)))
+					s.receive(c, msg.Data.Topic, now.Sub(started.Add(s.at)))
 				}
 				lock.Unlock()
 			}
@@ -220,7 +228,8 @@ var (
 	slow     = flag.Int("slow", 0, "hot 场景中停止读取的连接数")
 	flood    = flag.Float64("flood", 0, "一个账号额外的每秒发送数")
 	backoff  = flag.String("backoff", "new", "storm 重连等待：new=1–3 秒起翻倍；old=2–2.6 秒起翻倍；none=立即")
-	db       = flag.String("db", "", "storm：数据库容器名，用于统计语句数")
+	db       = flag.String("db", "", "数据库容器名，用于核对消息、去重行或统计重连语句数")
+	legacy   = flag.Bool("legacy", false, "旧格式，不发送业务编号")
 	senders  = flag.Int("senders", 0, "参与发送的人数，0 表示全部")
 	warm     = flag.Duration("warm", 15*time.Second, "预热")
 	length   = flag.Duration("time", 60*time.Second, "采样")
@@ -232,7 +241,9 @@ var (
 func main() {
 	flag.Parse()
 	bases := strings.Split(*nodes, ",")
-	pad = strings.Repeat("x", max(0, *bytes-12))
+	if *bytes < len(strconv.Itoa(int((*warm+*length).Seconds()*(*rate+*flood))))+1 {
+		check(fmt.Errorf("正文太短，不能容纳样本编号"))
+	}
 	run := strconv.FormatInt(time.Now().UnixNano()%1e9, 36)
 	all := make([]*client, *users)
 	connect := time.Now()
@@ -248,6 +259,7 @@ func main() {
 		if err != nil {
 			return err
 		}
+		c.index = i
 		c.uid, _ = r.Params["user"].(string)
 		c.token, _ = r.Params["token"].(string)
 		all[i] = c
@@ -331,13 +343,14 @@ func main() {
 		publish := func(c *client, s *sample) {
 			time.Sleep(time.Until(started.Add(s.at)))
 			lock.Lock()
+			s.expect(c.group)
 			i := len(samples)
 			samples = append(samples, s)
 			lock.Unlock()
 			pending.Add(1)
 			go func() {
 				defer pending.Done()
-				ch := c.send("pub", map[string]any{"topic": c.group.name, "content": fmt.Sprintf("%d|%s", i, pad)})
+				ch := c.send("pub", publication(c.group.name, i, *bytes, *legacy))
 				select {
 				case r := <-ch:
 					seq, _ := r.Params["seq"].(float64)
@@ -382,38 +395,47 @@ func main() {
 	lock.Lock()
 	defer lock.Unlock()
 	noisyCodes := map[string]int{}
-	var acks, got []time.Duration
-	codes, sent, want, extra := map[string]int{}, 0, 0, 0
-	for _, s := range samples {
+	var acks []time.Duration
+	var deliveries, noisy deliveryStats
+	codes, sent, accepted := map[string]int{}, 0, 0
+	for i, s := range samples {
+		if s.code == 202 {
+			accepted++
+		}
 		if s.at < 0 {
 			continue
 		}
 		if s.flood {
 			noisyCodes[strconv.Itoa(s.code)]++
+			if s.code == 202 {
+				noisy.add(i, s)
+			}
 			continue
 		}
 		sent++
 		codes[strconv.Itoa(s.code)]++
 		if s.code == 202 {
 			acks = append(acks, s.ack)
-			want += normal
-			extra += max(0, len(s.got)-normal)
-			got = append(got, s.got[:min(len(s.got), normal)]...)
+			deliveries.add(i, s)
 		}
 	}
 	result := map[string]any{
 		"label": *label, "scenario": *scenario, "at": time.Now().Format(time.RFC3339), "nodes": len(bases),
 		"users": *users, "groups": len(rooms), "members": per, "rate": *rate, "bytes": *bytes, "seconds": length.Seconds(),
-		"sent": sent, "codes": codes, "saved_per_s": float64(len(acks)) / length.Seconds(),
-		"deliveries_wanted": want, "deliveries": len(got), "delivered_per_s": float64(len(got)) / length.Seconds(),
-		"missing": want - len(got), "repeated": extra, "disconnected": lost,
-		"ack_ms": summary(acks), "receive_ms": summary(got),
+		"legacy": *legacy, "sent": sent, "codes": codes, "accepted_per_s": float64(len(acks)) / length.Seconds(),
+		"disconnected": lost, "ack_ms": summary(acks),
+	}
+	deliveries.write(result)
+	if *db != "" && len(rooms) > 0 {
+		verifyRows(result, rooms, accepted)
 	}
 	if recovery != nil {
 		result["slow"] = recovery
 	}
 	if *flood > 0 {
-		result["flood"] = map[string]any{"rate": *flood, "codes": noisyCodes}
+		extra := map[string]any{"rate": *flood, "codes": noisyCodes}
+		noisy.write(extra)
+		result["flood"] = extra
 	}
 	emit(result)
 }
@@ -426,5 +448,100 @@ func emit(result map[string]any) {
 		check(err)
 		f.Write(append(line, '\n'))
 		f.Close()
+	}
+}
+
+// Keep the sample number in the requested byte budget in both wire formats.
+func publication(topic string, index, size int, legacy bool) map[string]any {
+	prefix := strconv.Itoa(index) + "|"
+	msg := map[string]any{"topic": topic, "content": prefix + strings.Repeat("x", size-len(prefix))}
+	if !legacy {
+		msg["head"] = map[string]string{"x-im-cmid": crand.Text()}
+	}
+	return msg
+}
+
+type receipt struct {
+	first  time.Duration
+	copies int
+}
+type deliveryIssue struct {
+	Sample   int `json:"sample"`
+	Receiver int `json:"receiver"`
+	Copies   int `json:"copies"`
+}
+type deliveryStats struct {
+	wanted, repeated, unexpected int
+	got                          []time.Duration
+	issues                       []deliveryIssue
+}
+
+func (s *sample) expect(g *room) {
+	s.topic = g.name
+	s.targets = make(map[*client]receipt, len(g.members))
+	for _, c := range g.members {
+		if !c.slow {
+			s.targets[c] = receipt{}
+		}
+	}
+}
+func (s *sample) receive(c *client, topic string, d time.Duration) {
+	r, ok := s.targets[c]
+	if !ok || s.topic != topic {
+		s.unexpected++
+		return
+	}
+	if r.copies == 0 {
+		r.first = d
+	}
+	r.copies++
+	s.targets[c] = r
+}
+func (ds *deliveryStats) add(index int, s *sample) {
+	ds.unexpected += s.unexpected
+	for c, r := range s.targets {
+		ds.wanted++
+		if r.copies != 1 {
+			ds.issues = append(ds.issues, deliveryIssue{index, c.index, r.copies})
+		}
+		if r.copies != 0 {
+			ds.got = append(ds.got, r.first)
+			ds.repeated += r.copies - 1
+		}
+	}
+}
+func (ds *deliveryStats) write(result map[string]any) {
+	result["deliveries_wanted"], result["deliveries"] = ds.wanted, len(ds.got)
+	result["delivered_per_s"] = float64(len(ds.got)) / length.Seconds()
+	result["missing"], result["repeated"], result["unexpected"] = ds.wanted-len(ds.got), ds.repeated, ds.unexpected
+	result["receive_ms"] = summary(ds.got)
+	if len(ds.issues) > 0 {
+		result["delivery_issues"] = ds.issues
+	}
+}
+
+// Every room is created for this run. Count before account cleanup, including
+// warmup and the noisy sender; only measured acknowledgements enter the rates.
+func verifyRows(result map[string]any, rooms []*room, accepted int) {
+	names := make([]string, len(rooms))
+	for i, g := range rooms {
+		names[i] = fmt.Sprintf("0x%x", g.name)
+	}
+	where := " WHERE topic IN (" + strings.Join(names, ",") + ")"
+	query := "SELECT COUNT(*) FROM messages" + where
+	if !*legacy {
+		query += "; SELECT COUNT(*) FROM msgdedup" + where
+	}
+	raw, err := exec.Command("docker", "exec", *db, "bash", "-c", `MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot -N tinode -e "$1"`, "bench", query).Output()
+	check(err)
+	counts := strings.Fields(string(raw))
+	if len(counts) == 0 || (!*legacy && len(counts) != 2) {
+		check(fmt.Errorf("数据库核对缺少计数"))
+	}
+	result["accepted_total"] = accepted
+	for i, value := range counts {
+		n, err := strconv.Atoi(value)
+		check(err)
+		result[[]string{"message_rows", "dedup_rows"}[i]] = n
 	}
 }

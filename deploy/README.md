@@ -130,3 +130,9 @@ scripts/lab.sh cluster compose logs --no-log-prefix tinode-0 tinode-1 tinode-2 |
 ```
 
 `ms` 用各节点自己的时钟减去接入时刻，跨机器时会带上时钟偏差，先后顺序可能因此颠倒。
+
+### 独立验收与压测
+
+- `tests/t01.sh` 在空项目 `im-t01`（6296）构建和重启，按会话、序号、发送人及正文核对消息，并运行网页验收。T04 在产品源码和构建脚本干净时运行 `scripts/lab.sh fault up`，构建号为 `im-完整提交号-fault`，与普通镜像分开。
+- `bench/all.sh [base mod before cluster]` 默认交替测原版、改造版旧格式，再测带编号的改造版、限流、慢端、阶梯及重连。缺少可选的 before 镜像会明确跳过。单机端口 6297，集群 6280–6283，用 `BENCH_HTTP_PORT`、`BENCH_CLUSTER_PORT` 修改。只使用空项目，结束后清除测试卷。用 `MOD_BUILD` 指定预期改造版构建号。
+- `bench/run.sh` 连接已启动的测试项目，指定 `PROJECT` 和 `URL`。每行记录运行构建、正文长度与格式，`accepted_per_s` 只计采样期 202，消息和去重表行数包括预热及额外限流账号。逐端统计仅含已确认样本的首份送达时间，`delivery_issues` 列出样本、接收端序号和实际份数。慢端与重连另按消息序号检查。

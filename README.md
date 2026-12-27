@@ -64,6 +64,7 @@
 
 ```bash
 npm ci --prefix tests && npx --prefix tests playwright install chromium    # 只需一次，需要 Node 24
+tests/t01.sh                              # 独立空项目，重启后重登核对私聊和群聊
 MSG_RATE=0 scripts/lab.sh mod up          # 功能测试要快速写入大量消息，关闭单账号限速
 export MSG_RATE=0
 node tests/run-m1.mjs && node tests/run-m2.mjs && node tests/run-m3.mjs && node tests/m6-upload.mjs
@@ -78,6 +79,8 @@ npm ci --prefix webapp
 npm test --prefix webapp
 go -C chat test -p 1 -race -tags mysql ./server
 ```
+
+压测先运行 `scripts/lab.sh base build` 和 `scripts/lab.sh mod build`，再用 `bench/all.sh`。需要 Bash、Go、curl、jq 和 Docker。默认使用独立项目，结果保存在每批新建的 `.run/bench-results.*` 目录。单次运行 `bench/run.sh 标签 hot many` 默认带业务编号，`LEGACY=1` 切到旧格式。详见 [部署说明](deploy/README.md)。
 
 ## 来源与许可证
 

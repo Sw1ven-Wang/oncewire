@@ -26,7 +26,12 @@ build() {
     ID="im-$(git describe --always --dirty --exclude '*' 2>/dev/null || echo nogit)"
     # 网页缓存按构建号更新，无法用提交号区分的构建加上时间。
     case $ID in *-dirty|*-nogit) ID="$ID-$(date +%Y%m%d%H%M%S)" ;; esac
-    [ "$TAG" != fault ] || ID="$ID-fault"
+    if [ "$TAG" = fault ]; then
+      head=$(git rev-parse HEAD)
+      [ -z "$(git status --porcelain --untracked-files=normal -- chat webapp deploy scripts)" ] ||
+        { echo '故障构建要求产品源码和构建脚本与提交一致'; exit 1; }
+      ID="im-$head-fault"
+    fi
   fi
   echo "从源码构建 $IMAGE（$ID）"
   docker build -q -f deploy/Dockerfile --build-arg "BUILD_ID=$ID" --build-arg "GO_TAGS=${GO_TAGS:-mysql}" -t "$IMAGE" "$CTX" >/dev/null
@@ -67,6 +72,7 @@ case $ACTION in
     dc up -d --remove-orphans || { dc logs --tail 5 init; echo "若提示 Wrong DB version，请运行：$0 $MODE upgrade"; exit 1; }
     for _ in $(seq 60); do got=$(curl -fsS "http://127.0.0.1:$HTTP_PORT/build-id.txt" 2>/dev/null) && break; sleep 1; done
     want=$(cat ".run/$TAG.build" 2>/dev/null || true)
+    if [ -n "${SKIP_BUILD:-}" ] && [ -n "${EXPECTED_BUILD:-}" ]; then want=$EXPECTED_BUILD; fi
     [ "$MODE" != cluster ] || sleep 2 # 各节点互相确认满一个租约期后才开始服务
     [ -n "${got:-}" ] || { echo "启动失败，日志如下："; dc logs --tail 40; exit 1; }
     [ "$got" = "$want" ] || { echo "版本不符：期望 $want，实际 $got"; exit 1; }

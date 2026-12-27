@@ -34,7 +34,9 @@ async function load(count, size) {
   return { 确认P95: +quantile(acks, .95).toFixed(1), 接收P95: +quantile(got, .95).toFixed(1), 接收最大: +Math.max(...got).toFixed(1) };
 }
 await sleep(500);
-const normal = await load(40, 20); console.log('OBSERVE 没有慢连接时（毫秒）', JSON.stringify(normal));
+const normal = await load(40, 20); console.log('OBSERVE 小消息对照，未接入慢端，填充 20 字节（毫秒）', JSON.stringify(normal));
+const baselineBig = await load(28, 125000);
+console.log('OBSERVE 大消息对照，未接入慢端，填充 125000 字节（毫秒）', JSON.stringify(baselineBig));
 
 const url = new URL(base(1)), sock = net.connect(+url.port, url.hostname); let text = ''; sock.on('error', () => {}); sock.on('data', d => { text = (text + d.toString('latin1')).slice(-1e6); });
 await new Promise(r => sock.once('connect', r));
@@ -47,11 +49,11 @@ ok(text.includes('"id":"3"'), '前提：慢客户端已订阅'); const known = l
 const seen = metrics(mode); sock.pause();
 
 // 大消息（约 31 MB）先塞满网络缓冲，内核与 docker-proxy 合计可吸收约 20 MB；小消息再填满发送队列。
-const t0 = Date.now(), big = await load(28, 125000); console.log('OBSERVE 大消息阶段（毫秒）', JSON.stringify(big));
-const during = await load(110, 20); console.log('OBSERVE 有慢连接时（毫秒）', JSON.stringify(during), `用时 ${Date.now() - t0}ms`);
+const t0 = Date.now(), big = await load(28, 125000); console.log('OBSERVE 大消息阶段，慢端停读，填充 125000 字节（毫秒，仅观察）', JSON.stringify(big));
+const during = await load(110, 20); console.log('OBSERVE 小消息阶段，慢端停读后，填充 20 字节（毫秒）', JSON.stringify(during), `用时 ${Date.now() - t0}ms`);
 ok(Object.keys(codes).join() === '202', '全部消息已保存', JSON.stringify(codes));
 ok(all.every(c => !c.closed && last(c) === sent && c.data.every((d, i) => !i || d.seq === c.data[i - 1].seq + 1)), `正常客户端各收到 ${sent} 条，编号连续、顺序一致`);
-ok(during.接收P95 < Math.max(100, normal.接收P95 * 3), '正常客户端延迟不受影响', `接收 P95 ${normal.接收P95} → ${during.接收P95}ms`);
+ok(during.接收P95 < Math.max(100, normal.接收P95 * 3), '小消息接收 P95', `${normal.接收P95} → ${during.接收P95}ms，阈值 < ${Math.max(100, normal.接收P95 * 3)}ms`);
 
 const after = await until(() => { const m = metrics(mode); return slowCount(m) > slowCount(seen) && m; }, 12000, '断开慢连接').catch(() => null);
 ok(after && slowCount(after) === slowCount(seen) + 1, '慢连接被断开并计数一次', after && ['queue_full', 'write_timeout'].filter(r => after[`slow_client_disconnects_total{reason="${r}"}`] > seen[`slow_client_disconnects_total{reason="${r}"}`]).join());

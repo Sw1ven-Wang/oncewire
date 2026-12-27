@@ -19,7 +19,10 @@ func (c *client) again(since int) (*client, error) {
 	if err != nil {
 		return nil, err
 	}
-	n.uid, n.token, n.group, n.slow = c.uid, c.token, c.group, c.slow
+	n.uid, n.token, n.group = c.uid, c.token, c.group
+	n.lock.Lock()
+	n.slow = c.slow
+	n.lock.Unlock()
 	c.lock.Lock()
 	for seq, times := range c.seqs {
 		n.seqs[seq] = times
@@ -173,7 +176,7 @@ func storm(all []*client, rooms []*room) {
 		drop = append(drop, g.members[1:]...)
 	}
 	say := func(g *room) (int, error) {
-		r, err := g.members[0].req("pub", map[string]any{"topic": g.name, "content": pad})
+		r, err := g.members[0].req("pub", publication(g.name, 0, *bytes, *legacy))
 		seq, _ := r.Params["seq"].(float64)
 		return int(seq), err
 	}
@@ -282,7 +285,7 @@ func storm(all []*client, rooms []*room) {
 	}
 	close(stop)
 	<-sampled
-	emit(map[string]any{"label": *label, "scenario": "storm", "at": time.Now().Format(time.RFC3339), "backoff": *backoff,
+	emit(map[string]any{"label": *label, "scenario": "storm", "legacy": *legacy, "at": time.Now().Format(time.RFC3339), "backoff": *backoff,
 		"users": len(all), "groups": len(rooms), "members": *size, "dropped": len(drop), "connections_tried": tries.Load(),
 		"failed_tries": failed.Load(), "not_recovered_or_incomplete": incomplete.Load(), "repeated": repeated.Load(),
 		"recovery_ms": summary(times), "db_statements": total, "db_statements_peak_per_s": peak, "statements_per_client": total / max(1, len(drop))})

@@ -1,5 +1,6 @@
 // M1 T04 故障注入验收测试（r3，仅针对 faultinject 标签构建的隔离实例 :6065）
 // 运行：PROJECT=tinode-lab-fault BASE=http://127.0.0.1:6065 node tests/m1-t04-fault.mjs
+import {execFileSync} from 'node:child_process';
 import { user, group, sql, sleep, cmid, CMID } from './lib/tn.mjs';
 
 const BASE = process.env.BASE || 'http://127.0.0.1:6065';
@@ -79,7 +80,8 @@ const buildId = await getBuildId();
 if (!JSON_OUT) {
   console.log(`=== M1 T04 Fault Injection (r3) | BASE=${BASE} PROJECT=${PROJECT} BUILD=${buildId} ===`);
 }
-if (!buildId.includes('fault')) {
+const head = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: new URL('..', import.meta.url), encoding: 'utf8'}).trim();
+if (buildId !== `im-${head}-fault`) {
   console.error(`REFUSING TO RUN T04 ON NON-FAULT BUILD: ${buildId} (${BASE})`);
   process.exit(2);
 }
