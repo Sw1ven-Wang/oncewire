@@ -8,11 +8,11 @@
 2. 配套备份数据库和上传卷，需要时升级库结构（`scripts/lab.sh cluster upgrade` 会先备份再升级）。
 3. 确认所有节点使用同一个镜像，再一起启动。
 
-回滚时如果库结构已升级，须先恢复升级前的备份。
+一般回滚须先恢复升级前的备份。只从 119 退回 118 时，可按下文保留升级后新增的消息。
 
 MySQL 删除日志按 `delid` 整组返回，最后一组可能超过分页行数。网页看到 `meta.del.complete=true` 后从下一编号继续，旧服务端仍重读最后一组。
 
-新网页的私聊发送要求 MySQL。实例标识直接取自 MySQL `topics.id` 和 `createdat`，库版本仍为 118。先统一升级全部节点，再刷新网页。旧网页仍能发消息，但不能防止跨会话重试。新网页会保留旧版私聊待发，等待用户确认，群聊照常重试。
+新网页的私聊发送要求 MySQL。实例标识直接取自 MySQL `topics.id` 和 `createdat`，当前库版本为 119。先统一升级全部节点，再刷新网页。旧网页仍能发消息，但不能防止跨会话重试。新网页会保留旧版私聊待发，等待用户确认，群聊照常重试。
 
 ### 配套备份与恢复
 
@@ -30,6 +30,38 @@ MySQL 删除日志按 `delid` 整组返回，最后一组可能超过分页行�
 ## 集群仅支持 MySQL
 
 删除编号在事务内分配、提交结果不明时加锁读取、历史回复边读边限额，这些只在 MySQL 适配器中实现。PostgreSQL、MongoDB、RethinkDB 只能用于单机。
+
+## 私聊通知与 Kafka
+
+默认关闭。单机和普通集群不需要 Kafka，MySQL 升到 119 后仍可使用原推送。118→119 新建 `notify_outbox`、`notify_tasks`，给 `messages` 加默认 0 的 `notifyroute`。升级只用 `ALGORITHM=INSTANT`，不支持时停止，不重建旧表。中断后可重跑升级。备份、校验和恢复包含两张表和路由列，不含 Kafka 日志。
+
+在 Linux 干净克隆中执行 `python3 -B bench/notifications.py quick`，需要 Git、Docker Compose、Python 3.11 和 Node 24。它在 6530–6533 建一次性三节点项目，用内部测试接收器验证 Kafka 暂停、恢复、重复提交、广播和角标，写入 `.run/` 后清理项目。只在 `faultinject` 构建提供接收器和故障控制，不要部署这种镜像。
+
+### 启用
+
+1. 先停入口与全部节点，备份并升级。为整个运维会话显式设置 `PROJECT`、`IMAGE`、`HTTP_PORT` 和 `PORT0/1/2`。集群每次执行 `scripts/lab.sh` 时都保留相同的项目名和叠加文件。用 `NOTIFY_KAFKA=1` 加载 [通知叠加文件](compose.notify.yml)。`ONCEWIRE_NOTIFY_MODE` 可设 `off` 或 `kafka`，加载叠加文件后默认 `kafka`。节点读启动配置，修改后统一重建。
+2. `ONCEWIRE_NOTIFY_BROKERS` 只收逗号分隔的主机与端口，禁止带凭据。使用专用 Kafka 和固定六分区主题 `oncewire-notifications-v1`。默认叠加文件是内网明文单节点 KRaft，副本数 1。服务端不映射端口，RPC 使用原集群网专用别名。不要跨无信任边界传输。Kafka 保留 24 小时，每分区 512 MiB，任一阈值先到都可能淘汰旧段。通知有效期 `ONCEWIRE_NOTIFY_TTL` 默认 `6h`，允许 1 秒至不足 24 小时的整秒值，调整时检查数据量和磁盘余量。
+3. `notify` 单独消费及发送，`NOTIFY_CONF` 指向单机格式配置，须与聊天服务使用同一库和 UID 设置。正常构建需配置已启用、非演练的 FCM，凭据文件只读挂载。叠加文件只提供内部网络，访问外部服务商需另配受控出口。此处未验证外部受理。两个实例用不同的 `ONCEWIRE_NOTIFY_SLOT`（0 或 1）。旧适配器继续处理群聊、频道、通话、替换、已读和订阅。在没有消费者或服务商配置时不要切流。
+4. `scripts/lab.sh cluster up` 后运行 `scripts/check-notify.sh`。命令比较三节点生效模式、有效期和目标摘要，节点不可读或有差异均失败。核查消费者的内网 6061 端口 `/metrics`、待发积压与接收端，再放开入口。混配时事务提交节点决定该消息的路由。恢复广播遵循已存路由，跨路径到达时间可能相反。
+
+### 补投与回退
+
+用数据库 UTC 时间点限定补投范围，例如 `scripts/requeue-notify.sh 2026-12-27T00:00:00Z`。只重置截止时间前已发布、未建任务、未取消且仍有效的事件，每批 500 条。仅在确认 Kafka 卷丢失或留存不足时使用。已建任务继续按数据库状态发送。恢复旧备份后须先隔离备份时间点之后的 Kafka 数据，再核对任务和接收记录，外部已受理的请求可能重复。
+
+先暂停入口及已有长连接的发信，等在途写入结束，保留转发器和消费者排空。用以下 SQL 核对每个阶段，记录查询时间和结果。
+
+```sql
+SELECT COUNT(*) AS open_events,
+       SUM(publishedat IS NULL) AS unpublished,
+       SUM(publishedat IS NOT NULL AND plannedat IS NULL) AS unplanned
+FROM notify_outbox WHERE purgeat IS NULL;
+SELECT state,reason,COUNT(*) FROM notify_tasks GROUP BY state,reason;
+SELECT COUNT(*) FROM messages WHERE notifyroute=2;
+```
+
+仍有任务时继续等待或经业务决定取消。取消前停全部节点和消费者，等发送租约结束，核对不明受理。只处理选定范围的未结任务和事件，保留受理记录。[回退演练](../tests/notify-rollback.sh)示范了只取消未建任务的情形。路由 2、已过期、已取消的事件不会再通知，用户仍可补拉消息。直接停后台会冻结待办，重开时先按有效期复查。关闭生产开关本身不会停止仍在运行的消费者。
+
+确认未结为零后停全部进程，设置 `ONCEWIRE_NOTIFY_MODE=off` 并重建聊天节点，或移除叠加文件，重新核对后恢复入口。119 的表可保留。若要运行严格检查 118 的旧程序，先做完整备份，确认没有混合版本或在途任务，在停机库执行 ``UPDATE kvmeta SET value='118' WHERE `key`='version' AND value='119'``。旧程序忽略新表和默认列。再次启用前重新升级。[通知实验报告](../reports/notification-recovery.md)列出失败窗口、容量与告警。
 
 ## 节点主动退出
 
