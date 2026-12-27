@@ -1,0 +1,40 @@
+# Optional cluster overlay. Only the three chat nodes can reach this Redis.
+x-rate: &rate
+  environment:
+    ONCEWIRE_RATE_MODE: redis
+    ONCEWIRE_RATE_REDIS_ADDR: redis:6379
+    ONCEWIRE_RATE_REDIS_PASSWORD: ${ONCEWIRE_RATE_REDIS_PASSWORD:-}
+  networks: [default, quota]
+services:
+  tinode-0: *rate
+  tinode-1: *rate
+  tinode-2: *rate
+  redis:
+    image: redis:7.4.12-alpine
+    networks: [quota]
+    mem_limit: 192m
+    restart: on-failure
+    volumes: ["quota-data:/data"]
+    environment:
+      ONCEWIRE_RATE_REDIS_PASSWORD: ${ONCEWIRE_RATE_REDIS_PASSWORD:-}
+    # Write only the password digest to a private ACL file. No secret in argv.
+    command:
+      - sh
+      - -ec
+      - |
+        set -- redis-server --maxmemory 64mb --maxmemory-policy noeviction --save "" --appendonly yes --appendfsync everysec
+        if [ -n "$$ONCEWIRE_RATE_REDIS_PASSWORD" ]; then
+          hash=$$(printf %s "$$ONCEWIRE_RATE_REDIS_PASSWORD" | sha256sum | cut -d' ' -f1)
+          umask 077
+          printf 'user default on #%s ~* &* +@all\n' "$$hash" > /tmp/quota.acl
+          chown redis:redis /tmp/quota.acl
+          set -- "$$@" --aclfile /tmp/quota.acl
+        else
+          set -- "$$@" --protected-mode no
+        fi
+        unset ONCEWIRE_RATE_REDIS_PASSWORD
+        exec docker-entrypoint.sh "$$@"
+networks:
+  quota: {internal: true}
+volumes:
+  quota-data: {}

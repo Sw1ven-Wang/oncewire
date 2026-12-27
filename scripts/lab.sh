@@ -17,7 +17,11 @@ case $MODE in
   *) sed -n 2,7p "$0"; exit 2 ;;
 esac
 export IMAGE=${IMAGE:-tinode-lab:$TAG}
-dc() { docker compose -p "${PROJECT:-tinode-lab-$MODE}" -f "$FILE" "$@"; }
+files=(-f "$FILE")
+if [[ $MODE == cluster && ${RATE_REDIS:-0} == 1 ]]; then
+  files+=(-f deploy/compose.redis.yml)
+fi
+dc() { docker compose -p "${PROJECT:-tinode-lab-$MODE}" "${files[@]}" "$@"; }
 build() {
   if [ "$MODE" = base ]; then
     rm -rf "$CTX"; mkdir -p "$CTX"; git archive upstream-baseline chat webapp | tar x -C "$CTX"
