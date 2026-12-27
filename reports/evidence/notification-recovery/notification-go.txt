@@ -1,0 +1,131 @@
+## old-red
+--- FAIL: TestUnregistered (1.87s)
+delivery_mysql_test.go:56: expected skipped task 0 <nil>
+delivery_mysql_test.go:56: expected skipped task 0 <nil>
+delivery_mysql_test.go:56: expected skipped task 0 <nil>
+--- FAIL: TestRollingDelivery (1.50s)
+delivery_mysql_test.go:82: send stalled behind a previous request
+--- FAIL: TestMarkDuringChatInsert (1.56s)
+delivery_mysql_test.go:110: mark blocked by unrelated chat insert context deadline exceeded
+FAIL
+FAIL	github.com/tinode/chat/server/notify	4.942s
+--- FAIL: TestDurableOutcomes (0.00s)
+durable_test.go:48: {permanent false 0s}
+FAIL
+FAIL	github.com/tinode/chat/server/push/fcm	0.038s
+FAIL
+## fcm
+ok  	github.com/tinode/chat/server/notify	2.068s
+ok  	github.com/tinode/chat/server/push/fcm	1.044s
+## new-plans
+--- PASS: TestUnregistered (1.05s)
+--- PASS: TestProviderAuthRecoveryAndExpiry (0.39s)
+--- PASS: TestRollingDelivery (0.50s)
+--- PASS: TestMarkDuringChatInsert (0.35s)
+--- PASS: TestNotificationPlans (3.09s)
+--- PASS: TestOverlappingWorkers (0.37s)
+--- PASS: TestSamplerRebootAndExpiredLease (0.32s)
+--- PASS: TestTaskAdmissionAndBadInput (0.30s)
+--- PASS: TestExpiryKeepsPriorFailure (0.29s)
+--- PASS: TestSendConcurrency (0.00s)
+--- PASS: TestLocalBudget (0.00s)
+--- PASS: TestFirstPublishFailure (0.00s)
+--- PASS: TestLongOutage (0.00s)
+ok  	github.com/tinode/chat/server/notify	7.688s
+--- PASS: TestDurableOutcomes (0.00s)
+--- PASS: TestIndividualDeviceDeliveries (0.00s)
+--- PASS: TestOptionalBadge (0.00s)
+ok  	github.com/tinode/chat/server/push/fcm	1.023s
+## go-all
+server/db/mongodb/tests/mongo_test.go:1256:16: undefined: backend.GetTestAdapter
+server/db/postgres/tests/postgres_test.go:1385:16: undefined: backend.GetTestAdapter
+server/db/rethinkdb/tests/rethink_test.go:1552:16: undefined: backend.GetTestAdapter
+ok  	github.com/tinode/chat/server	34.498s
+ok  	github.com/tinode/chat/server/db	1.033s
+ok  	github.com/tinode/chat/server/db/common	1.011s
+FAIL	github.com/tinode/chat/server/db/mongodb/tests [build failed]
+ok  	github.com/tinode/chat/server/db/mysql	71.585s
+ok  	github.com/tinode/chat/server/db/mysql/tests	3.197s
+FAIL	github.com/tinode/chat/server/db/postgres/tests [build failed]
+FAIL	github.com/tinode/chat/server/db/rethinkdb/tests [build failed]
+ok  	github.com/tinode/chat/server/drafty	1.021s
+ok  	github.com/tinode/chat/server/media	1.021s
+ok  	github.com/tinode/chat/server/media/fs	1.025s
+ok  	github.com/tinode/chat/server/notify	7.019s
+ok  	github.com/tinode/chat/server/push	1.014s
+ok  	github.com/tinode/chat/server/push/fcm	1.023s
+ok  	github.com/tinode/chat/server/ringhash	1.011s
+ok  	github.com/tinode/chat/server/store	1.018s
+WARNING: DATA RACE
+--- FAIL: TestUidGeneratorInitConcurrent (0.00s)
+FAIL
+FAIL	github.com/tinode/chat/server/store/types	0.275s
+FAIL
+## go-filter
+ok  	github.com/tinode/chat/server	31.448s
+ok  	github.com/tinode/chat/server/db	1.033s
+ok  	github.com/tinode/chat/server/db/common	1.024s
+ok  	github.com/tinode/chat/server/db/mysql	65.873s
+ok  	github.com/tinode/chat/server/db/mysql/tests	2.952s
+ok  	github.com/tinode/chat/server/drafty	1.019s
+ok  	github.com/tinode/chat/server/media	1.010s
+ok  	github.com/tinode/chat/server/media/fs	1.044s
+ok  	github.com/tinode/chat/server/notify	5.300s
+ok  	github.com/tinode/chat/server/push	1.014s
+ok  	github.com/tinode/chat/server/push/fcm	1.025s
+ok  	github.com/tinode/chat/server/ringhash	1.010s
+ok  	github.com/tinode/chat/server/store	1.017s
+ok  	github.com/tinode/chat/server/store/types	1.305s
+## go-fault
+ok  	github.com/tinode/chat/server	30.786s
+ok  	github.com/tinode/chat/server/db/mysql	71.859s
+ok  	github.com/tinode/chat/server/notify	4.834s
+ok  	github.com/tinode/chat/server/push	1.010s
+ok  	github.com/tinode/chat/server/push/fcm	1.032s
+## hold-plans
+--- PASS: TestUnregistered (1.34s)
+    --- PASS: TestUnregistered/remove (0.61s)
+    --- PASS: TestUnregistered/replaced (0.37s)
+    --- PASS: TestUnregistered/transferred (0.35s)
+--- PASS: TestProviderAuthRecoveryAndExpiry (0.54s)
+--- PASS: TestRollingDelivery (0.57s)
+--- PASS: TestMarkDuringChatInsert (0.46s)
+--- PASS: TestNotificationPlans (4.09s)
+    --- PASS: TestNotificationPlans/insert_during_mark (0.03s)
+    --- PASS: TestNotificationPlans/insert_during_plan (0.02s)
+    --- PASS: TestNotificationPlans/insert_during_claim (0.02s)
+    --- PASS: TestNotificationPlans/insert_during_complete (0.06s)
+    --- PASS: TestNotificationPlans/insert_during_sweep (0.12s)
+    --- PASS: TestNotificationPlans/insert_during_requeue (0.07s)
+--- PASS: TestOverlappingWorkers (0.36s)
+--- PASS: TestSamplerRebootAndExpiredLease (0.39s)
+--- PASS: TestTaskAdmissionAndBadInput (0.30s)
+--- PASS: TestExpiryKeepsPriorFailure (0.30s)
+--- PASS: TestSendConcurrency (0.00s)
+--- PASS: TestLocalBudget (0.00s)
+--- PASS: TestFirstPublishFailure (0.00s)
+--- PASS: TestLongOutage (0.00s)
+ok  	github.com/tinode/chat/server/notify	9.391s
+## oauth-red
+--- FAIL: TestTokenRefreshErrors (0.00s)
+    durable_test.go:65: 400 {network true 0s}
+FAIL
+FAIL	github.com/tinode/chat/server/push/fcm	0.019s
+FAIL
+## final-mysql
+--- PASS: TestUnregistered (1.46s)
+--- PASS: TestProviderAuthRecoveryAndExpiry (0.45s)
+--- PASS: TestRollingDelivery (0.59s)
+--- PASS: TestMarkDuringChatInsert (0.46s)
+--- PASS: TestNotificationPlans (3.36s)
+--- PASS: TestOverlappingWorkers (0.37s)
+--- PASS: TestSendConcurrency (0.00s)
+ok  	github.com/tinode/chat/server/notify	8.734s
+--- PASS: TestNotificationCommitFailures (1.19s)
+--- PASS: TestNotificationUpgrade (1.50s)
+--- PASS: TestNotificationWrites (1.19s)
+ok  	github.com/tinode/chat/server/db/mysql	76.740s
+ok  	github.com/tinode/chat/server/push	1.014s
+--- PASS: TestDurableOutcomes (0.00s)
+--- PASS: TestTokenRefreshErrors (0.00s)
+ok  	github.com/tinode/chat/server/push/fcm	1.019s

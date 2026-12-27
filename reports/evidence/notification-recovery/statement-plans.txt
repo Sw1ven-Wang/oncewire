@@ -1,0 +1,473 @@
+## old-plans
+plan 0 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 0 mark.0 UPDATE notify_outbox ref unpublished 1 Using index condition
+plan 0 plan.1 SELECT notify_outbox index PRIMARY 1 Using where
+plan 0 plan.2 UPDATE notify_outbox index PRIMARY 1 Using where
+plan 0 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 0 claim.4 UPDATE notify_tasks index PRIMARY 1 Using where
+plan 0 complete.5 SELECT notify_outbox index PRIMARY 1 Using where; Using index
+plan 0 complete.6 UPDATE notify_tasks range runnable 1 Using where; Using temporary
+plan 0 complete.7 UPDATE o ref expires 1 Using index condition
+plan 0 complete.7 UPDATE q ref PRIMARY 1 Using where; Not exists
+plan 0 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.8 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.9 UPDATE notify_tasks index PRIMARY 1 Using where
+plan 0 sweep.10 UPDATE o ALL - 1 Using where
+plan 0 sweep.10 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.11 DELETE notify_outbox range expires 1 Using where
+plan 0 requeue.12 UPDATE notify_outbox range unpublished 1 Using where; Using temporary
+plan 32 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 32 mark.0 UPDATE notify_outbox ALL - 32 Using where
+plan 32 plan.1 SELECT notify_outbox index PRIMARY 32 Using where
+plan 32 plan.2 UPDATE notify_outbox index PRIMARY 32 Using where
+plan 32 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 32 claim.4 UPDATE notify_tasks index PRIMARY 32 Using where
+plan 32 complete.5 SELECT notify_outbox index PRIMARY 32 Using where; Using index
+plan 32 complete.6 UPDATE notify_tasks range runnable 1 Using where; Using temporary
+plan 32 complete.7 UPDATE o ALL - 32 Using where
+plan 32 complete.7 UPDATE <subquery3> eq_ref <auto_distinct_key> 1 Using where; Not exists
+plan 32 complete.7 UPDATE q ALL - 32 Using where
+plan 32 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.8 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.9 UPDATE notify_tasks index PRIMARY 32 Using where
+plan 32 sweep.10 UPDATE o ALL - 32 Using where
+plan 32 sweep.10 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.11 DELETE notify_outbox range expires 1 Using where
+plan 32 requeue.12 UPDATE notify_outbox range unpublished 1 Using where; Using temporary
+plan 100000 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 100000 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 100000 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.5 SELECT notify_outbox range PRIMARY 64 Using where; Using index
+plan 100000 complete.6 UPDATE notify_tasks range runnable 1 Using where; Using temporary
+plan 100000 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 100000 complete.7 UPDATE q ref PRIMARY 1 Using where; Not exists
+plan 100000 complete.7 UPDATE q ref runnable 1 Using where; Using index
+plan 100000 sweep.8 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.9 UPDATE notify_tasks range PRIMARY 499 Using where
+plan 100000 sweep.10 UPDATE o range PRIMARY 499 Using where
+plan 100000 sweep.10 UPDATE q ref runnable 1 Using where; Using index
+plan 100000 sweep.11 DELETE notify_outbox range expires 1 Using where
+plan 100000 requeue.12 UPDATE notify_outbox range unpublished 1 Using where; Using temporary
+## force-plans
+plan 0 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 0 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 0 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 0 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.5 SELECT notify_outbox index PRIMARY 1 Using where; Using index
+plan 0 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 0 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 0 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.8 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.9 UPDATE notify_tasks range PRIMARY 499 Using where
+plan 0 sweep.10 UPDATE o range PRIMARY 499 Using where
+plan 0 sweep.10 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.11 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.12 DELETE - - - - no matching row in const table
+plan 0 requeue.13 UPDATE notify_outbox range unplanned 1 Using where; Using filesort
+plan 32 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 32 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 32 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 32 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.5 SELECT notify_outbox index PRIMARY 32 Using where; Using index
+plan 32 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 32 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 32 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.8 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.9 UPDATE notify_tasks range PRIMARY 499 Using where
+plan 32 sweep.10 UPDATE o range PRIMARY 499 Using where
+plan 32 sweep.10 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.11 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.12 DELETE - - - - no matching row in const table
+plan 32 requeue.13 UPDATE notify_outbox range unplanned 1 Using where; Using filesort
+plan 100000 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 100000 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 100000 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.5 SELECT notify_outbox range PRIMARY 64 Using where; Using index
+plan 100000 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 100000 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 100000 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.8 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.9 UPDATE notify_tasks range PRIMARY 499 Using where
+plan 100000 sweep.10 UPDATE o range PRIMARY 499 Using where
+plan 100000 sweep.10 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.11 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.12 DELETE o const PRIMARY 1 -
+plan 100000 requeue.13 UPDATE notify_outbox range unplanned 1 Using where; Using filesort
+## bounded-plans
+plan 0 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 0 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 0 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 0 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.5 SELECT notify_outbox range PRIMARY 64 Using where
+plan 0 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 0 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 0 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.8 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.9 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.10 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 0 sweep.11 UPDATE o range PRIMARY 500 Using where
+plan 0 sweep.11 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.12 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.13 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.14 DELETE o ALL - 1 Using where
+plan 0 requeue.15 UPDATE <derived2> ALL - 2 -
+plan 0 requeue.15 UPDATE o eq_ref PRIMARY 1 -
+plan 0 requeue.15 UPDATE notify_outbox range unplanned 1 Using where
+plan 32 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 32 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 32 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 32 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.5 SELECT notify_outbox range PRIMARY 64 Using where
+plan 32 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 32 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 32 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.8 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.9 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.10 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 32 sweep.11 UPDATE o range PRIMARY 500 Using where
+plan 32 sweep.11 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.12 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.13 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.14 DELETE o ALL - 32 Using where
+plan 32 requeue.15 UPDATE <derived2> ALL - 2 -
+plan 32 requeue.15 UPDATE o eq_ref PRIMARY 1 -
+plan 32 requeue.15 UPDATE notify_outbox range unplanned 1 Using where
+plan 100000 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 100000 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 100000 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.5 SELECT notify_outbox range PRIMARY 64 Using where
+plan 100000 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 100000 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 100000 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.8 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.9 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.10 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 100000 sweep.11 UPDATE o range PRIMARY 500 Using where
+plan 100000 sweep.11 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.12 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.13 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.14 DELETE o range PRIMARY 500 Using where
+plan 100000 requeue.15 UPDATE <derived2> ALL - 2 -
+plan 100000 requeue.15 UPDATE o eq_ref PRIMARY 1 -
+plan 100000 requeue.15 UPDATE notify_outbox range unplanned 1 Using where
+## joined-plans
+plan 0 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 0 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 0 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 0 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.5 SELECT notify_outbox range PRIMARY 64 Using where
+plan 0 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 0 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 0 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.8 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.9 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.10 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 0 sweep.11 UPDATE o range PRIMARY 500 Using where
+plan 0 sweep.11 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.12 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.13 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.14 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 0 sweep.14 DELETE o eq_ref PRIMARY 1 -
+plan 0 requeue.15 UPDATE <derived2> ALL - 2 -
+plan 0 requeue.15 UPDATE o eq_ref PRIMARY 1 -
+plan 0 requeue.15 UPDATE notify_outbox range unplanned 1 Using where
+plan 32 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 32 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 32 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 32 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.5 SELECT notify_outbox range PRIMARY 64 Using where
+plan 32 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 32 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 32 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.8 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.9 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.10 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 32 sweep.11 UPDATE o range PRIMARY 500 Using where
+plan 32 sweep.11 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.12 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.13 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.14 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 32 sweep.14 DELETE o eq_ref PRIMARY 1 -
+plan 32 requeue.15 UPDATE <derived2> ALL - 2 -
+plan 32 requeue.15 UPDATE o eq_ref PRIMARY 1 -
+plan 32 requeue.15 UPDATE notify_outbox range unplanned 1 Using where
+plan 100000 mark.0 UPDATE kvmeta const PRIMARY 1 -
+plan 100000 mark.0 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.1 SELECT notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.2 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 claim.3 SELECT notify_tasks range runnable 1 Using index condition
+plan 100000 claim.4 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.5 SELECT notify_outbox range PRIMARY 64 Using where
+plan 100000 complete.6 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.7 UPDATE o range PRIMARY 64 Using where
+plan 100000 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 100000 complete.7 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.8 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.9 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.10 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 100000 sweep.11 UPDATE o range PRIMARY 500 Using where
+plan 100000 sweep.11 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.12 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.13 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.14 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 100000 sweep.14 DELETE o eq_ref PRIMARY 1 -
+plan 100000 requeue.15 UPDATE <derived2> ALL - 2 -
+plan 100000 requeue.15 UPDATE o eq_ref PRIMARY 1 -
+plan 100000 requeue.15 UPDATE notify_outbox range unplanned 1 Using where
+## new-plans
+plan 0 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 0 head.0 SELECT notify_outbox ref pending 1 Using index condition
+plan 0 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 0 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 0 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 0 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 0 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 0 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 0 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.9 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 0 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 0 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.13 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 0 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 0 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 0 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 0 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
+plan 32 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 32 head.0 SELECT notify_outbox ref pending 5 Using index condition
+plan 32 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 32 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 32 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 32 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 32 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 32 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 32 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.9 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 32 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 32 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.13 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 32 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 32 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 32 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 32 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
+plan 100000 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 100000 head.0 SELECT notify_outbox ref pending 30946 Using index condition
+plan 100000 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 100000 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 100000 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 100000 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 100000 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 100000 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.9 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 100000 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 100000 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.13 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 100000 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 100000 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 100000 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 100000 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
+## hold-plans
+plan 0 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 0 head.0 SELECT notify_outbox ref pending 1 Using index condition
+plan 0 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 0 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 0 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 0 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 0 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 0 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 0 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.9 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 0 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 0 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.13 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 0 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 0 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 0 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 0 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
+plan 32 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 32 head.0 SELECT notify_outbox ref pending 5 Using index condition
+plan 32 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 32 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 32 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 32 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 32 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 32 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 32 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.9 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 32 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 32 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.13 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 32 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 32 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 32 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 32 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
+plan 100000 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 100000 head.0 SELECT notify_outbox ref pending 30946 Using index condition
+plan 100000 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 100000 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 100000 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 100000 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 100000 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 100000 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.9 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 100000 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 100000 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.13 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 100000 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 100000 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 100000 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 100000 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
+## final-mysql
+plan 0 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 0 head.0 SELECT notify_outbox ref pending 1 Using index condition
+plan 0 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 0 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 0 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 0 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 0 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 0 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 0 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 0 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 0 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.9 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 0 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 0 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 0 sweep.13 SELECT notify_outbox index expires 1 Using where; Using index
+plan 0 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 0 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 0 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 0 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 0 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 0 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
+plan 32 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 32 head.0 SELECT notify_outbox ref pending 5 Using index condition
+plan 32 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 32 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 32 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 32 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 32 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 32 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 32 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 32 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 32 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.9 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 32 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 32 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 32 sweep.13 SELECT notify_outbox range expires 1 Using where; Using index
+plan 32 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 32 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 32 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 32 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 32 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 32 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
+plan 100000 head.0 SELECT kvmeta const PRIMARY 1 -
+plan 100000 head.0 SELECT notify_outbox ref pending 30946 Using index condition
+plan 100000 mark.1 UPDATE kvmeta const PRIMARY 1 -
+plan 100000 mark.1 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.2 SELECT notify_outbox range PRIMARY 128 Using where
+plan 100000 plan.3 UPDATE notify_outbox range PRIMARY 128 Using where
+plan 100000 claim.4 SELECT notify_tasks range runnable 1 Using index condition
+plan 100000 claim.5 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.6 SELECT notify_outbox range PRIMARY 64 Using where
+plan 100000 complete.7 UPDATE notify_tasks range PRIMARY 128 Using where
+plan 100000 complete.8 UPDATE o range PRIMARY 64 Using where
+plan 100000 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 100000 complete.8 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.9 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.10 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.11 UPDATE notify_tasks range PRIMARY 500 Using where
+plan 100000 sweep.12 UPDATE o range PRIMARY 500 Using where
+plan 100000 sweep.12 UPDATE q ref PRIMARY 1 Using where
+plan 100000 sweep.13 SELECT notify_outbox range expires 1 Using where; Using index
+plan 100000 sweep.14 SELECT notify_outbox range PRIMARY 500 Using where
+plan 100000 sweep.15 DELETE batch ALL - 2 Table function: json_table; Using temporary; Using where
+plan 100000 sweep.15 DELETE o eq_ref PRIMARY 1 -
+plan 100000 requeue.16 UPDATE <derived2> ALL - 2 -
+plan 100000 requeue.16 UPDATE o eq_ref PRIMARY 1 -
+plan 100000 requeue.16 UPDATE notify_outbox range unplanned 1 Using where
