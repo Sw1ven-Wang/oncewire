@@ -8,8 +8,10 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gomodule/redigo/redis"
@@ -43,6 +45,10 @@ func TestRateMode(t *testing.T) {
 }
 
 func TestRateServiceDown(t *testing.T) {
+	synctest.Test(t, checkRateServiceDown)
+}
+
+func checkRateServiceDown(t *testing.T) {
 	limited(t, nil, nil)
 	t.Setenv("ONCEWIRE_RATE_MODE", "redis")
 	t.Setenv("ONCEWIRE_RATE_REDIS_ADDR", "127.0.0.1:6597")
@@ -51,13 +57,18 @@ func TestRateServiceDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Keep the default suite independent of what is running on the host.
+	dials := 0
 	globals.pubRedis.pool.DialContext = func(context.Context) (redis.Conn, error) {
+		dials++
 		return nil, syscall.ECONNREFUSED
 	}
 	s := test_makeSession(1)
 	queue := make(chan *ClientComMessage, 1)
 	s.subs = map[string]*Subscription{"grpTest": {broadcast: queue}}
-	for i := range 5 {
+	for i := range 8 {
+		if i == 5 {
+			<-time.After(200 * time.Millisecond) // advance the virtual clock
+		}
 		s.dispatchRaw([]byte(`{"pub":{"id":"1","topic":"grpTest","content":"hello"}}`))
 		select {
 		case <-queue:
@@ -70,33 +81,85 @@ func TestRateServiceDown(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("no reply")
 		}
-		if globals.pubRedis.next.IsZero() != (i < 2) {
-			t.Fatal("expected circuit after three refused connections")
+		if globals.pubRedis.next.IsZero() != (i < 5) || dials != min(i+1, 6) || len(queue) != 0 {
+			t.Fatal("refused connections must fail closed before and during the cooldown", i, dials, len(queue))
 		}
 	}
 }
 
-func TestRateCircuit(t *testing.T) {
+func testRateLimiter(t *testing.T) *redisLimiter {
+	t.Helper()
 	t.Setenv("ONCEWIRE_RATE_REDIS_ADDR", "127.0.0.1:6597")
 	l, err := newRedisLimiter(10, 30)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.close()
-	for range ratePoolSize {
-		l.slots <- struct{}{}
-	}
-	if _, _, fail := l.take(1); fail != ratePoolWait || l.failures != 0 {
-		t.Fatal("pool exhaustion must not count as a Redis failure", fail)
-	}
-	now := time.Now()
-	initial := l.begin(now)
-	for _, r := range []rateFailure{rateTimedOut, rateBackend, rateOK, rateBackend, rateTimedOut, ratePoolWait, rateBackend} {
-		if l.begin(now) != initial {
-			t.Fatal("early circuit break")
+	t.Cleanup(l.close)
+	return l
+}
+
+func TestRatePoolWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := testRateLimiter(t)
+		now := time.Now()
+		pool := l.begin(now)
+		l.finish(pool, rateBackend, now.Add(-time.Second))
+		l.finish(pool, rateTimedOut, now)
+		for range 16 {
+			l.slots <- struct{}{}
 		}
-		l.finish(initial, r, now)
+		// All slots are busy. Queued publishers must neither extend the
+		// backend failure streak nor block a completed successful request.
+		var wg sync.WaitGroup
+		for range 64 {
+			wg.Go(func() {
+				_, _, fail := l.take(1)
+				if fail != ratePoolWait || time.Since(now) != 50*time.Millisecond {
+					t.Errorf("pool wait = %v after %v", fail, time.Since(now))
+				}
+			})
+		}
+		synctest.Wait()
+		if l.failures != 2 || l.begin(now) == nil {
+			t.Fatal("two backend failures must not open the circuit")
+		}
+		l.finish(pool, rateOK, now)
+		wg.Wait()
+		if l.failures != 0 || l.begin(time.Now()) != pool {
+			t.Fatal("pool waits interfered with success")
+		}
+		t.Logf("64 pool waits, 16 occupied slots, virtual deadline %v", time.Since(now))
+	})
+}
+
+func TestRateCircuit(t *testing.T) {
+	l := testRateLimiter(t)
+	now := time.Unix(1, 0)
+	initial := l.begin(now)
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() { l.finish(initial, rateTimedOut, now) })
 	}
+	wg.Wait()
+	if l.begin(now) != initial {
+		t.Fatal("one concurrent timeout burst opened the circuit")
+	}
+	const window = 200 * time.Millisecond
+	l.finish(initial, rateBackend, now.Add(window-1))
+	l.finish(initial, rateOK, now.Add(window-1))
+	now = now.Add(window)
+	l.finish(initial, rateBackend, now)
+	l.finish(initial, rateTimedOut, now)
+	l.finish(initial, rateBackend, now.Add(window-1))
+	if l.begin(now.Add(window-1)) != initial {
+		t.Fatal("success did not restart the failure window")
+	}
+	now = now.Add(window)
+	l.finish(initial, ratePoolWait, now)
+	if l.failures != 3 || l.begin(now) != initial {
+		t.Fatal("waiting for a slot must not affect the failure window")
+	}
+	l.finish(initial, rateBackend, now)
 	if l.begin(now.Add(rateCooldown-1)) != nil {
 		t.Fatal("no cooldown")
 	}
@@ -107,7 +170,7 @@ func TestRateCircuit(t *testing.T) {
 		t.Fatal("expected just one probe on a fresh pool")
 	}
 	l.finish(probe, rateBackend, now)
-	if l.begin(now) != nil {
+	if l.begin(now.Add(rateCooldown-1)) != nil {
 		t.Fatal("failed probe reopened traffic")
 	}
 	now = now.Add(rateCooldown)
@@ -265,8 +328,9 @@ func TestRedisInFlightSurvivesCircuit(t *testing.T) {
 	if err := conn.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	for range 3 {
-		l.finish(old, rateTimedOut, time.Now())
+	now := time.Now()
+	for i := range 3 {
+		l.finish(old, rateTimedOut, now.Add(time.Duration(i)*100*time.Millisecond))
 	}
 	if l.pool == old {
 		t.Fatal("pool was not retired")
