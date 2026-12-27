@@ -14,7 +14,9 @@ dc up -d --wait db
 sql <<<"CREATE DATABASE tinode; CREATE TABLE tinode.kvmeta (\`key\` VARCHAR(20), value INT); INSERT INTO tinode.kvmeta VALUES('version',118)"
 # Initialize a named Compose volume without building the web image.
 IMAGE=mysql:8.4 dc run --rm -T --no-deps --entrypoint bash tinode -c 'cd /data/uploads; mkdir .chunked; echo data >one; echo partial >.chunked/part'
-archive=$(lab backup | sed -n 's/^已备份 //p')
+notice=$(lab backup)
+archive=$(sed -n 's/^已备份 //p' <<<"$notice")
+grep -q '^聊天已停止.*scripts/lab.sh mod up' <<<"$notice" || { echo 'FAIL 缺少停机和启动提示'; exit 1; }
 test -d "$archive" && test -s "$archive/uploads.tar" && test -s "$archive/tinode.sql" || { echo 'FAIL 缺少配套备份'; exit 1; }
 lab verify "$archive"
 clean
@@ -31,7 +33,9 @@ test "$(sql <<<"SELECT value FROM tinode.kvmeta")" = 119
 files 'test -f /uploads/extra'
 echo 'PASS 校验失败不覆盖现有数据'
 truncate -s -1 "$archive/uploads.tar"
-previous=$(lab restore "$archive" | sed -n 's/^已备份 //p')
+notice=$(lab restore "$archive")
+if grep -q '^聊天已停止' <<<"$notice"; then echo 'FAIL 自动备份重复显示停机提示'; exit 1; fi
+previous=$(sed -n 's/^已备份 //p' <<<"$notice")
 test "$previous" != "$archive" && test -d "$previous"
 files 'test ! -e /uploads/extra'
 lab restore "$previous"

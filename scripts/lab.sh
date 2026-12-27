@@ -77,7 +77,9 @@ case $ACTION in
     [ -n "${got:-}" ] || { echo "启动失败，日志如下："; dc logs --tail 40; exit 1; }
     [ "$got" = "$want" ] || { echo "版本不符：期望 $want，实际 $got"; exit 1; }
     echo "已就绪 http://localhost:$HTTP_PORT  版本 $got  演示账号 alice/alice123 bob/bob123 carol/carol123" ;;
-  backup) backup ;;
+  backup)
+    backup
+    echo "聊天已停止。运行 scripts/lab.sh $MODE up 启动聊天。" ;;
   verify) snapshot verify "${1:-}"; echo "校验通过 $1" ;;
   restore)
     snapshot verify "${1:-}"

@@ -713,3 +713,105 @@ test.each([false, true])('manual retry queues behind an earlier draft and skips 
     expect(box.entries.size).toBe(0);
   }
 });
+
+async function queuedRetry(kind) {
+  const {box, client} = setup();
+  const topic = client.getTopic(kind === 'detached' ? 'usrPeer' : 'grpTest');
+  topic._attached = true;
+  if (kind === 'detached') topic.instance = 'current';
+  if (kind === 'exhausted') box.retries = 0;
+  client.publishMessage.mockRejectedValue({code: kind === 'exhausted' ? 500 : 400});
+  await box.enqueue(topic, {content: 'A'}, id, kind === 'detached' ? 'old' : undefined);
+  const a = first(box);
+  await a.flight;
+  if (kind === 'exhausted') expect(a.row.attempts).toBeGreaterThan(box.retries);
+  else expect(a.row.failed).toBe(true);
+  client._authenticated = false;
+  for (const text of 'BC') await box.enqueue(topic, {content: text}, id + text);
+  const [, b, c] = box.entries.values();
+  b.row.created = a.row.created - 1;
+  box.confirmResend = jest.fn(() => true);
+  await a.draft._retry();
+  expect(a.draft._throttled).toBe('queued');
+  let seq = 0;
+  client.publishMessage = jest.fn(async () => ({code: 202, params: {seq: ++seq}}));
+  return {box, client, topic, a, b, c};
+}
+
+test.each(['refused', 'detached', 'exhausted'])('queued %s retry resumes with reconnect jitter', async kind => {
+  const {box, client, topic, b} = await queuedRetry(kind);
+  await b.draft._discard();
+  client._authenticated = true;
+  await box.resume(topic.name);
+  await settle(box, 500);
+  expect(sent(client)).toBe('');
+  await settle(box, 4500);
+  expect(sent(client)).toBe('AC');
+  if (kind === 'detached') expect(box.confirmResend).toHaveBeenCalledTimes(1);
+});
+
+test.each(['refused', 'detached'])('restore resumes a lone queued %s retry without another click', async kind => {
+  const {box, client, topic, b, c} = await queuedRetry(kind);
+  await b.draft._discard();
+  await c.draft._discard();
+  client._authenticated = true;
+  topic._attached = false;
+  client.subscribe = jest.fn().mockResolvedValue({code: 200, topic: topic.name, params: {instance: topic.instance}});
+  await box.restore(true);
+  await settle(box, 5000);
+  expect(sent(client)).toBe('A');
+});
+
+test('a queued resend confirmation cannot follow another change of private chat', async () => {
+  const {box, client, topic, a, b, c} = await queuedRetry('detached');
+  await c.draft._discard();
+  topic._acceptInstance('replacement');
+  topic._attached = true;
+  client._authenticated = true;
+  await b.draft._discard();
+  await settle(box, 2000);
+  expect(sent(client)).toBe('');
+  expect(a.draft._failed).toBe(true);
+});
+
+test.each(['refused', 'detached', 'exhausted'])('busy Web Lock returns queued %s retry to the user', async kind => {
+  const {box, client, a, b} = await queuedRetry(kind);
+  const request = jest.fn(async (key, options, run) => run(request.mock.calls.length === 1 ? null : {}));
+  Object.defineProperty(navigator, 'locks', {configurable: true, value: {request}});
+  client._authenticated = true;
+  await b.draft._discard();
+  await settle(box, 5000);
+  expect(sent(client)).toBe('C');
+  expect(a.draft).toMatchObject({_failed: true, _throttled: undefined});
+  await a.draft._retry();
+  expect(sent(client)).toBe('CA');
+});
+
+test('giving up on a queued manual retry leaves it to the user', async () => {
+  const {box, client, a, b} = await queuedRetry('refused');
+  box.hold(a);
+  await box.giveUp(a);
+  client._authenticated = true;
+  await b.draft._discard();
+  await settle(box, 3000);
+  expect(sent(client)).toBe('C');
+  expect(a.draft._failed).toBe(true);
+});
+
+test.each(['refused', 'detached'])('a failed rejoin returns a queued %s retry to the user', async kind => {
+  const {box, client, topic, a, b, c} = await queuedRetry(kind);
+  if (kind === 'detached') {
+    await b.draft._discard();
+    await c.draft._discard();
+  }
+  client._authenticated = true;
+  topic._attached = false;
+  topic.subscribe = jest.fn().mockRejectedValue(kind === 'detached' ?
+    {code: 409, params: {what: 'instance'}} : {code: 403});
+  box.onTerm(topic.name);
+  await settle(box, 2000);
+  expect(sent(client)).toBe('');
+  if (kind === 'refused') expect(a.stuck).toBe(true);
+  expect(a.manual).toBeFalsy();
+  expect(a.draft).toMatchObject({_failed: true, _throttled: undefined});
+});

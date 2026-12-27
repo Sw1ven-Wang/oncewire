@@ -115,7 +115,8 @@ export default class Outbox {
     const rows = await transaction('readonly', store => store.index('account').getAll([this.server, this.uid]));
     rows.sort((a, b) => a.created - b.created).forEach(row => this.track(row));
     if (reconnected && this.active()) {
-      const names = new Set(rows.filter(row => !row.failed).map(row => row.topic));
+      const names = new Set(rows.filter(row => !row.failed || this.entries.get(JSON.stringify(key(row)))?.manual)
+        .map(row => row.topic));
       await Promise.all([...names].map(name => this.client.getTopic(name).isSubscribed() ?
         this.resume(name) : this.onTerm(name)));
     }
@@ -227,11 +228,17 @@ export default class Outbox {
     }, Math.max(0, end - Date.now()));
   }
 
-  // Leave the message to the user, or to the next reconnect.
-  giveUp(entry) {
+  offerRetry(entry) {
+    entry.manual = false;
     this.release(entry);
     entry.draft._failed = true;
+    entry.draft._fatal = !!entry.row.failed;
     entry.topic.onData?.();
+  }
+
+  // Leave the message to the user, or to the next reconnect.
+  giveUp(entry) {
+    this.offerRetry(entry);
     const {row} = entry, attempts = row.attempts;
     row.attempts = this.retries + 1;
     row.throttled = 0;
@@ -277,7 +284,7 @@ export default class Outbox {
     const needed = () => !this.revoked.has(name) && this.active() && this.client.isAuthenticated() &&
       (name === 'me' || (this.selectedTopic() === name && !this.client.cacheGetTopic(name)?._previewPeer) ||
         [...this.entries.values()].some(e =>
-          e.row.topic === name && !e.row.failed && !e.removed));
+          e.row.topic === name && (!e.row.failed || e.manual) && !e.removed));
     if (!needed() || this.recoveries.has(name)) {
       return;
     }
@@ -345,8 +352,8 @@ export default class Outbox {
                   this.giveUp(e);
                 } else if (!e.flight && !e.timer) {
                   // Nothing is going to send it: offer a manual retry.
-                  e.stuck = e.draft._failed = true;
-                  topic.onData?.();
+                  e.stuck = true;
+                  this.offerRetry(e);
                 }
               });
             }
@@ -409,7 +416,7 @@ export default class Outbox {
 
   instanceLost(topic, force = false) {
     for (const entry of this.entries.values()) {
-      if (entry.row.topic === topic.name && !entry.removed && !entry.row.detached &&
+      if (entry.row.topic === topic.name && !entry.removed && (!entry.row.detached || entry.manual) &&
           (force || ((entry.row.instance || entry.row.published !== false) &&
           (!topic.instance || entry.row.instance !== topic.instance || !topic.isSubscribed())))) {
         this.detach(entry);
@@ -461,6 +468,8 @@ export default class Outbox {
       draft._confirmed = () => this.remove(row);
       topic.onData?.();
     }
+    // A reconnect reads the old failed record until the queued retry claims it.
+    if (entry.manual && entry.row.detached && row.detached) return;
     if (topic.isP2PType() && (row.detached || (!row.instance && row.published !== false) ||
         (row.instance && topic.instance && row.instance !== topic.instance))) {
       return this.detach(entry);
@@ -518,11 +527,11 @@ export default class Outbox {
 
   schedule(entry) {
     const {row} = entry;
-    if (!this.active() || entry.removed || row.failed || this.throttled.has(entry) || this.recoveries.has(row.topic) || row.attempts > this.retries ||
-        !this.client.isAuthenticated()) {
+    if (!this.active() || entry.removed || this.throttled.has(entry) || this.recoveries.has(row.topic) ||
+        !this.client.isAuthenticated() || (!entry.manual && (row.failed || row.attempts > this.retries))) {
       return;
     }
-    const delay = 1000 * 2 ** Math.max(0, row.attempts - 1) * (0.75 + Math.random() / 2);
+    const delay = 1000 * 2 ** (entry.manual ? 0 : Math.max(0, row.attempts - 1)) * (0.75 + Math.random() / 2);
     entry.timer = setTimeout(() => {
       entry.timer = null;
       this.run(entry);
@@ -539,7 +548,10 @@ export default class Outbox {
     entry.stuck = false;
     // A button may expedite the head, but must not pass another message in
     // flight or waiting for backoff. Refused/exhausted drafts stay skippable.
-    if (manual) entry.manual = true;
+    if (manual) {
+      entry.manual = true;
+      entry.manualInstance = entry.topic.instance;
+    }
     const queue = this.waiting(entry.row.topic);
     if (queue[0] !== entry || queue.some(e => e !== entry && e.flight)) {
       if (entry.manual) {
@@ -555,8 +567,11 @@ export default class Outbox {
     // A Web Lock also covers suspended tabs. In insecure contexts use the IDB
     // claim alone, with a bounded expiry so a crashed page cannot strand a draft.
     const locks = globalThis.navigator?.locks;
-    const flight = locks ? locks.request('outbox:' + JSON.stringify(key(entry.row)), {ifAvailable: true},
-      lock => lock ? this.attempt(entry, manual, true) : this.schedule(entry)) : this.attempt(entry, manual);
+    const flight = locks ? locks.request('outbox:' + JSON.stringify(key(entry.row)), {ifAvailable: true}, lock => {
+      if (lock) return this.attempt(entry, manual, true);
+      if (manual && (entry.row.failed || entry.row.attempts > this.retries)) return this.offerRetry(entry);
+      this.schedule(entry);
+    }) : this.attempt(entry, manual);
     entry.flight = flight.catch(err => {
       entry.stuck = entry.draft._failed = true;
       entry.topic.onData?.();
@@ -620,6 +635,8 @@ export default class Outbox {
         throw new Error('Session ended');
       }
       const peer = topic.isP2PType();
+      // Confirmation applies only to the chat selected when the user clicked.
+      if (rebind && topic.instance !== entry.manualInstance) return this.detach(entry);
       if (peer && !rebind && (row.detached || (!row.instance && row.published !== false) ||
           (topic.instance && row.instance && row.instance !== topic.instance))) {
         return this.detach(entry);

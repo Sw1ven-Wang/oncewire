@@ -81,7 +81,10 @@ switch ($Action) {
   'down' { Native docker @compose down; Write-Host '已停止，聊天记录仍保留。' }
   'status' { Native docker @compose ps }
   'logs' { Native docker @compose logs --tail 100 }
-  'backup' { Backup }
+  'backup' {
+    Backup
+    Write-Host "聊天已停止。运行 powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 $Mode up 启动聊天。"
+  }
   'verify' { Invoke-Snapshot verify $File; Write-Host "校验通过 $File" }
   'restore' { Restore }
   'upgrade' { Backup; $env:INIT_FLAGS = '--upgrade'; Up }

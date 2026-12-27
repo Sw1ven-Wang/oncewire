@@ -9,6 +9,13 @@ test('the Windows launcher exposes the same verified archive workflow', () => {
   assert.ok(ps.indexOf('Backup', ps.indexOf('function Restore')) > ps.indexOf('function Restore'));
 });
 
+test('only the manual backup action prints the restart command', () => {
+  const sh = read('scripts/lab.sh'), ps = read('scripts/windows/lab.ps1');
+  assert.match(sh, /backup\)\s+backup\s*;?\s*echo "聊天已停止.*scripts\/lab\.sh \$MODE up/);
+  assert.match(ps, /'backup'\s*\{\s*Backup\s*;?\s*Write-Host "聊天已停止.*lab\.ps1 \$Mode up/);
+  for (const script of [sh, ps]) assert.equal(script.match(/聊天已停止/g)?.length, 1);
+});
+
 test('T14 prepares a clean checkout and forces a version-checked rebuild after rollback', () => {
   const drill = read('tests/m6-upgrade.sh');
   assert.ok(drill.indexOf('mkdir -p .run') >= 0 && drill.indexOf('mkdir -p .run') < drill.indexOf('.run/drill.log'));
