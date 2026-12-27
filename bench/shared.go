@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	groupCount = flag.Int("groups", 1, "shared 场景的群数，全部成员加入每个群")
-	stateFile  = flag.String("cohort", "", "shared 场景的账号和群实例清单")
-	study      *cohort
+	ordinaryRate = flag.Int("ordinary-rate", 0, "shared 场景按 5 人一组加入独立的普通群，每秒合计发多少条")
+	groupCount   = flag.Int("groups", 1, "shared 场景的群数，全部成员加入每个群")
+	stateFile    = flag.String("cohort", "", "shared 场景的账号和群实例清单")
+	study        *cohort
 )
 
 type cohort struct {
@@ -32,7 +33,27 @@ type sharedRoom struct {
 	Instance      int64
 }
 
+const ordinarySize = 5
+
+func subscribers(all []*client, i, hot, members int) []*client {
+	if i < hot {
+		return all[:members]
+	}
+	from := members + (i-hot)*ordinarySize
+	return all[from : from+ordinarySize]
+}
+
+func activeGroups() int {
+	if *ordinaryRate > 0 {
+		return *groupCount + (*users-*size)/ordinarySize
+	}
+	return *groupCount
+}
+
 func loadCohort() *cohort {
+	if *ordinaryRate < 0 || *ordinaryRate > 0 && (*users <= *size || (*users-*size)%ordinarySize != 0) {
+		check(fmt.Errorf("普通群需要额外的账号，人数应为 5 的正整数倍"))
+	}
 	if *stateFile == "" || *db == "" || os.Getenv("BENCH_PASSWORD") == "" || *size < 1 || *size > *users ||
 		*senders < 1 || *senders > *size || *groupCount < 1 || *flood != 0 || *slow != 0 || *legacy {
 		check(fmt.Errorf("shared 需要独立测试库、账号清单和有效的发送者、接收者、群数"))
@@ -60,17 +81,18 @@ func (c *cohort) subscribe(all []*client) []*room {
 		check(fmt.Errorf("账号发生变化"))
 	}
 	c.Users = users
-	for len(c.Rooms) < *groupCount {
+	for len(c.Rooms) < activeGroups() {
 		c.Rooms = append(c.Rooms, sharedRoom{})
 	}
-	rooms := make([]*room, *groupCount)
-	each(*groupCount, 4, func(i int) error {
+	rooms := make([]*room, activeGroups())
+	each(len(rooms), 4, func(i int) error {
 		state := &c.Rooms[i]
 		name := state.Name
 		if name == "" {
 			name = "new" + strconv.Itoa(i)
 		}
-		owner := all[0]
+		members := subscribers(all, i, *groupCount, *size)
+		owner := members[0]
 		r, err := owner.req("sub", map[string]any{"topic": name})
 		if err != nil {
 			return err
@@ -79,7 +101,7 @@ func (c *cohort) subscribe(all []*client) []*room {
 			return fmt.Errorf("群名变化")
 		}
 		state.Name = r.Topic
-		g := &room{name: r.Topic, members: all[:*size]}
+		g := &room{name: r.Topic, members: members}
 		rooms[i] = g
 		for n, m := range g.members {
 			if m == owner {
@@ -97,10 +119,12 @@ func (c *cohort) subscribe(all []*client) []*room {
 		state.Members = max(state.Members, len(g.members))
 		return nil
 	})
-	for _, m := range rooms[0].members {
-		m.group = rooms[0]
-	}
 	for i, g := range rooms {
+		if i == 0 || i >= *groupCount {
+			for _, m := range g.members {
+				m.group = g
+			}
+		}
 		state := &c.Rooms[i]
 		rows := studySQL(fmt.Sprintf("SELECT id,seqid FROM topics WHERE name=0x%x", g.name))
 		var instance int64
@@ -133,6 +157,7 @@ type identity struct {
 	digest     [sha256.Size]byte
 	sequences  []int
 	outOfOrder int
+	ordinary   bool
 }
 
 func (s *sample) identify(sender *client, pkt map[string]any) {
@@ -210,7 +235,7 @@ func (c *cohort) matchRows(sent []*sample, rows []string) bool {
 func (c *cohort) report(result map[string]any, accepted int) {
 	// SQL 与分段计数都覆盖完整的预热、采样和排空期。
 	var where []string
-	for _, r := range c.Rooms[:*groupCount] {
+	for _, r := range c.Rooms[:activeGroups()] {
 		where = append(where, fmt.Sprintf("(topic=0x%x AND seqid>%d)", r.Name, r.Last))
 	}
 	cond := strings.Join(where, " OR ")
@@ -256,6 +281,7 @@ func (c *cohort) report(result map[string]any, accepted int) {
 		}
 	}
 	result["codes_total"] = counts
+	result["wanted_total"] = total.wanted
 	result["audit_total"] = map[string]any{"missing": total.wanted - len(total.got), "repeated": total.repeated,
 		"unexpected": total.unexpected + c.unmatched, "out_of_order": total.outOfOrder, "wrong_seq": total.wrongSeq}
 	// 对照组每次重连都核对同一批账号、会话实例和上一次的末尾序号。

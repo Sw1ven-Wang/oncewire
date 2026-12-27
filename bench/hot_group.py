@@ -22,11 +22,25 @@ class Case(NamedTuple):
     groups: int = 1
     members: int = 100
     senders: int = 100
+    rate: int = 200
+    limit: int = 1
+    ordinary: int = 0
 
 
 def cases(mode):
     if mode == "quick":
         yield Case("quick")
+        return
+    if mode == "compare":
+        # 轮换各档的先后位置。同一组 120 个账号和五个群一直复用。
+        limits = (1, 4, 8, 16)
+        for n in range(3):
+            for i, rate in enumerate((80, 120, 140, 200)):
+                offset = (n + i) % len(limits)
+                for limit in limits[offset:] + limits[:offset]:
+                    yield Case("compare", n + 1, False, rate=rate, limit=limit, ordinary=20)
+        for limit in limits:
+            yield Case("stages", limit=limit, ordinary=20)
         return
     for n in (25, 50, 100):
         yield Case("receivers", members=n, senders=25)
@@ -38,7 +52,7 @@ def cases(mode):
 
 def parse_metrics(body):
     """每轮重建聊天进程，直接保存全程的累计桶，不对桶内插值。"""
-    stages, reasons = {}, {}
+    stages, reasons, sizes = {}, {}, {}
     for line in body.splitlines():
         if line.startswith("tinode_publish_stage_seconds_"):
             suffix = line.split("{", 1)[0].removeprefix("tinode_publish_stage_seconds_")
@@ -51,25 +65,43 @@ def parse_metrics(body):
                 dest[suffix] = int(value) if suffix == "count" else value
         elif line.startswith("tinode_publish_503_total{"):
             reasons[re.search(r'reason="([^"]+)"', line)[1]] = int(float(line.split()[-1]))
+        elif line.startswith("tinode_message_batch_size_bucket{"):
+            bound = re.search(r'le="(\d+)"', line)
+            if bound:
+                sizes[int(bound[1])] = int(float(line.split()[-1]))
         elif line.startswith("tinode_broadcast_deliveries_total "):
             delivered = int(float(line.split()[-1]))
-    return dict(stages=stages, reasons=reasons, queued_copies=delivered)
+    sizes = {n: sizes[n] - sizes.get(n - 1, 0) for n in sorted(sizes)}
+    return dict(stages=stages, reasons=reasons, queued_copies=delivered,
+                batch_sizes={k: v for k, v in sizes.items() if v})
 
 
 def check_counts(row):
     problems = []
+    if "ordinary" in row:
+        other = row["ordinary"]
+        if (row["sent"] != row["rate"] * row["seconds"]
+                or sum(other["codes"].values()) != other["rate"] * row["seconds"]):
+            problems.append("sample")
     if not row["rows_match"] or not row["row_counts_match"]:
         problems.append("MySQL")
     if row["disconnected"] or row["unknown"] or set(row["codes_total"]) - {"202", "503"}:
         problems.append("ctrl")
-    if any(row["audit_total"].values()) or row["queued_copies"] != row["accepted_total"] * row["members"]:
+    wanted = row.get("wanted_total", row["accepted_total"] * row["members"])
+    if any(row["audit_total"].values()) or row["queued_copies"] != wanted:
         problems.append("data")
+    sizes = row["batch_sizes"]
+    transactions = sum(sizes.values())
+    if (sum(int(k) * v for k, v in sizes.items()) != row["accepted_total"]
+            or any(int(k) > row.get("group_batch_size", 1) or v <= 0 for k, v in sizes.items())):
+        problems.append("batches")
     if row["publish_metrics"]:
         if sum(row["reasons"].values()) != row["codes_total"].get("503", 0):
             problems.append("503")
         for stage in ("topic_queue", "service", "db_conn", "db_begin", "db_lock",
                       "db_write", "db_commit", "broadcast"):
-            if row["stages"].get(stage, {}).get("count") != row["accepted_total"]:
+            expected = row["accepted_total"] if stage in ("topic_queue", "broadcast") else transactions
+            if row["stages"].get(stage, {}).get("count") != expected:
                 problems.append(stage)
     elif row["stages"] or row["reasons"]:
         problems.append("配置未生效")
@@ -117,7 +149,7 @@ def run_client(cmd, password, work):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("mode", choices=("quick", "diagnose"), nargs="?", default="quick")
+    cli.add_argument("mode", choices=("quick", "diagnose", "compare"), nargs="?", default="quick")
     cli.add_argument("--port", type=int, default=6502)
     args = cli.parse_args()
     if not 6500 <= args.port <= 6599:
@@ -156,19 +188,21 @@ def main():
                 capacity()
                 # 不同的文件挂载令 Compose 每轮只替换服务端，保留同一 MySQL 和数据卷。
                 config["publish_metrics"] = case.observe
+                config["store_config"]["adapters"]["mysql"]["group_batch_size"] = case.limit
                 conf = work / f"run-{index}.conf"
                 conf.write_text(json.dumps(config))
                 conf.chmod(0o644)
                 os.environ.update(CONF=str(conf), SKIP_BUILD="1")
                 subprocess.run([*lab, "up"], stdout=subprocess.DEVNULL, check=True)
                 cmd = [work / "bench", "-url", url, "-db", db, "-cohort", work / "cohort.json",
-                       "-scenario", "shared", "-users", "100", "-members", str(case.members),
+                       "-scenario", "shared", "-users", "120" if case.ordinary else "100",
+                       "-ordinary-rate", str(case.ordinary), "-members", str(case.members),
                        "-senders", str(case.senders), "-groups", str(case.groups), "-bytes", "200",
-                       "-rate", "200", "-warm", f"{warm}s", "-time", f"{duration}s", "-label", case.label]
+                       "-rate", str(case.rate), "-warm", f"{warm}s", "-time", f"{duration}s", "-label", case.label]
                 row, rss = run_client(cmd, password, work)
                 row.update(parse_metrics(read("docker", "exec", server, "wget", "-qO-",
                                               "http://127.0.0.1:6061/metrics")))
-                row.update(build=build, round=case.round, publish_metrics=case.observe,
+                row.update(build=build, round=case.round, publish_metrics=case.observe, group_batch_size=case.limit,
                            command=f"python3 bench/hot_group.py {args.mode} --port {args.port}",
                            client_args=shlex.join(cmd[7:]), limits=config["limits"],
                            peak_rss_kib=dict(bench=rss, db=peak_rss(db), tinode=peak_rss(server)),

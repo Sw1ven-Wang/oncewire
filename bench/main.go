@@ -253,7 +253,7 @@ var (
 func main() {
 	flag.Parse()
 	bases := strings.Split(*nodes, ",")
-	if *bytes < len(strconv.Itoa(int((*warm+*length).Seconds()*(*rate+*flood))))+1 {
+	if *bytes < len(strconv.Itoa(int((*warm+*length).Seconds()*(*rate+*flood+float64(*ordinaryRate)))))+1 {
 		check(fmt.Errorf("正文太短，不能容纳样本编号"))
 	}
 	run := strconv.FormatInt(time.Now().UnixNano()%1e9, 36)
@@ -381,9 +381,9 @@ func main() {
 			lock.Lock()
 			i := len(samples)
 			g := c.group
-			if study != nil {
+			if study != nil && !s.ordinary {
 				// 每轮轮换起始群，避免同一账号永远只发往一个群。
-				g = rooms[(i+i/len(from))%len(rooms)]
+				g = rooms[(i+i/len(from))%*groupCount]
 			}
 			s.expect(g)
 			var pkt map[string]any
@@ -422,8 +422,27 @@ func main() {
 				}
 			}()
 		}
+		if study != nil && *ordinaryRate > 0 {
+			// 单独的 5 人群交替发，普通账号不加入热门群。
+			other := all[*size:]
+			groups := len(other) / ordinarySize
+			pending.Add(1)
+			go func() {
+				defer pending.Done()
+				for i := range int((*warm + *length).Seconds() * float64(*ordinaryRate)) {
+					c := other[(i%groups)*ordinarySize+i/groups%ordinarySize]
+					publish(c, &sample{at: time.Duration(i)*time.Second/time.Duration(*ordinaryRate) - *warm,
+						identity: identity{ordinary: true}})
+				}
+			}()
+		}
 		for i := range total {
-			publish(from[i%len(from)], &sample{at: time.Duration(i)*step - *warm})
+			at := time.Duration(i)*step - *warm
+			if study != nil {
+				// Avoid rounding a 120 Hz interval down repeatedly across the warmup boundary.
+				at = time.Duration(float64(i)*float64(time.Second) / *rate) - *warm
+			}
+			publish(from[i%len(from)], &sample{at: at})
 		}
 		pending.Wait()
 		time.Sleep(3 * time.Second) // 等最后的送达
@@ -444,7 +463,7 @@ func main() {
 	lock.Lock()
 	defer lock.Unlock()
 	noisyCodes := map[string]int{}
-	var acks []time.Duration
+	var acks, otherAcks []time.Duration
 	var deliveries, noisy deliveryStats
 	codes, sent, accepted := map[string]int{}, 0, 0
 	for i, s := range samples {
@@ -454,10 +473,11 @@ func main() {
 		if s.at < 0 {
 			continue
 		}
-		if s.flood {
+		if s.flood || s.ordinary {
 			noisyCodes[strconv.Itoa(s.code)]++
 			if s.code == 202 {
 				noisy.add(i, s)
+				otherAcks = append(otherAcks, s.ack)
 			}
 			continue
 		}
@@ -476,6 +496,13 @@ func main() {
 	}
 	deliveries.write(result)
 	if study != nil {
+		if *ordinaryRate > 0 {
+			other := map[string]any{"rate": *ordinaryRate, "groups": len(rooms) - *groupCount, "members": ordinarySize,
+				"codes": noisyCodes, "ack_ms": summary(otherAcks), "unknown": noisyCodes["0"] + noisyCodes["500"]}
+			noisy.write(other)
+			result["ordinary"] = other
+			result["groups"] = *groupCount
+		}
 		study.report(result, accepted)
 	} else if *db != "" && len(rooms) > 0 {
 		verifyRows(result, rooms, accepted)

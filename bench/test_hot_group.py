@@ -11,6 +11,34 @@ class HotGroupTest(unittest.TestCase):
                          [False, True] * 3)
         self.assertTrue(any(p.groups == 20 and p.members == p.senders == 100 for p in plan))
 
+    def test_compare(self):
+        plan = list(cases("compare"))
+        for rate in (80, 120, 140, 200):
+            versions = [p for p in plan if p.rate == rate and not p.observe]
+            orders = [[p.limit for p in versions if p.round == i] for i in (1, 2, 3)]
+            self.assertEqual(len({tuple(order) for order in orders}), 3)
+            for order in orders:
+                self.assertEqual(sorted(order), [1, 4, 8, 16])
+        self.assertEqual(sorted(p.limit for p in plan if p.observe), [1, 4, 8, 16])
+        self.assertTrue(all(p.ordinary == 20 and p.members == p.senders == 100 for p in plan))
+
+    def test_distribution(self):
+        values = parse_metrics("""
+tinode_message_batch_size_bucket{le="1"} 1
+tinode_message_batch_size_bucket{le="2"} 3
+tinode_message_batch_size_bucket{le="+Inf"} 3
+tinode_message_batch_size_sum 5
+tinode_message_batch_size_count 3
+tinode_broadcast_deliveries_total 310
+""")
+        self.assertEqual(values["batch_sizes"], {1: 1, 2: 2})
+        record = dict(values, publish_metrics=False, codes_total={"202": 5}, disconnected=0,
+                      rows_match=True, row_counts_match=True, audit_total={}, members=100,
+                      wanted_total=310, accepted_total=5, unknown=0, group_batch_size=2)
+        self.assertEqual(check_counts(record), [])
+        record["group_batch_size"] = 1
+        self.assertIn("batches", check_counts(record))
+
     def test_buckets(self):
         values = parse_metrics("""
 tinode_publish_503_total{reason="queue_full"} 8

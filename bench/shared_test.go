@@ -64,3 +64,20 @@ func TestSharedRows(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryRooms(t *testing.T) {
+	all := make([]*client, 120)
+	for i := range all {
+		all[i] = &client{index: i}
+	}
+	for i := 0; i < 5; i++ {
+		group := subscribers(all, i, 1, 100)
+		if i == 0 {
+			if len(group) != 100 || group[99].index != 99 {
+				t.Fatal("hot")
+			}
+		} else if len(group) != 5 || group[0].index != 100+(i-1)*5 || group[4].index != 100+i*5-1 {
+			t.Fatal("ordinary", i)
+		}
+	}
+}
