@@ -422,6 +422,7 @@ async function browser() {
     const page = await browser.newPage({viewport:{width:1280, height:800}, locale:'zh-CN'});
     page.setDefaultTimeout(12000);
     const drafts = range(4).map(() => message(owner, topic)), ids = new Map(), attempts = [], replies = [];
+    Object.assign(result, {attempts, replies, browser: browser.version()});
     let closes = 0;
     page.on('websocket', ws => {
       if (!ws.url().includes('/v0/channels')) return;
@@ -451,7 +452,13 @@ async function browser() {
     await page.click('button[type="submit"]');
     await page.locator('#sidepanel [data-testid="contact"]', {hasText:title}).first().click();
     const input = page.locator('#send-message-input');
-    const type = async i => { await input.fill(drafts[i].body); await input.press('Enter'); };
+    const type = async i => {
+      await input.fill(drafts[i].body);
+      await input.press('Enter');
+      // The composer ignores Enter while the previous IndexedDB write is in flight.
+      await until(async () => (await input.inputValue()) === '');
+      await page.locator('[data-testid="msg"]', {hasText:drafts[i].body}).waitFor();
+    };
     await type(0);
     await until(() => replies.some(r => r.code === 202));
     docker('pause', redisBox);
@@ -481,11 +488,8 @@ async function browser() {
     }
     result.db = audit(before, ok.map(r => ({m: drafts[r.index], code:r.code, seq:r.seq})));
     result.closes = closes;
-    result.browser = browser.version();
-    result.browser_rss_kib = browserMemory();
-    result.attempts = attempts;
-    result.replies = replies;
   } finally {
+    result.browser_rss_kib = browserMemory();
     if (paused) docker('unpause', redisBox);
     await browser.close();
   }
