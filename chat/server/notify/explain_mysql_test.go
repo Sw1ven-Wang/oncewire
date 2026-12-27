@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	ms "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
@@ -66,6 +67,64 @@ func (c recordingConn) QueryContext(_ context.Context, q string, p []driver.Name
 const seedEvents = `INSERT INTO notify_outbox(msgid,instance,topic,sender,recipient,seqid,shard,online,createdat,expiresat)
  WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
  SELECT i,'a','p2p',1,2,i,MOD(i,6),0,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)+INTERVAL 1 HOUR FROM seq`
+
+// Hold the captured statements open after execution. A fresh outbox
+// insert must still finish on a separate connection, even in the same shard.
+func checkChatInsert(t *testing.T, db *sqlx.DB, queries []capturedSQL) {
+	db.MustExec("DELETE FROM notify_outbox")
+	db.MustExec(seedEvents, 1000)
+	db.MustExec("INSERT INTO notify_tasks(msgid,userid,device,due) SELECT msgid,userid,hash,UTC_TIMESTAMP(3) FROM notify_outbox CROSS JOIN devices")
+	for _, step := range []string{"mark", "plan", "claim", "complete", "sweep", "requeue"} {
+		t.Run("insert_during_"+step, func(t *testing.T) {
+			opts := &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+			switch step {
+			case "mark":
+				opts = nil // normal autocommit isolation, but hold the locks
+				db.MustExec("UPDATE kvmeta SET createdat=UTC_TIMESTAMP(3)+INTERVAL 6 SECOND WHERE `key`='test-plan'")
+			case "complete":
+				db.MustExec("UPDATE notify_tasks SET state='sending',owner='worker'")
+			case "sweep":
+				db.MustExec("UPDATE notify_outbox SET expiresat=UTC_TIMESTAMP(3),purgeat=IF(msgid>500,UTC_TIMESTAMP(3),NULL)")
+			case "requeue":
+				db.MustExec("UPDATE notify_outbox SET expiresat=UTC_TIMESTAMP(3)+INTERVAL 1 HOUR,purgeat=NULL,publishedat='2025-01-01'")
+			}
+			tx, err := db.BeginTxx(t.Context(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			var changed int64
+			for _, x := range queries {
+				if x.step != step {
+					continue
+				}
+				res, err := tx.ExecContext(t.Context(), x.query, x.args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.HasPrefix(x.query, "SELECT") {
+					n, _ := res.RowsAffected()
+					changed += n
+				}
+			}
+			if changed == 0 {
+				t.Fatal("no locks exercised")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			chat, err := db.BeginTxx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer chat.Rollback()
+			_, err = chat.ExecContext(ctx, `INSERT INTO notify_outbox(msgid,instance,seqid,topic,sender,recipient,shard,online,createdat,expiresat)
+ VALUES(1001,'a',1001,'p2p',1,2,0,0,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)+INTERVAL 1 HOUR)`)
+			if err != nil {
+				t.Fatal("chat insert waited for background", err)
+			}
+		})
+	}
+}
 
 func TestNotificationPlans(t *testing.T) {
 	if os.Getenv("NOTIFY_EXPLAIN") != "1" {
@@ -143,6 +202,7 @@ func TestNotificationPlans(t *testing.T) {
 	}
 	q, _, _ = strings.Cut(q, ";")
 	r.all = append(r.all, capturedSQL{"requeue", "UPDATE (SELECT" + strings.NewReplacer("$stamp", "2026-01-01", "$cutoff", "2026-01-02").Replace(q), nil})
+	checkChatInsert(t, db, r.all)
 	db.SetMaxOpenConns(1)
 	db.MustExec("SET SESSION cte_max_recursion_depth=100001")
 	db.MustExec("DELETE FROM notify_outbox")
