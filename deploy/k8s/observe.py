@@ -23,7 +23,9 @@ def sample(s, root, client):
     for row in cri["stats"]:
         labels = row["attributes"]["labels"]
         name = labels.get("io.kubernetes.pod.name")
-        peak(s["podMiB"], name, round(int(row["memory"]["workingSetBytes"]["value"])/2**20,2))
+        value = row.get("memory", {}).get("workingSetBytes", {}).get("value")
+        if value is not None:
+            peak(s["podMiB"], name, round(int(value)/2**20,2))
         peak(s["restarts"], name, row["attributes"]["metadata"].get("attempt",0))
     for line in run("docker","top",NODE,"-eo","pid,comm,rss").splitlines()[1:]:
         name, rss = line.split(maxsplit=1)[1].rsplit(maxsplit=1)
