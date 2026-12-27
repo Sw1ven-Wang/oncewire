@@ -41,6 +41,7 @@ import (
 	_ "github.com/tinode/chat/server/db/rethinkdb"
 
 	"github.com/tinode/chat/server/logs"
+	"github.com/tinode/chat/server/publishstats"
 
 	// Push notifications
 	"github.com/tinode/chat/server/push"
@@ -312,6 +313,8 @@ type configType struct {
 	MetricsListen string `json:"metrics_listen"`
 	// Share of messages, from 0 to 1, whose way through the servers is logged.
 	TracePublish float64 `json:"trace_publish"`
+	// Collect stage durations and classify 503 replies for publishes.
+	PublishMetrics bool `json:"publish_metrics"`
 	// URL path for internal server status. Disabled if the path is blank.
 	ServerStatusPath string `json:"server_status"`
 	// Take IP address of the client from HTTP header 'X-Forwarded-For'.
@@ -737,6 +740,9 @@ func main() {
 		logs.Err.Fatal("trace_publish must be between 0 and 1")
 	}
 	traceShare = config.TracePublish
+	if config.PublishMetrics {
+		publishstats.Active.Store(publishstats.New(metrics.registry))
+	}
 	if globals.cluster != nil {
 		traceNode = globals.cluster.thisNodeName
 	}

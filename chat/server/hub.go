@@ -267,11 +267,12 @@ func (h *Hub) run() {
 			if dst := h.topicGet(msg.RcptTo); dst != nil {
 				// Everything is OK, sending packet to known topic
 				if dst.clientMsg != nil {
+					msg.startTopicWait()
 					select {
 					case dst.clientMsg <- msg:
 					default:
 						if msg.Pub != nil {
-							msg.reply(ErrServiceUnavailableReply(msg, types.TimeNow()))
+							msg.replyQueueFull(types.TimeNow())
 						}
 						logs.Err.Println("hub: topic's broadcast queue is full", dst.name)
 					}

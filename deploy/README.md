@@ -96,6 +96,11 @@ MySQL 删除日志按 `delid` 整组返回，最后一组可能超过分页行�
 
 `metrics_listen` 是独立的监听地址，只提供 `GET /metrics`，为空则不启用。容器内监听 `:6061`，Compose 不发布这个端口。对外端口不提供 `/debug/vars` 等调试页面，不要在配置里加回 `expvar`。
 
+排查发送拥堵时，在配置顶层加 `"publish_metrics": true` 并重启。默认关闭，删掉该项再重启即可回退。两组指标的标签取值固定。
+
+- `tinode_publish_503_total{reason}` 只数发送请求的 503 回复。群入口排满为 `queue_full`，写库保护主动拒绝为 `overload`，其余为 `other`。账号限流的 429 另见 `tinode_throttled_total{kind="rate"}`。
+- `tinode_publish_stage_seconds{stage}` 是直方图。会话主节点从投递到开始处理为 `topic_queue`，开始处理到返回为 `service`。各节点向连接队列分发一条消息为 `broadcast`，不含随后写网络的时间。MySQL 每次尝试单独计时，`db_conn` 是取连接（含可能的新建连接），`db_begin` 是开启事务，`db_lock` 是整条 `SELECT … FOR UPDATE` 到读完结果的时间，含执行、往返和可能的锁等待。`db_write` 从锁定读取完成到准备提交，含查重。`db_commit` 是提交调用。提前退出的尝试只记已走完的段。
+
 直接查看：
 
 ```

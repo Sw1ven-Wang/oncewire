@@ -23,6 +23,7 @@ import (
 
 	"github.com/tinode/chat/server/auth"
 	"github.com/tinode/chat/server/logs"
+	"github.com/tinode/chat/server/publishstats"
 	"github.com/tinode/chat/server/store"
 	"github.com/tinode/chat/server/store/types"
 )
@@ -1579,6 +1580,13 @@ func publishHash(head map[string]any, content any, attachments []string) ([32]by
 // handlePubBroadcast saves and fans out a {pub} message as {data} in a master topic.
 // This is a NON-proxy broadcast.
 func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
+	if m := publishstats.Active.Load(); m != nil {
+		start := time.Now()
+		if msg.Origin != nil && !msg.Origin.queued.IsZero() {
+			m.Queue.Observe(start.Sub(msg.Origin.queued).Seconds())
+		}
+		defer func() { m.Service.Observe(time.Since(start).Seconds()) }()
+	}
 	asUid := types.ParseUserId(msg.AsUser)
 	if t.isInactive() {
 		// Ignore broadcast - topic is paused or being deleted.
@@ -1607,7 +1615,7 @@ func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
 	// Nothing has been written yet. After this point the message is not refused.
 	if wait := globals.overload.admitPub(); wait > 0 {
 		metrics.throttled[throttledOverload].Inc()
-		msg.reply(ErrOverloadedReply(msg, types.TimeNow(), wait))
+		msg.replyWithCause(ErrOverloadedReply(msg, types.TimeNow(), wait), publishstats.Overload)
 		return
 	}
 
@@ -1802,6 +1810,10 @@ func (t *Topic) handlePresence(msg *ServerComMessage) {
 
 // broadcastToSessions writes message to attached sessions.
 func (t *Topic) broadcastToSessions(msg *ServerComMessage) {
+	if m := publishstats.Active.Load(); msg.Data != nil && m != nil {
+		start := time.Now()
+		defer func() { m.Broadcast.Observe(time.Since(start).Seconds()) }()
+	}
 	// List of sessions to be dropped.
 	var dropSessions []*Session
 	copies := 0

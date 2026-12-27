@@ -912,11 +912,12 @@ func (s *Session) publish(msg *ClientComMessage) {
 
 	if sub != nil {
 		// This is a post to a subscribed topic. The message is sent to the topic only
+		msg.startTopicWait()
 		select {
 		case sub.broadcast <- msg:
 		default:
 			// Reply with a 503 to the user.
-			msg.reply(ErrServiceUnavailableReply(msg, msg.Timestamp))
+			msg.replyQueueFull(msg.Timestamp)
 			logs.Err.Println("s.publish: sub.broadcast channel full, topic ", msg.RcptTo, s.sid)
 		}
 	} else {

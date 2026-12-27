@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tinode/chat/server/logs"
+	"github.com/tinode/chat/server/publishstats"
 )
 
 // PubOrigin follows a {pub} through the server, and its confirmation back to the
@@ -18,6 +19,8 @@ type PubOrigin struct {
 	Trace string
 	// When the message was received, by the clock of the client's node.
 	At time.Time
+	// Local timestamp only. The master starts a fresh clock after forwarding.
+	queued time.Time
 }
 
 // Share of messages to trace, 0 to 1.
@@ -50,10 +53,29 @@ func (o *PubOrigin) trace(event string, details ...any) {
 	logs.Info.Println(line.String())
 }
 
-// reply sends a response to the client. All responses to {pub} go through here.
+func (msg *ClientComMessage) startTopicWait() {
+	if msg.Origin != nil && publishstats.Active.Load() != nil {
+		msg.Origin.queued = time.Now()
+	}
+}
+
+func (msg *ClientComMessage) replyQueueFull(ts time.Time) {
+	msg.replyWithCause(ErrServiceUnavailableReply(msg, ts), publishstats.QueueFull)
+}
+
+// reply sends a response to the client.
 func (msg *ClientComMessage) reply(resp *ServerComMessage) bool {
+	return msg.replyWithCause(resp, publishstats.Other)
+}
+
+func (msg *ClientComMessage) replyWithCause(resp *ServerComMessage, cause publishstats.Cause) bool {
 	resp.Origin = msg.Origin
 	if resp.Ctrl != nil && resp.Ctrl.Code >= http.StatusBadRequest {
+		if msg.Pub != nil && resp.Ctrl.Code == http.StatusServiceUnavailable {
+			if m := publishstats.Active.Load(); m != nil {
+				m.Unavailable[cause].Inc()
+			}
+		}
 		msg.Origin.trace("rejected", "code", resp.Ctrl.Code)
 	}
 	return msg.sess.queueOut(resp)

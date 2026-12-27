@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"time"
 
 	ms "github.com/go-sql-driver/mysql"
+	"github.com/jmoiron/sqlx"
 	"github.com/tinode/chat/server/logs"
+	"github.com/tinode/chat/server/publishstats"
 	"github.com/tinode/chat/server/store"
 	t "github.com/tinode/chat/server/store/types"
 )
@@ -97,7 +101,32 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 	if cancel != nil {
 		defer cancel()
 	}
-	tx, err := a.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	opts := &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	m := publishstats.Active.Load()
+	var start time.Time
+	var tx *sqlx.Tx
+	var err error
+	if m == nil {
+		tx, err = a.db.BeginTxx(ctx, opts)
+	} else {
+		// BeginTxx on DB normally combines pool checkout and BEGIN.
+		start = time.Now()
+		conn, acquireErr := a.db.Connx(ctx)
+		m.Conn.Observe(time.Since(start).Seconds())
+		if acquireErr != nil {
+			return result, acquireErr
+		}
+		start = time.Now()
+		tx, err = conn.BeginTxx(ctx, opts)
+		if errors.Is(err, driver.ErrBadConn) {
+			// Let the pool retry a broken connection as DB.BeginTx would.
+			conn.Close()
+			tx, err = a.db.BeginTxx(ctx, opts)
+		} else {
+			defer conn.Close()
+		}
+		m.Begin.Observe(time.Since(start).Seconds())
+	}
 	if err != nil {
 		return result, err
 	}
@@ -106,7 +135,15 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 	var seq int
 	var state t.ObjState
 	var actual string
-	if err := tx.QueryRowContext(ctx, "SELECT seqid,state,"+chatInstance+" FROM topics t WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq, &state, &actual); err != nil {
+	if m != nil {
+		start = time.Now()
+	}
+	err = tx.QueryRowContext(ctx, "SELECT seqid,state,"+chatInstance+" FROM topics t WHERE name=? FOR UPDATE", msg.Topic).Scan(&seq, &state, &actual)
+	if m != nil {
+		m.Lock.Observe(time.Since(start).Seconds())
+		start = time.Now()
+	}
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return result, t.ErrNotFound
 		}
@@ -189,7 +226,14 @@ func (a *adapter) saveMessageAttempt(msg *t.Message, fids []string, userID int64
 	if err := beforeMessageCommit(key.ID); err != nil {
 		return result, err
 	}
+	if m != nil {
+		m.Write.Observe(time.Since(start).Seconds())
+		start = time.Now()
+	}
 	err = tx.Commit()
+	if m != nil {
+		m.Commit.Observe(time.Since(start).Seconds())
+	}
 	if err == nil {
 		err = afterMessageCommit(key.ID)
 	}
