@@ -32,6 +32,18 @@ const live = topics.map(t => ({ t, id: cmid() }));
 for (const m of live) m.seq = (await until(async () => { const r = await c[0].pub(m.t, '恢复后', { [CMID]: m.id }, 1500).catch(() => null); return r?.code === 202 && r; }, 10000, '恢复后发送')).params.seq;
 const got = await until(() => live.every(m => c.every(x => x.data.some(d => d.topic === m.t && d.seq === m.seq))), 5000, '实时').catch(() => false);
 ok(got, '恢复后三个节点都实时收到新消息');
-const seqs = await Promise.all(c.map(x => Promise.all(topics.map(async t => (await x.history(t)).map(d => d.seq).sort((a, b) => a - b).join()))));
-ok(JSON.stringify(seqs[0]) === JSON.stringify(seqs[1]) && JSON.stringify(seqs[1]) === JSON.stringify(seqs[2]), '三个节点读到的历史一致');
+// 每个连接最多同时有 8 个未完成的历史请求，所以逐个会话、逐页读完，再与数据库逐条核对。
+const saved = topic => sql(`SELECT seqid FROM messages WHERE topic='${topic}' ORDER BY seqid`, P).split('\n').join();
+const readAll = async (x, topic) => { const all = new Set(); for (let before = 0; ;) {
+  const from = x.data.length, r = await x.req('get', { topic, what: 'data', data: { limit: 100, ...(before && { before }) } }, 15000);
+  if (r.code === 204) break; // 没有更早的消息
+  if (r.code !== 208) throw new Error(`读取历史被拒 ${r.code} ${r.text}`);
+  const page = () => [...new Set(x.data.slice(from).filter(d => d.topic === topic && (!before || d.seq < before)).map(d => d.seq))];
+  await until(() => page().length >= r.params.count, 5000, `history ${topic}`);
+  for (const seq of page()) all.add(seq);
+  before = Math.min(...page()); if (before <= 1) break; }
+  return [...all].sort((a, b) => a - b).join(); };
+const want = topics.map(saved), wrong = [];
+await Promise.all(c.map(async (x, k) => { for (const [i, t] of topics.entries()) { const got = await readAll(x, t).catch(e => e.message); if (got !== want[i]) wrong.push(`节点${k} ${t}: ${got.slice(0, 80)}`); } }));
+ok(!wrong.length, '三个节点读到的完整历史与数据库逐条一致', `${want.join().split(',').length} 条`, wrong.join('; '));
 process.exit(bad ? 1 : 0);
