@@ -33,8 +33,8 @@ export class Client {
     this.dropAck = () => false; // 返回 true 时丢弃该确认，模拟“服务器已保存但确认丢失”
     this.closed = false;
   }
-  async connect() {
-    this.ws = new WebSocket(this.base.replace(/^http/, 'ws') + '/v0/channels?apikey=' + API_KEY);
+  async connect(Socket = WebSocket) {
+    this.ws = new Socket(this.base.replace(/^http/, 'ws') + '/v0/channels?apikey=' + API_KEY);
     this.ws.onmessage = e => this.#recv(JSON.parse(e.data));
     this.ws.onclose = e => { this.closed = true; for (const p of this.pending.values()) p.rej(new Error(`closed ${e.code} ${e.reason} 未完成 ${p.what}`)); this.pending.clear(); };
     await new Promise((ok, no) => { this.ws.onopen = ok; this.ws.onerror = () => no(new Error('ws connect failed ' + this.base)); });
