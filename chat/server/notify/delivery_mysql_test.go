@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/tinode/chat/server/push"
 	types "github.com/tinode/chat/server/store/types"
 )
@@ -62,6 +63,66 @@ func TestUnregistered(t *testing.T) {
 	}
 }
 
+func TestProviderAuthRecoveryAndExpiry(t *testing.T) {
+	s := testService(t)
+	s.store = testDeliveryStore{}
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(s.counters)
+	s.db.MustExec("INSERT INTO notify_tasks(msgid,userid,device,due,attempts) VALUES(1,0,'a',UTC_TIMESTAMP(3),50),(1,0,'b',UTC_TIMESTAMP(3),50)")
+	s.send = func(context.Context, string, push.Payload, types.Uid, types.DeviceDef, *int) push.Outcome {
+		return push.Outcome{Retry: true, Reason: "provider_auth"}
+	}
+	rows, err := s.claim(t.Context(), "ready", 2, "auth")
+	if err != nil || len(rows) != 2 {
+		t.Fatal("claim", err)
+	}
+	var results []result
+	for _, r := range rows {
+		results = append(results, s.deliver(t.Context(), &throttle{}, r, 0))
+	}
+	if err = s.complete(t.Context(), results); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err = s.db.Get(&n, "SELECT COUNT(*) FROM notify_tasks WHERE state='retry' AND reason='provider_auth' AND finishedat IS NULL AND due>UTC_TIMESTAMP(3)"); err != nil || n != 2 {
+		t.Fatal("retry", n, err)
+	}
+	m, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := float64(0)
+	for _, family := range m {
+		for _, metric := range family.GetMetric() {
+			if metric.GetLabel()[0].GetValue() == "provider_auth" {
+				auth = metric.GetCounter().GetValue()
+			}
+		}
+	}
+	if auth != 2 {
+		t.Fatal("provider_auth count", auth)
+	}
+	s.db.MustExec("UPDATE notify_tasks SET due=UTC_TIMESTAMP(3)")
+	s.send = func(context.Context, string, push.Payload, types.Uid, types.DeviceDef, *int) push.Outcome {
+		return push.Outcome{}
+	}
+	rows, err = s.claim(t.Context(), "retry", 1, "fixed")
+	if err != nil || len(rows) != 1 {
+		t.Fatal("reclaim", err)
+	}
+	if err = s.complete(t.Context(), []result{s.deliver(t.Context(), &throttle{}, rows[0], 0)}); err != nil {
+		t.Fatal(err)
+	}
+	s.db.MustExec("UPDATE notify_outbox SET expiresat=UTC_TIMESTAMP(3)")
+	if err = s.sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var states string
+	if err = s.db.Get(&states, "SELECT GROUP_CONCAT(CONCAT(state,'/',reason) ORDER BY state) FROM notify_tasks"); err != nil || states != "accepted/,skipped/expired" {
+		t.Fatal(states, err)
+	}
+}
+
 func TestRollingDelivery(t *testing.T) {
 	s := testService(t)
 	s.concurrency = 2
@@ -69,9 +130,13 @@ func TestRollingDelivery(t *testing.T) {
 	s.db.MustExec("INSERT INTO notify_tasks(msgid,userid,device,due) VALUES(1,0,'a',UTC_TIMESTAMP(3))")
 	ctx, cancel := context.WithCancel(t.Context())
 	started, stopped := make(chan struct{}, 2), make(chan struct{})
+	release := make(chan struct{}, 1)
 	s.send = func(ctx context.Context, _ string, _ push.Payload, _ types.Uid, _ types.DeviceDef, _ *int) push.Outcome {
 		started <- struct{}{}
-		<-ctx.Done()
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
 		return push.Outcome{}
 	}
 	go func() { defer close(stopped); s.dispatch(ctx) }()
@@ -86,6 +151,20 @@ func TestRollingDelivery(t *testing.T) {
 	wait()
 	s.db.MustExec("INSERT INTO notify_tasks(msgid,userid,device,due) VALUES(1,0,'b',UTC_TIMESTAMP(3))")
 	wait()
+	s.db.MustExec("INSERT INTO notify_tasks(msgid,userid,device,due) VALUES(1,0,'c',UTC_TIMESTAMP(3))")
+	select {
+	case <-started:
+		t.Fatal("exceeded concurrency")
+	case <-time.After(150 * time.Millisecond):
+	}
+	release <- struct{}{}
+	wait()
+	cancel()
+	<-stopped
+	var n int
+	if err := s.db.Get(&n, "SELECT COUNT(*) FROM notify_tasks WHERE state='accepted'"); err != nil || n != 3 {
+		t.Fatal("mixed owners lost at shutdown", n, err)
+	}
 }
 
 func TestMarkDuringChatInsert(t *testing.T) {
