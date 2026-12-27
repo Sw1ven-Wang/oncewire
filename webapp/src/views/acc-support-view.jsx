@@ -5,7 +5,7 @@ import { FormattedMessage } from 'react-intl';
 
 import { Tinode } from 'tinode-sdk';
 
-import { APP_NAME, LINK_CONTACT_US, LINK_PRIVACY_POLICY, LINK_TERMS_OF_SERVICE } from '../config.js';
+import { APP_NAME, LINK_CONTACT_US } from '../config.js';
 
 export default class AccSupportView extends React.PureComponent {
   render() {
@@ -13,16 +13,8 @@ export default class AccSupportView extends React.PureComponent {
       <div className="scrollable-panel">
         <div className="panel-form-column">
           <a href={LINK_CONTACT_US} className="flat-button" target="_blank" rel="noopener noreferrer">
-            <i className="material-icons">email</i> &nbsp;<FormattedMessage id="link_contact_us"
-              defaultMessage="Contact Us" description="Ancor text for contacting us by email" />
-          </a>
-          <a href={LINK_TERMS_OF_SERVICE} className="flat-button" target="_blank" rel="noopener noreferrer">
-            <i className="material-icons">description</i> &nbsp;<FormattedMessage id="link_terms_of_service"
-              defaultMessage="Terms of Service" description="Ancor text for terms of service link" />
-          </a>
-          <a href={LINK_PRIVACY_POLICY} className="flat-button" target="_blank" rel="noopener noreferrer">
-            <i className="material-icons">policy</i> &nbsp;<FormattedMessage id="link_privacy_policy"
-              defaultMessage="Privacy Policy" description="Ancor text for privacy policy link" />
+            <i className="material-icons">help_outline</i> &nbsp;<FormattedMessage id="link_contact_us"
+              defaultMessage="Contact Us" description="Ancor text for reporting a problem" />
           </a>
         </div>
         <div className="hr" />

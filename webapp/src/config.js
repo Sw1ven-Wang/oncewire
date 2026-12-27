@@ -1,7 +1,7 @@
 import { PACKAGE_VERSION } from './version.js';
 
 // Version-independent name of this application, used for Firebase app name.
-export const BASE_APP_NAME = 'TinodeWeb';
+export const BASE_APP_NAME = 'Oncewire';
 // Name of this application, used in the User-Agent.
 export const APP_NAME = BASE_APP_NAME + '/' + (PACKAGE_VERSION || '0.25');
 
@@ -116,13 +116,8 @@ export const MIN_DURATION = 2_000;
 export const MAX_DURATION = 600_000;
 
 // Link for "Contact Us".
-export const LINK_CONTACT_US = 'mailto:support@tinode.co';
+export const LINK_CONTACT_US = 'https://github.com/Sw1ven-Wang/oncewire/issues';
 
-// Link to Privacy Policy.
-export const LINK_PRIVACY_POLICY = 'https://tinode.co/privacy.html';
-
-// Link to Terms of Service.
-export const LINK_TERMS_OF_SERVICE = 'https://tinode.co/terms.html';
 
 // URL schemes permitted to appear in links (i.e. no javascript: scheme).
 export const CLICKABLE_URL_SCHEMES = ['http', 'https', 'ftp', 'ftps'];
