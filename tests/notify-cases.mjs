@@ -82,15 +82,18 @@ async function crash(point){
  }),15000,'crash barrier');
  data.victim=victim;
  for(const c of services)docker('exec',box(c),'rm','-f',name+'.arm');
+ // Exercise the same WebSocket and topic while the fault is already active.
+ await batch(p,4);
+ data.while_blocked=acks(p.requests.slice(-4));
  const last=sample(p,'at barrier');
- if(point==='planned')assert.ok(last.unplanned<12);
- else assert.equal(last.unpublished,12);
+ if(point==='planned')assert.ok(last.unplanned<16);
+ else assert.equal(last.unpublished,16);
  data.audit=audit(p);
  ctl('kill',victim);
  sample(p,'killed');
  if(point==='planned')ctl('start',victim);
  try{
- await recover(p,12);
+ await recover(p,16);
  if(point==='planned'){
  await until(()=>/tinode_notify_total\{result="replayed"\} [1-9]/.test(metrics('notify')),30000,'committed plans replayed');
  data.replayed=Number(metrics('notify').match(/tinode_notify_total\{result="replayed"\} (\d+)/)[1]);
@@ -101,6 +104,35 @@ async function crash(point){
  assert.ok(data.takeover);
  }
  }finally{if(point!=='planned'){ctl('start',victim);await sleep(10000)}}
+}
+async function capacity(){
+ // Force a full observation in the disposable database, without filling the host disk.
+ const [noEvent,noTask,normal]=[await open(),await open(),await open()];
+ const gauge=(service,kind)=>Number(metrics(service).split('\n').find(line=>line.startsWith('tinode_notify{kind="'+kind+'"} '))?.split(' ')[1]);
+ const sampleFull=async(events,tasks)=>{
+  sql("UPDATE kvmeta SET createdat=UTC_TIMESTAMP(3),value=JSON_SET(value,'$.events',"+events+",'$.tasks',"+tasks+") WHERE `key`='notify:v1:stats'");
+  await until(()=>nodes.every(n=>gauge(n,'events')===events)&&gauge('notify','tasks')===tasks,6000,'full sample');
+ };
+ try{
+  await sampleFull(262144,0);
+  await batch(noEvent,1);
+  data.route2=audit(noEvent,2);
+  assert.equal(num(noEvent),0);
+  assert.ok(nodes.some(n=>/tinode_notify_total\{result="dropped"\} [1-9]/.test(metrics(n))));
+  await sampleFull(0,1048576);
+  await batch(noTask,1);
+  data.task_capacity=audit(noTask);
+  const skipped=await settled(noTask,1,6000);
+  assert.equal(skipped.tasks,0);assert.equal(skipped.skipped,1);
+  assert.equal(num(noTask,"reason='task_capacity'"),1);
+  assert.match(metrics('notify'),/tinode_notify_total\{result="task_capacity"\} [1-9]/);
+ }finally{sql("UPDATE kvmeta SET createdat='1970-01-01' WHERE `key`='notify:v1:stats'")}
+ await until(()=>gauge('notify','tasks')<1048576);
+ await batch(normal,1);
+ data.resumed=audit(normal);
+ data.final=await settled(normal,1);
+ assert.equal(data.final.accepted,1);
+ assert.equal(seen(noEvent).length+seen(noTask).length,0);
 }
 async function policy(){
  const cases=['read','muted','left','recalled','hidden','expired','instance_changed','no_device','received','online','self','account_gone'];
@@ -275,6 +307,7 @@ try{
  case 'quick':await pause('kafka',3000);break;
  case 'kafka':case 'notify':await pause(which,60000);break;
  case 'claim':case 'published':case 'planned':await crash(which);break;
+ case 'capacity':await capacity();break;
  case 'policy':await policy();break;
  case 'correctness':await correctness();break;
  case 'permanent':case 'disconnect':case 'device_gone':await provider(which);break;

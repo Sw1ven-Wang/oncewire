@@ -13,7 +13,7 @@ import time
 
 from global_rate import LAB, NODES, box, capacity, measure, now, read, run
 
-FAULTS = ['correctness', 'policy', 'web', 'device_gone', 'disconnect', 'permanent',
+FAULTS = ['correctness', 'policy', 'capacity', 'web', 'device_gone', 'disconnect', 'permanent',
           'kafka', 'notify', 'published', 'planned', 'claim', 'volume',
           'old-slow', 'new-slow', 'old-transient', 'new-transient', 'provider-long']
 SERVICES = ['db', 'gateway', 'kafka', 'receiver', 'notify', *NODES]
