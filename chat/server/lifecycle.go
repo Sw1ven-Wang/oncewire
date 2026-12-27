@@ -91,7 +91,10 @@ func (l *nodeLifecycle) guard(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if l.removed.Load() || l.draining.Load() && websocket.IsWebSocketUpgrade(r) {
+		// A partitioned server rejects even "hi". Fail the upgrade instead:
+		// the gateway can retry it and legacy clients keep their backoff.
+		if l.removed.Load() || websocket.IsWebSocketUpgrade(r) &&
+			(l.draining.Load() || globals.cluster.isPartitioned()) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}

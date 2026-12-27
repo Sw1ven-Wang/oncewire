@@ -79,6 +79,12 @@ func TestDrainHTTPAdmission(t *testing.T) {
 		}
 	}
 	check(true, 204)
+	c, _ := testCluster(t)
+	serving(c)
+	check(true, 204)
+	c.fence()
+	check(true, 503) // the first hi frame would be rejected
+	check(false, 204)
 	l.draining.Store(true)
 	check(true, 503)
 	check(false, 204)
