@@ -7,6 +7,21 @@ import (
 	"time"
 )
 
+func TestAckTail(t *testing.T) {
+	sent := []*sample{
+		{at: -time.Second, code: 202, ack: time.Second},
+		{at: 0, code: 503, ack: time.Second},
+		{at: 200 * time.Millisecond, code: 202, ack: 3 * time.Millisecond},
+		{at: 950 * time.Millisecond, code: 202, ack: 270 * time.Millisecond},
+		{at: 2 * time.Second, code: 202, ack: 4 * time.Millisecond},
+	}
+	worst, seconds := ackTail(sent, 2)
+	if len(worst) != 2 || worst[0] != [2]int64{950000, 270000} || worst[1] != [2]int64{2000000, 4000} ||
+		len(seconds) != 2 || seconds[0].N != 2 || seconds[0].Max != 270 || seconds[2].Max != 4 {
+		t.Fatal("unexpected measured tail", worst, seconds)
+	}
+}
+
 func TestSharedReceivers(t *testing.T) {
 	sender := &client{uid: "first"}
 	reader := &client{index: 1}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"flag"
@@ -19,6 +20,7 @@ var (
 	ordinaryRate = flag.Int("ordinary-rate", 0, "shared 场景按 5 人一组加入独立的普通群，每秒合计发多少条")
 	groupCount   = flag.Int("groups", 1, "shared 场景的群数，全部成员加入每个群")
 	separate     = flag.Bool("separate", false, "shared 场景把账号分到互不重叠的等大群")
+	tailSize     = flag.Int("ack-tail", 0, "shared 场景另存最慢的若干次确认及逐秒分位数")
 	stateFile    = flag.String("cohort", "", "shared 场景的账号和群实例清单")
 	study        *cohort
 )
@@ -243,7 +245,31 @@ func (c *cohort) matchRows(sent []*sample, rows []string) bool {
 	return len(want) == 0
 }
 
+// 只取采样期内的成功确认，按计划发送时刻归秒。每对数值分别为从采样
+// 起点算起的发送偏移、从计划发送到确认的耗时，两者单位均为微秒。
+func ackTail(sent []*sample, n int) ([][2]int64, map[int]quantiles) {
+	var rows [][2]int64
+	bins := map[int][]time.Duration{}
+	for _, s := range sent {
+		if s.at < 0 || s.code != 202 || s.ordinary || s.flood {
+			continue
+		}
+		rows = append(rows, [2]int64{s.at.Microseconds(), s.ack.Microseconds()})
+		second := int(s.at / time.Second)
+		bins[second] = append(bins[second], s.ack)
+	}
+	slices.SortStableFunc(rows, func(a, b [2]int64) int { return cmp.Compare(b[1], a[1]) })
+	seconds := map[int]quantiles{}
+	for second, times := range bins {
+		seconds[second] = summary(times)
+	}
+	return rows[:min(len(rows), n)], seconds
+}
+
 func (c *cohort) report(result map[string]any, accepted int) {
+	if *tailSize > 0 {
+		result["slowest_us"], result["ack_by_second_ms"] = ackTail(samples, *tailSize)
+	}
 	// SQL 与分段计数都覆盖完整的预热、采样和排空期。
 	var where []string
 	for _, r := range c.Rooms[:activeGroups()] {
