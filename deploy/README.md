@@ -44,6 +44,19 @@ MySQL 删除日志按 `delid` 整组返回，最后一组可能超过分页行�
 3. `notify` 单独消费及发送，`NOTIFY_CONF` 指向单机格式配置，须与聊天服务使用同一库和 UID 设置。正常构建需配置已启用、非演练的 FCM，凭据文件只读挂载。叠加文件只提供内部网络，访问外部服务商需另配受控出口。此处未验证外部受理。两个实例用不同的 `ONCEWIRE_NOTIFY_SLOT`（0 或 1）。旧适配器继续处理群聊、频道、通话、替换、已读和订阅。在没有消费者或服务商配置时不要切流。
 4. `scripts/lab.sh cluster up` 后运行 `scripts/check-notify.sh`。命令比较三节点生效模式、有效期和目标摘要，节点不可读或有差异均失败。核查消费者的内网 6061 端口 `/metrics`、待发积压与接收端，再放开入口。混配时事务提交节点决定该消息的路由。恢复广播遵循已存路由，跨路径到达时间可能相反。
 
+### 发送与故障处理
+
+`ONCEWIRE_NOTIFY_CONCURRENCY` 只配置消费进程，允许 1–64 的整数，默认 64，修改后重建 `notify`。通过内部 `tinode_notify{kind="send_concurrency"}` 核实生效值。按空位滚动领取，单请求超时 2 秒，从领取前开始给发送阶段最多 23 秒，租约 30 秒。进程复用一个 FCM 客户端，可在协商 HTTP/2 后复用连接。提高并发时同时检查数据库、外部配额和实际往返时间。
+
+[单进程容量实测](../reports/notification-recovery.md#发送容量)使用内部测试接收器。已有积压时，默认并发在接收器耗时 120 和 240 毫秒下分别受理约 448 和 241 条/秒。可用 `python3 -B bench/notifications.py throughput` 重测。此处每条只需发给一台设备，多个目标会消耗更多发送容量。每秒 600 条消息下仍有确认长尾和积压，不能据此承诺线上容量。
+
+按 [FCM 错误码](https://firebase.google.com/docs/cloud-messaging/error-codes)区分设备和服务故障。
+
+- `UNREGISTERED` 只删除仍属于原账号且令牌与发出时逐字节相同的登记，任务记 `skipped/unregistered`。清理写入失败会重试。令牌替换或转给别人后保留新登记。
+- `SENDER_ID_MISMATCH`、`INVALID_ARGUMENT`、FCM 发送接口无细分码的 400 和本地无法生成的请求直接失败。只凭 404 不删除设备。
+- 其余 401、403 以及 `THIRD_PARTY_AUTH_ERROR`、`THIRD_PARTY_PERMISSION_DENIED` 记 `retry/provider_auth`。OAuth 令牌刷新接口拒绝授权时，400、401、403 也归入此类，遵守 `Retry-After`。若 `sum(increase(tinode_notify_total{result="provider_auth"}[5m])) > 0`，立即检查服务账号、项目权限和 APNs 或 Web Push 凭据。修好后继续处理有效期内任务。该计数按尝试次数累计，过期后任务记为跳过。
+- 临时错误和网络故障退避重试。无法识别的响应记 `unknown`，重试到事件过期，避免把服务配置错误或新错误码当成不可恢复的设备故障。连续 3 次临时故障后每进程每秒至多放行 10 次探测，已在途的请求仍可返回。
+
 ### 补投与回退
 
 用数据库 UTC 时间点限定补投范围，例如 `scripts/requeue-notify.sh 2026-12-27T00:00:00Z`。只重置截止时间前已发布、未建任务、未取消且仍有效的事件，每批 500 条。仅在确认 Kafka 卷丢失或留存不足时使用。已建任务继续按数据库状态发送。恢复旧备份后须先隔离备份时间点之后的 Kafka 数据，再核对任务和接收记录，外部已受理的请求可能重复。
