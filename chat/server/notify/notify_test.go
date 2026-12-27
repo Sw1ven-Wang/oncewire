@@ -8,6 +8,23 @@ import (
 	"time"
 )
 
+func TestSendConcurrency(t *testing.T) {
+	for _, value := range []string{"0", "-1", "65", "16.5", "bad"} {
+		if _, err := sendConcurrency(value); err == nil {
+			t.Errorf("accepted %q", value)
+		}
+	}
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{{"", defaultConcurrency}, {"1", 1}, {"17", 17}, {"64", 64}} {
+		got, err := sendConcurrency(tc.raw)
+		if err != nil || got != tc.want {
+			t.Errorf("concurrency %q: %d, %v", tc.raw, got, err)
+		}
+	}
+}
+
 func TestLocalBudget(t *testing.T) {
 	var b budget
 	if b.take(1) {

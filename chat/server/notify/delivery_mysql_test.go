@@ -47,8 +47,8 @@ func TestUnregistered(t *testing.T) {
 			if err != nil || len(rows) != 1 {
 				t.Fatal("claim", err)
 			}
-			r := s.deliver(t.Context(), &throttle{}, "owner", rows[0], 0)
-			if err := s.complete(t.Context(), "owner", []result{r}); err != nil {
+			r := s.deliver(t.Context(), &throttle{}, rows[0], 0)
+			if err := s.complete(t.Context(), []result{r}); err != nil {
 				t.Fatal(err)
 			}
 			var n int
@@ -64,6 +64,7 @@ func TestUnregistered(t *testing.T) {
 
 func TestRollingDelivery(t *testing.T) {
 	s := testService(t)
+	s.concurrency = 2
 	s.store = testDeliveryStore{}
 	s.db.MustExec("INSERT INTO notify_tasks(msgid,userid,device,due) VALUES(1,0,'a',UTC_TIMESTAMP(3))")
 	ctx, cancel := context.WithCancel(t.Context())

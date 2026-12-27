@@ -22,6 +22,7 @@ type task struct {
 	MsgID, UserID int64
 	Device        string
 	Attempts      int
+	owner         string
 }
 type result struct {
 	task
@@ -84,7 +85,8 @@ func (s *service) claim(ctx context.Context, state string, n int, owner string) 
 	}
 	var pairs []string
 	args := []any{owner}
-	for _, r := range rows {
+	for i, r := range rows {
+		rows[i].owner = owner
 		pairs = append(pairs, "(?,?)")
 		args = append(args, r.MsgID, r.Device)
 	}
@@ -95,17 +97,47 @@ func (s *service) claim(ctx context.Context, state string, n int, owner string) 
 	return rows, tx.Commit()
 }
 
+// Reserve one slot before claiming, then fill only the slots available now.
+// Each completion frees a slot independently of the slowest request.
 func (s *service) dispatch(ctx context.Context) {
 	var pace throttle
+	var senders sync.WaitGroup
+	slots := make(chan struct{}, s.concurrency)
+	done := make(chan result, s.concurrency)
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		s.writeResults(ctx, done)
+	}()
+	defer func() {
+		senders.Wait()
+		close(done)
+		<-closed
+	}()
+
 	states := []string{"ready", "retry", "sending"}
 	for pos := 0; ctx.Err() == nil; pos++ {
-		owner := newID()
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
+		}
+		// Briefly group completions when saturated. Do not wait on in-flight
+		// requests or reserve work for a second wave of senders.
+		if len(slots) == cap(slots) && cap(slots) > 1 {
+			sleep(ctx, 5*time.Millisecond)
+		}
+		free := cap(slots) - len(slots) + 1
 		var rows []task
+		var deadline time.Time
 		for offset := range states {
+			// Leave seven seconds of the 30s lease for batching and commit.
+			deadline = time.Now().Add(23 * time.Second)
 			var err error
-			rows, err = s.claim(ctx, states[(pos+offset)%len(states)], 32, owner)
+			rows, err = s.claim(ctx, states[(pos+offset)%len(states)], free, newID())
 			if err != nil {
 				s.count("db_error", 1)
+				rows = nil
 				break
 			}
 			if len(rows) > 0 {
@@ -113,11 +145,11 @@ func (s *service) dispatch(ctx context.Context) {
 			}
 		}
 		if len(rows) == 0 {
+			<-slots
 			sleep(ctx, 60*time.Millisecond)
 			continue
 		}
-		// The worker's adapter has its own connections. Badges use precisely the
-		// same visible rows as ordinary group pushes, including own-message holes.
+		// Use the same visibility rules as normal group pushes for badges.
 		users := make(map[t.Uid]bool)
 		var ids []t.Uid
 		for _, r := range rows {
@@ -129,41 +161,66 @@ func (s *service) dispatch(ctx context.Context) {
 		}
 		badges, err := s.store.UserUnreadCount(ids...)
 		if err != nil {
+			<-slots
 			s.count("db_error", 1)
 			continue
 		}
-		done := make(chan result, len(rows))
-		slots := make(chan struct{}, 8)
-		for _, r := range rows {
-			slots <- struct{}{}
-			go func() {
+		for i, r := range rows {
+			if i > 0 {
+				slots <- struct{}{}
+			}
+			senders.Go(func() {
 				defer func() { <-slots }()
-				done <- s.deliver(ctx, &pace, owner, r, badges[store.EncodeUid(r.UserID)])
-			}()
-		}
-		results := make([]result, 0, len(rows))
-		for range rows {
-			v := <-done
-			if v.state != "" {
-				results = append(results, v)
-			}
-		}
-		if len(results) > 0 {
-			call, cancel := context.WithTimeout(ctx, 3*time.Second)
-			if err = s.complete(call, owner, results); err != nil {
-				s.count("db_error", 1)
-			}
-			cancel()
+				call, cancel := context.WithDeadline(ctx, deadline)
+				defer cancel()
+				res := s.deliver(call, &pace, r, badges[store.EncodeUid(r.UserID)])
+				if res.state != "" {
+					done <- res
+				}
+			})
 		}
 	}
 }
 
-func (s *service) deliver(ctx context.Context, p *throttle, owner string, r task, badge int) result {
+// Flush independently of the next claim and badge query. Every row retains
+// its own fencing token even when a transaction spans several claims.
+func (s *service) writeResults(ctx context.Context, done <-chan result) {
+	const batchSize = 128
+	tick := time.NewTicker(120 * time.Millisecond)
+	defer tick.Stop()
+	pending := make([]result, 0, batchSize)
+	for {
+		select {
+		case r, ok := <-done:
+			if ok {
+				pending = append(pending, r)
+				if len(pending) < batchSize {
+					continue
+				}
+			} else if len(pending) == 0 {
+				return
+			}
+		case <-tick.C:
+			if len(pending) == 0 {
+				continue
+			}
+		}
+		// Finish accounting for provider responses on graceful shutdown.
+		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		if err := s.complete(call, pending); err != nil {
+			s.count("db_error", 1)
+		}
+		cancel()
+		pending = pending[:0]
+	}
+}
+
+func (s *service) deliver(ctx context.Context, p *throttle, r task, badge int) result {
 	if !p.wait(ctx) {
 		return result{}
 	}
 	call, cancel := context.WithTimeout(ctx, 2*time.Second)
-	reason, silent, m, d, err := s.store.NotificationCheck(call, s.db, r.MsgID, r.Device, owner)
+	reason, silent, m, d, err := s.store.NotificationCheck(call, s.db, r.MsgID, r.Device, r.owner)
 	cancel()
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -209,16 +266,18 @@ const purgeTime = `IF(
  EXISTS(SELECT 1 FROM notify_tasks q FORCE INDEX(PRIMARY) WHERE q.msgid=o.msgid AND q.state='failed'),
  UTC_TIMESTAMP(3)+INTERVAL 1 DAY,UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE)`
 
-func (s *service) complete(ctx context.Context, owner string, rows []result) error {
+func (s *service) complete(ctx context.Context, rows []result) error {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	groups := map[string][]result{}
+	type groupKey struct{ state, reason, owner string }
+	groups := map[groupKey][]result{}
 	var ids []int64
 	for _, r := range rows {
-		groups[r.state+"/"+r.reason] = append(groups[r.state+"/"+r.reason], r)
+		key := groupKey{r.state, r.reason, r.owner}
+		groups[key] = append(groups[key], r)
 		ids = append(ids, r.MsgID)
 	}
 	// Lock parent rows first like the expiry sweep and overlapping workers.
@@ -244,7 +303,7 @@ func (s *service) complete(ctx context.Context, owner string, rows []result) err
 			}
 			due += " ELSE due END"
 		}
-		args = append(args, owner)
+		args = append(args, set[0].owner)
 		var pairs []string
 		for _, r := range set {
 			pairs = append(pairs, "(?,?)")

@@ -108,14 +108,18 @@ func TestOverlappingWorkers(t *testing.T) {
 	}
 	answers := []result{{task: rows[0], state: "accepted"}, {task: rows[1], state: "failed", reason: "permanent"}}
 	for _, owner := range []string{"first", "second"} {
-		if err = s.complete(ctx, owner, answers); err != nil {
+		stale := append([]result(nil), answers...)
+		for i := range stale {
+			stale[i].owner = owner
+		}
+		if err = s.complete(ctx, stale); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err = s.db.Get(&n, "SELECT COUNT(*) FROM notify_tasks WHERE state='sending' AND owner='third'"); err != nil || n != 2 {
 		t.Fatal("stale completion", n, err)
 	}
-	if err = s.complete(ctx, "third", answers); err != nil {
+	if err = s.complete(ctx, answers); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.db.Get(&n, "SELECT COUNT(*) FROM notify_outbox WHERE purgeat>UTC_TIMESTAMP(3)+INTERVAL 23 HOUR"); err != nil || n != 1 {

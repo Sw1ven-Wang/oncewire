@@ -118,7 +118,7 @@ func TestNotificationPlans(t *testing.T) {
 		results = append(results, result{task: row, state: "retry", reason: "transient"})
 	}
 	r.step = "complete"
-	if err = s.complete(ctx, "worker", results); err != nil {
+	if err = s.complete(ctx, results); err != nil {
 		t.Fatal(err)
 	}
 	db.MustExec("UPDATE notify_outbox SET expiresat=UTC_TIMESTAMP(3)")
