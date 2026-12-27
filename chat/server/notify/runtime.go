@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -35,6 +36,7 @@ type service struct {
 	store         Storage
 	brokers       []string
 	events, tasks budget
+	taskSpace     atomic.Int64
 	gauges        *prometheus.GaugeVec
 	counters      *prometheus.CounterVec
 	claimTime     prometheus.Histogram

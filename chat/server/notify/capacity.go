@@ -46,7 +46,7 @@ const (
 	eventCap    = 262144
 	taskCap     = 1048576
 	eventWindow = 8192
-	taskWindow  = 65536
+	taskWindow  = 131072
 )
 
 // Share one bounded scan every ten seconds. A short READ COMMITTED
@@ -124,12 +124,13 @@ func (s *service) refresh(parent context.Context) {
 		s.count("db_error", 1)
 		return
 	}
-	for k, n := range counts {
-		s.set(k, n)
+	for _, k := range []string{"unpublished", "oldest_seconds", "unplanned", "unplanned_seconds", "events", "tasks", "ready", "sending", "retry", "accepted", "skipped", "failed", "oldest_open_seconds"} {
+		s.set(k, counts[k])
 	}
 	s.set("sample_epoch_seconds", epoch/1e6)
 	b, name, limit := &s.events, "chat:"+s.node, min(int64(eventWindow), eventCap-counts["events"])
 	if s.worker {
+		s.taskSpace.Store(taskCap - counts["tasks"])
 		b, name, limit = &s.tasks, "worker:"+s.node, min(int64(taskWindow), taskCap-counts["tasks"])
 	}
 	if old := b.current.Load(); old != nil && old.epoch >= epoch {

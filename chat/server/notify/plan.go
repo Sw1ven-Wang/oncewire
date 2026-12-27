@@ -147,6 +147,17 @@ func (s *service) plan(ctx context.Context, records []*kgo.Record) error {
 	for _, d := range devices {
 		targets[d.UserID] = append(targets[d.UserID], d)
 	}
+	// A local window can be consumed while the table still has room.
+	// Wait for the next measurement instead of dropping an entire recovery burst.
+	var required int64
+	for _, r := range fresh {
+		if !r.Expired {
+			required += int64(len(targets[r.Sender]) + len(targets[r.Recipient]))
+		}
+	}
+	if a := s.tasks.current.Load(); required > 0 && required <= taskWindow && s.taskSpace.Load() >= required && (a == nil || a.left.Load() < required) {
+		return errBudget
+	}
 	var values []string
 	var bind []any
 	outcomes := make(map[string][]int64)
