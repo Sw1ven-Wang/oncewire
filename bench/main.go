@@ -535,13 +535,16 @@ func verifyRows(result map[string]any, rooms []*room, accepted int) {
 	raw, err := exec.Command("docker", "exec", *db, "bash", "-c", `MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot -N tinode -e "$1"`, "bench", query).Output()
 	check(err)
 	counts := strings.Fields(string(raw))
-	if len(counts) == 0 || (!*legacy && len(counts) != 2) {
+	if (*legacy && len(counts) != 1) || (!*legacy && len(counts) != 2) {
 		check(fmt.Errorf("数据库核对缺少计数"))
 	}
 	result["accepted_total"] = accepted
+	matched := true
 	for i, value := range counts {
 		n, err := strconv.Atoi(value)
 		check(err)
 		result[[]string{"message_rows", "dedup_rows"}[i]] = n
+		matched = matched && accepted == n
 	}
+	result["row_counts_match"] = matched
 }

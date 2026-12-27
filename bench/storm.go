@@ -148,13 +148,15 @@ func recoverSlow(slow []*client) map[string]any {
 
 // statements 返回数据库累计语句数。
 func statements() int {
-	raw, _ := exec.Command("docker", "exec", *db, "mysql", "-uroot", "-ptinode-local", "-N", "-e",
-		"show global status like 'Questions'").Output()
+	raw, err := exec.Command("docker", "exec", *db, "bash", "-c",
+		`MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot -N -e "show global status like 'Questions'"`).Output()
+	check(err)
 	fields := strings.Fields(string(raw))
-	if len(fields) < 2 {
-		return 0
+	if len(fields) != 2 || fields[0] != "Questions" {
+		check(fmt.Errorf("数据库语句计数缺失"))
 	}
-	n, _ := strconv.Atoi(fields[1])
+	n, err := strconv.Atoi(fields[1])
+	check(err)
 	return n
 }
 

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"os/exec"
 	"regexp"
 	"testing"
 	"time"
@@ -40,5 +42,17 @@ func TestOneDuplicateCannotMaskOneMissing(t *testing.T) {
 		if issue.Sample != 9 || issue.Receiver == 2 || issue.Copies != map[int]int{0: 2, 1: 0}[issue.Receiver] {
 			t.Fatalf("wrong receipt: %+v", issue)
 		}
+	}
+}
+
+func TestStormQueryFailure(t *testing.T) {
+	if os.Getenv("BENCH_SAMPLE_TEST") == "1" {
+		statements()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestStormQueryFailure$")
+	cmd.Env = append(os.Environ(), "BENCH_SAMPLE_TEST=1", "PATH="+t.TempDir())
+	if err := cmd.Run(); err == nil {
+		t.Fatal("an unavailable database was reported as zero statements")
 	}
 }

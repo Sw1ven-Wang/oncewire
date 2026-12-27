@@ -21,7 +21,8 @@ build=$(curl -fsS "${URL%%,*}/build-id.txt")
 test -n "$build"
 if [[ -n ${EXPECTED_BUILD:-} ]]; then test "$build" = "$EXPECTED_BUILD"; fi
 append() {
-  jq -ce --arg build "$build" 'if (.scenario and .users) then . + {build:$build} else error("无效样本") end' | tee -a "$OUT"
+  jq -ce --arg build "$build" 'if (.scenario and .users) then . + {build:$build} else error("无效样本") end' |
+    tee -a "$OUT" | jq -ce 'if .row_counts_match == false then error("消息行数与确认数不一致") else . end'
 }
 cpu() { docker exec "$1" cat /sys/fs/cgroup/cpu.stat | awk '/^usage_usec/{print $2}'; }
 statements() { docker exec "$DB" bash -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot -N -e "show global status like \"Questions\""' | cut -f2; }
