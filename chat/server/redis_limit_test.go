@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,6 +49,10 @@ func TestRateServiceDown(t *testing.T) {
 	zero := 0
 	if err := limitsInit(&limitsConfig{MaxInflightSaves: &zero, SaveLatencyHighMs: &zero}); err != nil {
 		t.Fatal(err)
+	}
+	// Keep the default suite independent of what is running on the host.
+	globals.pubRedis.pool.DialContext = func(context.Context) (redis.Conn, error) {
+		return nil, syscall.ECONNREFUSED
 	}
 	s := test_makeSession(1)
 	queue := make(chan *ClientComMessage, 1)
@@ -138,7 +143,11 @@ func redisForTest(t *testing.T) (*redisLimiter, redis.Conn, types.Uid) {
 func TestRedisRollback(t *testing.T) {
 	l, c, uid := redisForTest(t)
 	key := rateKey + uid.String()
-	if _, err := c.Do("SET", key, time.Now().Add(time.Hour).UnixMicro(), "PX", 3600000); err != nil {
+	clock, err := redis.Int64s(c.Do("TIME"))
+	if err != nil || len(clock) != 2 {
+		t.Fatal("Redis clock unavailable", err)
+	}
+	if _, err := c.Do("SET", key, (clock[0]+3600)*1000000+clock[1], "PX", 3600000); err != nil {
 		t.Fatal(err)
 	}
 	wait, at, fail := l.take(uid)
@@ -240,4 +249,29 @@ func TestRedisLostReply(t *testing.T) {
 		t.Fatal("wrong debit", full-at, err)
 	}
 	t.Logf("lost reply: decision=%d full=%d debit_us=%d", at, full, full-at)
+}
+
+func TestRedisInFlightSurvivesCircuit(t *testing.T) {
+	l, _, _ := redisForTest(t)
+	old := l.begin(time.Now())
+	conn, err := old.GetContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.Send("PING"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		l.finish(old, rateTimedOut, time.Now())
+	}
+	if l.pool == old {
+		t.Fatal("pool was not retired")
+	}
+	if pong, err := redis.String(conn.Receive()); err != nil || pong != "PONG" {
+		t.Fatal("in-flight response interrupted", err)
+	}
 }

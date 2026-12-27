@@ -27,9 +27,10 @@ const clock = () => {
   return s * 1e6 + us;
 };
 const history = async (c, topic, seq) => {
+  const from = c.data.length;
   const r = await c.req('get', {topic, what: 'data', data: {since: seq, before: seq + 1, limit: 1}});
   assert.ok(r.code < 300 && r.params.count === 1);
-  await until(() => c.data.some(d => d.topic === topic && d.seq === seq));
+  await until(() => c.data.slice(from).some(d => d.topic === topic && d.seq === seq));
 };
 const client = async i => {
   const c = await signup(base(i));
@@ -188,7 +189,6 @@ async function pause() {
     });
     await sleep(2500);
     const reads = await Promise.all(users.map(async c => {
-      c.data.length = 0;
       const at = performance.now();
       await history(c, topic, before.last);
       c.note(topic, 'read', before.last);
@@ -329,6 +329,40 @@ async function mixed() {
   } finally { sql('DROP TRIGGER IF EXISTS mixed_delay'); }
 }
 
+async function errors() {
+  const c = await client(0), topic = await group(c, []), all = [];
+  const before = snapshot(topic), start = metrics('cluster');
+  const attempt = async (label, code) => {
+    const r = await send(message(c, topic));
+    all.push(r);
+    result[label] = [r.code, r.reason];
+    assert.equal(r.code, code);
+    if (code === 503) assert.equal(r.reason, 'rate_unavailable');
+  };
+  await attempt('initial', 202);
+  assert.equal(redis('SCRIPT', 'FLUSH'), 'OK');
+  await attempt('noscript', 202);
+  assert.equal(redis('SET', key(c), 'invalid', 'PX', '3000'), 'OK');
+  await attempt('malformed', 503);
+  redis('DEL', key(c));
+  await attempt('reset', 202);
+  const memory = redis('CONFIG', 'GET', 'maxmemory').split('\n')[1];
+  try {
+    assert.equal(redis('CONFIG', 'SET', 'maxmemory', '1'), 'OK');
+    await attempt('oom', 503);
+  } finally {
+    assert.equal(redis('CONFIG', 'SET', 'maxmemory', memory), 'OK');
+  }
+  await attempt('write_again', 202);
+  try {
+    assert.equal(redis('REPLICAOF', '127.0.0.1', '6595'), 'OK');
+    await attempt('readonly', 503);
+  } finally { assert.equal(redis('REPLICAOF', 'NO', 'ONE'), 'OK'); }
+  await attempt('primary', 202);
+  result.db = audit(before, all);
+  result.reconciliation = reconcile(start, all);
+}
+
 async function memory() {
   // Copy a real production key/value shape. Fixed length, decimal full time,
   // identical expiry index. Include hash table growth in the bulk delta.
@@ -455,7 +489,7 @@ async function browser() {
   }
 }
 
-const tests = {quota, pause, restart, mixed, browser, memory};
+const tests = {quota, pause, restart, mixed, browser, memory, errors};
 const which = process.argv[2];
 try {
   for (const n of nodes) assert.equal((await (await fetch(base(n)+'/build-id.txt')).text()).trim(), EXPECTED_BUILD);
