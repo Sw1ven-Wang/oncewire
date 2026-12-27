@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,13 +43,14 @@ func notificationHooks() notify.Hooks {
 }
 
 type observation struct {
-	Event  string `json:"event"`
-	Silent bool   `json:"silent"`
-	Self   bool   `json:"self"`
-	Legacy bool   `json:"legacy"`
-	Badge  *int   `json:"badge"`
-	At     int64  `json:"at"`
-	Result string `json:"result"`
+	Event      string `json:"event"`
+	Silent     bool   `json:"silent"`
+	Self       bool   `json:"self"`
+	Legacy     bool   `json:"legacy"`
+	Badge      *int   `json:"badge"`
+	At         int64  `json:"at"`
+	Result     string `json:"result"`
+	AcceptedAt int64  `json:"accepted_at,omitempty"`
 }
 
 func testNotificationSender() notify.Sender {
@@ -57,7 +59,11 @@ func testNotificationSender() notify.Sender {
 		return nil
 	}
 	legacy := os.Getenv("ONCEWIRE_NOTIFY_ROLE") != "worker"
-	client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 12}}
+	idle := 12
+	if !legacy {
+		idle = 64
+	}
+	client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: idle}}
 	return func(ctx context.Context, id string, p push.Payload, u t.Uid, _ t.DeviceDef, badge *int) push.Outcome {
 		body, _ := json.Marshal(observation{Event: id, Silent: p.Silent, Self: p.From == u.UserId(), Legacy: legacy, Badge: badge})
 		req, err := http.NewRequestWithContext(ctx, "POST", url+"/deliver", bytes.NewReader(body))
@@ -134,7 +140,8 @@ func startNotificationFixture() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		switch v := r.URL.Path[len("/mode/"):]; v {
-		case "accepted", "transient", "permanent", "disconnect", "slow":
+		case "accepted", "transient", "permanent", "disconnect", "slow",
+			"delay-20ms", "delay-60ms", "delay-120ms", "delay-240ms", "delay-500ms":
 			mode = v
 		case "clear":
 			rows = nil
@@ -158,6 +165,13 @@ func startNotificationFixture() bool {
 		mu.Lock()
 		o.At = time.Now().UnixMilli()
 		o.Result = mode
+		if delay, ok := strings.CutPrefix(mode, "delay-"); ok {
+			mu.Unlock()
+			wait, _ := time.ParseDuration(delay)
+			time.Sleep(wait)
+			o.AcceptedAt = time.Now().UnixMilli()
+			mu.Lock()
+		}
 		rows = append(rows, o)
 		mu.Unlock()
 		switch o.Result {

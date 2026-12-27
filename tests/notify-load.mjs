@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync, existsSync} from 'node:fs';
 import {Client, sql, until, sleep} from './lib/tn.mjs';
-import {base, box, mode, device, pair, send, acks, round, now, docker} from './lib/notifications.mjs';
+import {base, box, mode, device, pair, send, acks, round, now, docker, observations, latency} from './lib/notifications.mjs';
 
-const [which, rateArg, timeArg] = process.argv.slice(2);
+const [which, rateArg, timeArg, delayArg] = process.argv.slice(2);
 const rate = +rateArg,
   seconds = +timeArg,
   cohort = process.env.NOTIFY_COHORT;
@@ -221,5 +221,48 @@ async function load() {
   for (const p of pairs) p.a.close();
   console.log(JSON.stringify(out));
 }
+// Paused consumption builds the same 1200-message backlog for each limit.
+// Measure the receiver's first request through its last successful response.
+async function throughput() {
+  await setup();
+  const metrics = docker('exec', box('notify'), 'wget', '-qO-', 'http://127.0.0.1:6061/metrics');
+  const concurrency = +metrics.match(/^tinode_notify\{kind="send_concurrency"\} (\d+)$/m)[1];
+  if (process.env.ONCEWIRE_NOTIFY_CONCURRENCY) assert.equal(concurrency, +process.env.ONCEWIRE_NOTIFY_CONCURRENCY);
+  const out = {started: now(), pairs: pairs.length, rate, seconds, bytes: 200, concurrency, delay_ms: +delayArg};
+  const queued = which === 'queued';
+  const start = mark();
+  const response = 'delay-' + delayArg + 'ms';
+  mode(response);
+  if (queued) docker('pause', box('notify'));
+  const n = rate * seconds;
+  try {
+    const {requests, ...online} = await emit(n, rate);
+    out.ack_end = Date.now();
+    Object.assign(out, online);
+    assert.equal(requests.filter((r) => r.code === 202).length, n);
+    audit(start, out);
+    if (queued) {
+      await until(() => +sql(`SELECT COUNT(*) FROM notify_outbox WHERE msgid>${start} AND publishedat IS NOT NULL`) === n,
+        60000, 'published');
+    }
+  } finally {
+    if (queued) docker('unpause', box('notify'));
+  }
+  await until(() => +sql(`SELECT COUNT(*) FROM notify_tasks WHERE msgid>${start} AND state='accepted'`) === n,
+    90000, 'accounted');
+  const seen = observations().filter((r) => r.result === response);
+  out.unique = new Set(seen.map((r) => r.event)).size;
+  assert.equal(out.unique, n);
+  assert.equal(seen.length, n);
+  out.first_request = Math.min(...seen.map((r) => r.at));
+  out.last_response = Math.max(...seen.map((r) => r.accepted_at));
+  out.unaccepted_at_ack_end = seen.filter((r) => r.accepted_at > out.ack_end).length;
+  out.accepted_per_second = round((1000 * n) / (out.last_response - out.first_request));
+  out.service_ms = latency(seen.map((r) => r.accepted_at - r.at));
+  out.drained = now();
+  for (const p of pairs) p.a.close();
+  console.log(JSON.stringify(out));
+}
 if (which === 'seed') await seed();
+else if (which === 'queued' || which === 'live') await throughput();
 else await load();

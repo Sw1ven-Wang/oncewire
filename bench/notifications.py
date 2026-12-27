@@ -32,6 +32,11 @@ def experiments(opt):
                                 ('empty', 'on', 'off'), ('empty', 'off', 'on'))[n]:
                     if not opt.paired or version != 'empty':
                         yield version, rate, n + 1
+    elif opt.mode == 'throughput':
+        for limit in (8, 32, 48, 0):
+            for delay in ((20, 60, 120, 240, 500) if not limit else (120,)):
+                yield f'queued-{limit}-{delay}', 200, 1
+        yield 'live-0-120', 200, 1
     elif opt.mode == 'backlog':
         for case in ['seed', 'backlog', 'catchup']:
             yield case, 200, 1
@@ -106,7 +111,7 @@ def lock_sample(active):
 def main():
     os.chdir(Path(__file__).resolve().parents[1])
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('mode', nargs='?', default='quick', choices=['quick', 'perf', 'backlog', 'faults'])
+    cli.add_argument('mode', nargs='?', default='quick', choices=['quick', 'perf', 'backlog', 'faults', 'throughput'])
     cli.add_argument('--only', action='append', choices=FAULTS)
     cli.add_argument('--port', type=int, default=6530)
     cli.add_argument('--rate', type=int, action='append', help='仅 perf，按每秒消息数选择补测档位')
@@ -155,9 +160,16 @@ def main():
             run(*LAB, 'build')
             os.environ['SKIP_BUILD'] = '1'
             previous = None
+            last_limit = None
             for case, rate, n in selected:
                 capacity()
                 enabled = case != 'off' and not case.startswith('old-')
+                if opt.mode == 'throughput':
+                    scenario, limit, delay = case.split('-')
+                    os.environ['ONCEWIRE_NOTIFY_CONCURRENCY'] = '' if limit == '0' else limit
+                    if previous is not None and last_limit != limit:
+                        run(*LAB, 'compose', 'up', '-d', '--no-deps', 'notify')
+                    last_limit = limit
                 if enabled != previous or opt.mode == 'perf':
                     if previous is not None:
                         run(*LAB, 'compose', 'stop', 'gateway', *NODES)
@@ -175,6 +187,8 @@ def main():
                 cmd = ['node', 'tests/notify-cases.mjs', case]
                 if rate:
                     cmd = ['node', 'tests/notify-load.mjs', case, str(rate), '12']
+                if opt.mode == 'throughput':
+                    cmd = ['node', 'tests/notify-load.mjs', scenario, str(rate), '6', delay]
                 if case == 'seed':
                     run('docker', 'pause', box('kafka'))
                 if case == 'provider-long':
