@@ -116,6 +116,12 @@ func registerOldNotificationFixture() {
 }
 
 func startNotificationFixture() bool {
+	if os.Getenv("ONCEWIRE_NOTIFY_ROLE") == "inspect" {
+		if notify.Inspect() != nil {
+			os.Exit(2)
+		}
+		return true
+	}
 	if os.Getenv("ONCEWIRE_NOTIFY_ROLE") != "receiver" {
 		return false
 	}
