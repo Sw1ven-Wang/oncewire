@@ -80,7 +80,7 @@ func publishPrefix(rows []event, send func(event) error) ([]int64, error) {
 func (s *service) mark(ctx context.Context, l lease, ids []int64) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	q, args, err := sqlx.In("UPDATE notify_outbox SET publishedat=UTC_TIMESTAMP(3) WHERE msgid IN (?) AND publishedat IS NULL AND canceled=0 AND "+held, ids, l.key, l.token)
+	q, args, err := sqlx.In("UPDATE notify_outbox FORCE INDEX(PRIMARY) SET publishedat=UTC_TIMESTAMP(3) WHERE msgid IN (?) AND publishedat IS NULL AND canceled=0 AND "+held, ids, l.key, l.token)
 	if err != nil {
 		return err
 	}
@@ -237,8 +237,8 @@ func (s *service) sweep(ctx context.Context) error {
 	}
 	if len(ids) > 0 {
 		for _, stmt := range []string{
-			"UPDATE notify_tasks SET state='skipped',reason='expired',finishedat=UTC_TIMESTAMP(3) WHERE msgid IN (?) AND finishedat IS NULL",
-			"UPDATE notify_outbox o SET reason='expired',canceled=1,plannedat=COALESCE(plannedat,UTC_TIMESTAMP(3)),purgeat=" + purgeTime + " WHERE o.msgid IN (?)",
+			"UPDATE notify_tasks FORCE INDEX(PRIMARY) SET state='skipped',reason='expired',finishedat=UTC_TIMESTAMP(3) WHERE msgid IN (?) AND finishedat IS NULL",
+			"UPDATE notify_outbox o FORCE INDEX(PRIMARY) SET reason='expired',canceled=1,plannedat=COALESCE(plannedat,UTC_TIMESTAMP(3)),purgeat=" + purgeTime + " WHERE o.msgid IN (?)",
 		} {
 			q, args, _ := sqlx.In(stmt, ids)
 			if _, err = tx.ExecContext(ctx, q, args...); err != nil {
@@ -246,8 +246,17 @@ func (s *service) sweep(ctx context.Context) error {
 			}
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM notify_outbox WHERE purgeat<=UTC_TIMESTAMP(3) ORDER BY purgeat LIMIT 500"); err != nil {
+	// Select the oldest due rows using the expiry index, then delete only
+	// those primary keys. A single-table DELETE cannot take an index hint.
+	var purge []int64
+	if err = tx.SelectContext(ctx, &purge, "SELECT msgid FROM notify_outbox FORCE INDEX(expires) WHERE purgeat<=UTC_TIMESTAMP(3) ORDER BY purgeat LIMIT 500 FOR UPDATE SKIP LOCKED"); err != nil {
 		return err
+	}
+	if len(purge) > 0 {
+		q, args, _ := sqlx.In("DELETE o FROM notify_outbox o FORCE INDEX(PRIMARY) WHERE o.msgid IN (?)", purge)
+		if _, err = tx.ExecContext(ctx, q, args...); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err == nil {
 		s.count("expired", len(ids))

@@ -88,7 +88,7 @@ func (s *service) claim(ctx context.Context, state string, n int, owner string) 
 		pairs = append(pairs, "(?,?)")
 		args = append(args, r.MsgID, r.Device)
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE notify_tasks SET state='sending',due=UTC_TIMESTAMP(3)+INTERVAL 30 SECOND,owner=?,attempts=attempts+1
+	if _, err = tx.ExecContext(ctx, `UPDATE notify_tasks FORCE INDEX(PRIMARY) SET state='sending',due=UTC_TIMESTAMP(3)+INTERVAL 30 SECOND,owner=?,attempts=attempts+1
  WHERE (msgid,device) IN (`+strings.Join(pairs, ",")+")", args...); err != nil {
 		return nil, err
 	}
@@ -206,7 +206,7 @@ func (s *service) deliver(ctx context.Context, p *throttle, owner string, r task
 
 // Retain failed tasks for investigation even if other devices expire later.
 const purgeTime = `IF(
- EXISTS(SELECT 1 FROM notify_tasks q WHERE q.msgid=o.msgid AND q.state='failed'),
+ EXISTS(SELECT 1 FROM notify_tasks q FORCE INDEX(PRIMARY) WHERE q.msgid=o.msgid AND q.state='failed'),
  UTC_TIMESTAMP(3)+INTERVAL 1 DAY,UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE)`
 
 func (s *service) complete(ctx context.Context, owner string, rows []result) error {
@@ -222,7 +222,7 @@ func (s *service) complete(ctx context.Context, owner string, rows []result) err
 		ids = append(ids, r.MsgID)
 	}
 	// Lock parent rows first like the expiry sweep and overlapping workers.
-	q, args, _ := sqlx.In("SELECT msgid FROM notify_outbox WHERE msgid IN (?) ORDER BY msgid FOR UPDATE", ids)
+	q, args, _ := sqlx.In("SELECT msgid FROM notify_outbox FORCE INDEX(PRIMARY) WHERE msgid IN (?) ORDER BY msgid FOR UPDATE", ids)
 	var locked []int64
 	if err = tx.SelectContext(ctx, &locked, q, args...); err != nil {
 		return err
@@ -247,16 +247,16 @@ func (s *service) complete(ctx context.Context, owner string, rows []result) err
 			pairs = append(pairs, "(?,?)")
 			args = append(args, r.MsgID, r.Device)
 		}
-		res, err := tx.ExecContext(ctx, "UPDATE notify_tasks SET state=?,reason=?,finishedat="+finished+",due="+due+",owner='' WHERE owner=? AND state='sending' AND (msgid,device) IN ("+strings.Join(pairs, ",")+")", args...)
+		res, err := tx.ExecContext(ctx, "UPDATE notify_tasks FORCE INDEX(PRIMARY) SET state=?,reason=?,finishedat="+finished+",due="+due+",owner='' WHERE owner=? AND state='sending' AND (msgid,device) IN ("+strings.Join(pairs, ",")+")", args...)
 		if err != nil {
 			return err
 		}
 		n, _ := res.RowsAffected()
 		counts[set[0].state] += int(n)
 	}
-	q, args, _ = sqlx.In(`UPDATE notify_outbox o SET purgeat=`+purgeTime+`
+	q, args, _ = sqlx.In(`UPDATE notify_outbox o FORCE INDEX(PRIMARY) SET purgeat=`+purgeTime+`
  WHERE o.msgid IN (?) AND o.purgeat IS NULL
- AND NOT EXISTS(SELECT 1 FROM notify_tasks q WHERE q.msgid=o.msgid AND q.finishedat IS NULL)`, ids)
+ AND (SELECT 1 FROM notify_tasks q FORCE INDEX(PRIMARY) WHERE q.msgid=o.msgid AND q.finishedat IS NULL LIMIT 1) IS NULL`, ids)
 	if _, err = tx.ExecContext(ctx, q, args...); err != nil {
 		return err
 	}

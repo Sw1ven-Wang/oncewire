@@ -104,7 +104,7 @@ func (s *service) plan(ctx context.Context, records []*kgo.Record) error {
 	}
 	defer tx.Rollback()
 	q, args, _ := sqlx.In(`SELECT msgid,instance,seqid,sender,recipient,plannedat IS NOT NULL AS planned,
- expiresat<=UTC_TIMESTAMP(3) AS expired FROM notify_outbox WHERE msgid IN (?) ORDER BY msgid FOR UPDATE`, ids)
+ expiresat<=UTC_TIMESTAMP(3) AS expired FROM notify_outbox FORCE INDEX(PRIMARY) WHERE msgid IN (?) ORDER BY msgid FOR UPDATE`, ids)
 	var rows []candidate
 	if err = tx.SelectContext(ctx, &rows, q, args...); err != nil {
 		return err
@@ -194,7 +194,7 @@ func (s *service) plan(ctx context.Context, records []*kgo.Record) error {
 		bind = bind[3*n:]
 	}
 	for reason, list := range outcomes {
-		q, args, _ = sqlx.In(`UPDATE notify_outbox SET plannedat=UTC_TIMESTAMP(3),reason=?,purgeat=IF(?='',NULL,UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE) WHERE msgid IN (?)`, reason, reason, list)
+		q, args, _ = sqlx.In(`UPDATE notify_outbox FORCE INDEX(PRIMARY) SET plannedat=UTC_TIMESTAMP(3),reason=?,purgeat=IF(?='',NULL,UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE) WHERE msgid IN (?)`, reason, reason, list)
 		if _, err = tx.ExecContext(ctx, q, args...); err != nil {
 			return err
 		}
