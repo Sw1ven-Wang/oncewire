@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	ratePoolSize = 16
-	rateTimeout  = 50 * time.Millisecond
-	rateCooldown = 500 * time.Millisecond
-	rateKey      = "oncewire:pub:v1:"
+	ratePoolSize      = 16
+	rateTimeout       = 50 * time.Millisecond
+	rateFailureWindow = 200 * time.Millisecond
+	rateCooldown      = 500 * time.Millisecond
+	rateKey           = "oncewire:pub:v1:"
 )
 
 // As in pubLimiter, keep the instant the bucket will be full. Use exact
@@ -54,11 +55,12 @@ type redisLimiter struct {
 	// Bound waiting separately so timeouts here do not trip the circuit.
 	slots chan struct{}
 
-	mu       sync.Mutex
-	pool     *redis.Pool
-	failures int
-	next     time.Time
-	probing  bool
+	mu           sync.Mutex
+	pool         *redis.Pool
+	failures     int
+	firstFailure time.Time
+	next         time.Time
+	probing      bool
 }
 
 func newRedisLimiter(rate float64, burst int) (*redisLimiter, error) {
@@ -112,17 +114,24 @@ func (l *redisLimiter) finish(pool *redis.Pool, result rateFailure, now time.Tim
 	if l.pool != pool {
 		return
 	}
+	probe := l.probing
 	l.probing = false
 	if result == ratePoolWait {
 		return
 	}
 	if result == rateOK {
 		l.failures = 0
+		l.firstFailure = time.Time{}
 		l.next = time.Time{}
 		return
 	}
+	// Concurrent timeouts can all come from a single short pause. Require
+	// sustained failures before opening, but back off immediately on a failed probe.
+	if l.failures == 0 {
+		l.firstFailure = now
+	}
 	l.failures++
-	if l.failures >= 3 {
+	if probe || (l.failures >= 3 && now.Sub(l.firstFailure) >= rateFailureWindow) {
 		l.next = now.Add(rateCooldown)
 		l.pool = l.newPool()
 		// Close idle sockets and retire checked-out ones on return. Do not
