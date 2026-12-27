@@ -4,7 +4,9 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -14,11 +16,13 @@ import (
 	ms "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/tinode/chat/server/logs"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 func testService(t *testing.T) *service {
 	t.Helper()
+	logs.Init(io.Discard, "stdFlags")
 	dsn := os.Getenv("TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("TEST_MYSQL_DSN is unset")
@@ -162,5 +166,41 @@ func TestSamplerRebootAndExpiredLease(t *testing.T) {
 	}
 	if err := s.db.Get(&n, "SELECT COUNT(*) FROM notify_outbox WHERE canceled=1 AND reason='expired'"); err != nil || n != 1 {
 		t.Fatal("expiry", n, err)
+	}
+}
+
+func TestTaskAdmissionAndBadInput(t *testing.T) {
+	s := testService(t)
+	ctx := t.Context()
+	plan := func() error {
+		return s.plan(ctx, []*kgo.Record{
+			{Value: []byte("?")},
+			{Key: []byte("a"), Value: []byte(`{"instance":"a","id":1,"seq":2}`)},
+			{Key: []byte("a"), Value: []byte(`{"instance":"a","id":1,"seq":1}`)},
+		})
+	}
+	// A spent local budget or a stale sample must not commit a partial fanout.
+	if !s.tasks.take(taskWindow - 1) {
+		t.Fatal("no credit")
+	}
+	if err := plan(); !errors.Is(err, errBudget) {
+		t.Fatal("expected fresh sample", err)
+	}
+	s.tasks.replace(s.tasks.current.Load().epoch+1, taskWindow, -time.Second)
+	if err := plan(); !errors.Is(err, errBudget) {
+		t.Fatal("stale sample", err)
+	}
+	s.tasks.replace(s.tasks.current.Load().epoch+1, 1, time.Second)
+	s.taskSpace.Store(1)
+	if err := plan(); err != nil {
+		t.Fatal(err)
+	}
+	var reason string
+	if err := s.db.Get(&reason, "SELECT reason FROM notify_outbox WHERE plannedat IS NOT NULL AND purgeat IS NOT NULL"); err != nil || reason != "task_capacity" {
+		t.Fatal("capacity record", reason, err)
+	}
+	var n int
+	if err := s.db.Get(&n, "SELECT COUNT(*) FROM notify_tasks"); err != nil || n != 0 {
+		t.Fatal("partial plan", n, err)
 	}
 }
