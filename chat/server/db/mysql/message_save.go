@@ -69,9 +69,10 @@ func (a *adapter) MessageSaveTransactional(msg *t.Message, fids []string, readBy
 
 type messageWrite struct {
 	*t.MessageWrite
-	saved   t.Message // tentative ID and sequence, private to the attempt
-	userID  int64
-	skipped bool // a specific row caused rollback; retry only its peers
+	saved     t.Message // tentative ID and sequence, private to the attempt
+	userID    int64
+	skipped   bool // a specific row caused rollback; retry only its peers
+	committed bool // this key was already committed before this transaction
 }
 
 // MessageSaveBatch writes already authorized, numbered text from one group.
@@ -115,6 +116,7 @@ func (a *adapter) saveMessages(items []messageWrite, fids []string) {
 		for i := range items {
 			w := &items[i]
 			if !w.skipped {
+				w.committed = false
 				w.saved = *w.Message
 				w.Result, w.Err = t.MessageSaveResult{}, nil
 			}
@@ -159,7 +161,7 @@ func (a *adapter) saveMessages(items []messageWrite, fids []string) {
 
 func failWrites(items []messageWrite, err error) {
 	for i := range items {
-		if !items[i].skipped {
+		if !items[i].skipped && (!items[i].committed || errors.Is(err, t.ErrChatInstance)) {
 			items[i].Result, items[i].Err = t.MessageSaveResult{}, err
 		}
 	}
@@ -237,6 +239,7 @@ func (a *adapter) saveMessageAttempt(ctx context.Context, items []messageWrite, 
 		return t.ErrNotFound
 	}
 
+	committedThrough := seq
 	var last *t.Message
 	for i := range items {
 		w := &items[i]
@@ -257,6 +260,9 @@ func (a *adapter) saveMessageAttempt(ctx context.Context, items []messageWrite, 
 			}
 			return w.Err
 		}
+		// A record above the original watermark belongs to this attempt.
+		// A retry of an older record survives rollback of the new messages.
+		w.committed = w.Result.Duplicate && w.Result.Seq <= committedThrough
 		if !w.Result.Duplicate {
 			seq = w.saved.SeqId
 			last = &w.saved
@@ -420,7 +426,10 @@ func (a *adapter) verifyMessageWrites(items []messageWrite, commitErr error) {
 		if w.skipped {
 			continue
 		}
-		w.Result, w.Err = verifyWrittenMessage(ctx, tx, &w.saved, w.userID, w.Key, w.Result, commitErr)
+		result, err := verifyWrittenMessage(ctx, tx, &w.saved, w.userID, w.Key, w.Result, commitErr)
+		if !w.committed || err == nil || errors.Is(err, t.ErrMessageIDConflict) {
+			w.Result, w.Err = result, err
+		}
 	}
 }
 

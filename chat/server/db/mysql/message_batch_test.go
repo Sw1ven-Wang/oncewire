@@ -135,3 +135,46 @@ func TestGroupBatchLockTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBatchKeepCommittedDuplicateOnRollback(t *testing.T) {
+	a := messageDB(t)
+	const old = "batch-committed-01"
+	if _, err := saveTestMessage(a, old, "a"); err != nil {
+		t.Fatal(err)
+	}
+	a.db.MustExec("CREATE TRIGGER batch_timeout BEFORE INSERT ON messages FOR EACH ROW BEGIN IF NEW.seqid=3 THEN SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO=1205; END IF; END")
+	items := []types.MessageWrite{groupWrite(old, "a"), groupWrite("batch-new-001", "b"), groupWrite("batch-new-001", "b"), groupWrite("batch-new-002", "c")}
+	a.MessageSaveBatch(items)
+	if items[0].Err != nil || !items[0].Result.Duplicate || items[0].Result.Seq != 1 {
+		t.Fatal("lost a previously committed result", items[0].Err, items[0].Result)
+	}
+	for _, item := range items[1:] {
+		if item.Err == nil || item.Result.Seq != 0 {
+			t.Fatal("confirmed a rolled-back message")
+		}
+	}
+	checkMessageState(t, a, 1, 1, 0)
+}
+
+func TestGroupBatchVerificationTimeout(t *testing.T) {
+	a := messageDB(t)
+	tx := a.db.MustBegin()
+	defer tx.Rollback()
+	tx.MustExec("UPDATE topics SET seqid=1 WHERE name='grpRetry'")
+	a.sqlTimeout = 200 * time.Millisecond
+	items := make([]messageWrite, 16)
+	for i := range items {
+		w := groupWrite(fmt.Sprintf("batch-verify-%04d", i), "a")
+		items[i] = messageWrite{MessageWrite: &w, saved: *w.Message, userID: 1}
+	}
+	start := time.Now()
+	a.verifyMessageWrites(items, errors.New("commit interrupted"))
+	if d := time.Since(start); d < 150*time.Millisecond || d > time.Second {
+		t.Fatal("expected one verification timeout", d)
+	}
+	for i, r := range items {
+		if r.Err == nil || r.Result.Seq != 0 {
+			t.Fatal(i, r.Result, r.Err)
+		}
+	}
+}
