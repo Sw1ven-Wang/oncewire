@@ -26,6 +26,10 @@ async function scene(name, run) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 760 }, locale: 'zh-CN' }), p = await ctx.newPage(); p.setDefaultTimeout(10000);
   // gate(n)：放行返回 true；返回 'cut' 模拟断线；返回 Promise 则等待。
   const net = { puts: [], done: [], created: 0, deleted: 0, active: 0, peak: 0, gate: () => true };
+  // 页面真正发出分片的次数。代理层的 puts 会晚一点才记到暂停前已发出的请求。
+  await p.addInitScript(() => { window.sentChunks = 0; const { open, send } = XMLHttpRequest.prototype;
+    XMLHttpRequest.prototype.open = function (method, ...rest) { this.isPut = method === 'PUT'; return open.call(this, method, ...rest); };
+    XMLHttpRequest.prototype.send = function (body) { if (this.isPut) window.sentChunks++; return send.call(this, body); }; });
   await p.route('**/v0/file/chunked/**', async route => {
     const q = route.request(), method = q.method();
     if (method === 'POST' && q.url().endsWith('/chunked/')) net.created++;
@@ -52,7 +56,11 @@ await Promise.all([
     net.gate = async n => { if (n >= 2 && cuts < 3) { cuts++; return 'cut'; } if (n >= 4) await until(() => net.open, 30000, '放行'); return true; };
     await attach(f); await until(() => net.done.length >= 4, 30000, '前四片'); await state('uploading');
     ok(/正在上传 \d+%/.test(await card.innerText()), '显示中文状态和百分比'); if (shots) await p.screenshot({ path: join(shots, 'upload-progress.png') });
-    await p.click('[data-testid=transfer-pause]'); await state('paused'); const n = net.puts.length; net.open = true; await sleep(800); ok(net.puts.length === n, '暂停后不再发送新分片');
+    // 在点击的同一刻读数，之后一次都不能多。
+    const sent = () => p.evaluate(() => window.sentChunks);
+    const [n, routed] = [await p.evaluate(() => { document.querySelector('[data-testid=transfer-pause]').click(); return window.sentChunks; }), net.puts.length];
+    await state('paused'); net.open = true; await sleep(800); const after = await sent();
+    ok(n >= 4 && after === n && net.puts.length <= after, `暂停后不再发送新分片 发出 ${n} → ${after}，代理层 ${routed} → ${net.puts.length}`);
     await p.click('[data-testid=transfer-resume]'); const r = await received(f);
     ok(r.same && r.name, '断线、暂停后继续，收到的文件内容、名称和大小一致'); ok(r.one, '只发出一条附件消息'); ok(net.peak <= 3, '同时上传不超过 3 片 实测 ' + net.peak); ok(await card.count() === 0, '完成后上传卡片消失'); }),
   scene('刷新后续传', async ({ p, net, topic, me, open, attach, card, state, received }) => {

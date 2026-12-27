@@ -1,0 +1,10 @@
+# im-1f59a93  2026-12-26 23:39:45
+=== M1 Browser Acceptance | BASE=http://127.0.0.1:6290 BUILD=im-1f59a93 ===
+[PASS] B1_T01_login_group_p2p T01 三账号登录、改造版标识、建群与私聊 (7148ms) group=QA群-89048 build=im-1f59a93 3-user group+p2p verified
+[PASS] B2_T02_drop_ack_retry_single_bubble T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 (8774ms) cmid=bbdddfd8-1002-435f-88a9-b7ff1d1e8b73 seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
+[PASS] B3_r2_202_noseq_unconfirmed r2 无 params.seq 的 202 判为待确认，重试后单气泡 (152ms) 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
+[PASS] B4_refresh_recovery 刷新恢复：未送达草稿刷新后恢复并可重试送达 (2002ms) recoveredStatus=unconfirmed -> delivered alice=1 bob=1
+[PASS] B5_T05_logout_switch_account T05 退出换账号不见他人待发草稿 (4490ms) carolSeesAliceDraft=false leakedPubs=0 aliceSwitchBackRecovered=true
+[PASS] B6_offline_external_network 断外网仍可正常加载页面且无外部依赖 (986ms) externalRequests=0 pageErrors=0 loadedFonts=Material Icons,Roboto
+--- Browser Summary: PASS=6 FAIL=0 ---
+exit 0

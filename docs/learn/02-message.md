@@ -42,10 +42,10 @@ sequenceDiagram
 | 写入待发箱 | [`enqueue`](../../webapp/src/lib/outbox.js#L93) |
 | 发送并等待确认 | [`attempt`](../../webapp/src/lib/outbox.js#L478) |
 | 服务端收包 | [`readLoop`](../../chat/server/hdl_websock.go#L46) → [`dispatchRaw`](../../chat/server/session.go#L594) → [`publish`](../../chat/server/session.go#L853) |
-| 会话协程处理 | [`handlePubBroadcast`](../../chat/server/topic.go#L1555) → [`saveAndBroadcastMessage`](../../chat/server/topic.go#L1308) |
+| 会话协程处理 | [`handlePubBroadcast`](../../chat/server/topic.go#L1563) → [`saveAndBroadcastMessage`](../../chat/server/topic.go#L1316) |
 | 事务与去重 | [`saveMessageAttempt`](../../chat/server/db/mysql/message_save.go#L94) |
 | 事务提交点 | [提交](../../chat/server/db/mysql/message_save.go#L188 "err = tx.Commit()") |
-| 推送给在线的人 | [`broadcastToSessions`](../../chat/server/topic.go#L1778) |
+| 推送给在线的人 | [`broadcastToSessions`](../../chat/server/topic.go#L1786) |
 | 确认后移出待发箱 | [`remove`](../../webapp/src/lib/outbox.js#L416) |
 
 ## 确认丢失时
@@ -74,7 +74,7 @@ flowchart TD
 
 ## 离线的人怎样补齐
 
-Bob 离线时，消息只存在 MySQL。Bob 回来后，网页比较“自己连续知道到第几条”和“会话最新序号”，把中间缺的按页拉回来。见 [`fill`](../../webapp/src/lib/history-sync.js#L185)。
+Bob 离线时，消息只存在 MySQL。Bob 回来后，网页比较“自己连续知道到第几条”和“会话最新序号”，把中间缺的按页拉回来。见 [`fill`](../../webapp/src/lib/history-sync.js#L184)。
 
 实时推送也可能漏。收到第 42 条而第 41 条缺失时，网页会补拉第 41 条，不会假装已经连续。
 

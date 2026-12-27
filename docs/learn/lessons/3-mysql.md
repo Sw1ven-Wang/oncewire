@@ -8,7 +8,7 @@
 
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
-| [`publishHash`](../../../chat/server/topic.go#L1536) | 正文、消息头、附件 | 内容指纹，用来发现“同编号不同内容” |
+| [`publishHash`](../../../chat/server/topic.go#L1544) | 正文、消息头、附件 | 内容指纹，用来发现“同编号不同内容” |
 | [`MessageSaveTransactional`](../../../chat/server/db/mysql/message_save.go#L60) | 消息、编号 | 遇到死锁等临时错误时重试整个事务 |
 | [`saveMessageAttempt`](../../../chat/server/db/mysql/message_save.go#L94) | 同上 | 一次事务，返回序号和是否重复 |
 | [`duplicate`](../../../chat/server/db/mysql/message_save.go#L36) | 已有记录 | 内容相同返回原序号，不同则报冲突 |

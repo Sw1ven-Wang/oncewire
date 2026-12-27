@@ -9,7 +9,7 @@
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
 | [`nodeForTopic`](../../../chat/server/cluster.go#L1031) | 会话名 | 负责它的节点。每个节点算出的结果相同 |
-| [`routeToTopicMaster`](../../../chat/server/cluster.go#L1156) | 请求 | 转发给主节点 |
+| [`routeToTopicMaster`](../../../chat/server/cluster.go#L1225) | 请求 | 转发给主节点 |
 | [`TopicMaster`](../../../chat/server/cluster.go#L639) | 转来的请求 | 主节点上的入口，交给会话协程 |
 | [`TopicProxy`](../../../chat/server/cluster.go#L831) | 主节点的答复 | 送回客户端所连的节点 |
 | [`leaseHeld`](../../../chat/server/cluster_lease.go#L86) | 无 | 本节点此刻是否还有资格当主节点 |

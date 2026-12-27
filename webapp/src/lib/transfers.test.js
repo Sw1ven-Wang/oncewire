@@ -185,7 +185,8 @@ test('pause stops requests, continue sends the rest', async () => {
   const entry = t.add('grpA', file());
   while (!s.puts.length) await settle();
   t.pause(entry);
-  await settle();
+  // Requests sent before the pause may still reach the server.
+  while (s.active) await settle();
   const count = s.puts.length;
   await settle();
   expect(s.puts.length).toBe(count);
