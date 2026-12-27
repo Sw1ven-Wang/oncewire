@@ -2143,6 +2143,12 @@
     "missing": false,
     "obsolete": false
   },
+  "outbox_rate_unavailable": {
+    "translation": "Cannot check the sending limit. Will retry automatically.",
+    "defaultMessage": "Cannot check the sending limit. Will retry automatically.",
+    "missing": false,
+    "obsolete": false
+  },
   "outbox_overload": {
     "translation": "The server is busy, will be sent automatically",
     "defaultMessage": "The server is busy, will be sent automatically",

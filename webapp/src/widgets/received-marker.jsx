@@ -14,6 +14,7 @@ const labels = defineMessages({
   reupload: {id: 'outbox_reupload', defaultMessage: 'Attachment missing. Please upload it again.'},
   queued: {id: 'outbox_queued', defaultMessage: 'Waiting for earlier messages'},
   rate: {id: 'outbox_rate', defaultMessage: 'Sending too fast, will be sent automatically'},
+  rate_unavailable: {id: 'outbox_rate_unavailable', defaultMessage: 'Cannot check the sending limit. Will retry automatically.'},
   overload: {id: 'outbox_overload', defaultMessage: 'The server is busy, will be sent automatically'},
   discard: {id: 'outbox_discard', defaultMessage: 'Delete draft'},
   edited: {

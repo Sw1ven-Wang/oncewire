@@ -800,6 +800,9 @@
   "outbox_failed": {
     "defaultMessage": "Failed"
   },
+  "outbox_rate_unavailable": {
+    "defaultMessage": "Cannot check the sending limit. Will retry automatically."
+  },
   "outbox_overload": {
     "defaultMessage": "The server is busy, will be sent automatically"
   },

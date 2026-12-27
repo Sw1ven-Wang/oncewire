@@ -11,7 +11,7 @@ export const definiteFailure = CommError.isDefiniteFailure;
 
 // The server has refused to take the message for now. This attempt saved nothing.
 export const throttleReason = err => err.transport ? null : err.code === 429 ? 'rate' :
-  err.code === 503 && err.params?.what === 'overload' ? 'overload' : null;
+  err.code === 503 && ['overload', 'rate_unavailable'].includes(err.params?.what) ? err.params.what : null;
 // Give up waiting for a turn after this long and let the user decide.
 const THROTTLE_LIMIT = 120000;
 
