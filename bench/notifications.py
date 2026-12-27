@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """三节点私聊通知实验。每次使用新项目，结果逐项写入 .run。"""
 import argparse
+from collections import Counter
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from global_rate import LAB, NODES, box, capacity, measure, now, read, run
@@ -23,17 +26,81 @@ def experiments(opt):
     if opt.mode == 'perf':
         # Rotate both the configuration order and rate order.
         rates = opt.rate or (200, 600)
-        for n in range(4):
+        for n in range(opt.rounds):
             for rate in (rates if n % 2 == 0 else reversed(rates)):
                 for version in (('off', 'on', 'empty'), ('on', 'off', 'empty'),
                                 ('empty', 'on', 'off'), ('empty', 'off', 'on'))[n]:
-                    yield version, rate, n + 1
+                    if not opt.paired or version != 'empty':
+                        yield version, rate, n + 1
     elif opt.mode == 'backlog':
         for case in ['seed', 'backlog', 'catchup']:
             yield case, 200, 1
     else:
         for case in (opt.only or (['quick', 'correctness'] if opt.mode == 'quick' else FAULTS)):
             yield case, 0, 1
+
+
+def mysql():
+    return ['docker', 'exec', '-i', box('db'), 'bash', '-ec',
+            'MYSQL_PWD=$MYSQL_ROOT_PASSWORD exec mysql -uroot -BN --unbuffered performance_schema']
+
+
+# Classify on the server. Never export SQL text, keys, connection IDs or payloads.
+ROLE = """CASE
+ WHEN EXISTS(SELECT 1 FROM data_locks x WHERE x.THREAD_ID={t}.THREAD_ID AND
+ x.OBJECT_NAME IN ('topics','messages','msgdedup') AND x.LOCK_TYPE='TABLE') THEN 'chat'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%SET publishedat=%' THEN 'mark'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%FROM notify_outbox%FOR UPDATE%' AND
+ {t}.PROCESSLIST_INFO LIKE '%instance%' THEN 'plan'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%SET plannedat=%' OR {t}.PROCESSLIST_INFO LIKE '%INSERT INTO notify_tasks%' THEN 'plan'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%SET purgeat=%' OR {t}.PROCESSLIST_INFO LIKE '%finishedat=%' THEN 'complete'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%notify_tasks%SKIP LOCKED%' THEN 'claim'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%kvmeta%' THEN 'lease'
+ WHEN {t}.PROCESSLIST_INFO LIKE '%COMMIT%' THEN 'commit'
+ ELSE 'other' END"""
+SAMPLE = f"""SELECT w.REQUESTING_ENGINE_TRANSACTION_ID,w.BLOCKING_ENGINE_TRANSACTION_ID,
+ {ROLE.format(t='r')},{ROLE.format(t='b')},l.OBJECT_NAME,l.INDEX_NAME,l.LOCK_MODE
+ FROM data_lock_waits w STRAIGHT_JOIN data_locks l ON l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+ STRAIGHT_JOIN threads r ON r.THREAD_ID=w.REQUESTING_THREAD_ID
+ STRAIGHT_JOIN threads b ON b.THREAD_ID=w.BLOCKING_THREAD_ID; SELECT 'end';\n"""
+
+
+@contextmanager
+def lock_sample(active):
+    summary = {}
+    if not active:
+        yield summary
+        return
+    with subprocess.Popen(mysql(), text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+        seen = {}
+        stop = threading.Event()
+
+        def sample():
+            n = 0
+            while not stop.is_set():
+                p.stdin.write(SAMPLE)
+                p.stdin.flush()
+                for line in p.stdout:
+                    if line.strip() == 'end':
+                        break
+                    waiter, blocker, *details = line.strip().split('\\t')
+                    seen.setdefault((waiter, blocker), '/'.join(details))
+                else:
+                    return
+                n += 1
+                stop.wait(.002)
+            summary.update(samples=n, pairs=dict(Counter(seen.values())))
+
+        thread = threading.Thread(target=sample)
+        thread.start()
+        try:
+            yield summary
+        finally:
+            stop.set()
+            thread.join()
+            p.stdin.close()
+            if p.wait() or not summary:
+                raise RuntimeError('锁采样失败')
 
 
 def main():
@@ -43,7 +110,12 @@ def main():
     cli.add_argument('--only', action='append', choices=FAULTS)
     cli.add_argument('--port', type=int, default=6530)
     cli.add_argument('--rate', type=int, action='append', help='仅 perf，按每秒消息数选择补测档位')
+    cli.add_argument('--rounds', type=int, default=4, choices=range(1, 5))
+    cli.add_argument('--paired', action='store_true', help='仅比较开关两组，均有设备')
+    cli.add_argument('--locks', action='store_true', help='额外打开 performance_schema 采样锁等待')
     opt = cli.parse_args()
+    if (opt.locks or opt.paired or opt.rounds != 4) and opt.mode != 'perf':
+        cli.error('轮数、两组比较和锁采样仅用于 perf')
     if opt.rate and (opt.mode != 'perf' or any(r < 1 or r > 1000 for r in opt.rate)):
         cli.error('--rate 仅支持 perf，范围 1–1000')
     if opt.only and opt.mode != 'faults':
@@ -66,7 +138,7 @@ def main():
         if name.startswith('ONCEWIRE_NOTIFY_') or name in ('CONF', 'NOTIFY_CONF', 'INIT_FLAGS', 'SKIP_BUILD', 'RATE_REDIS'):
             del os.environ[name]
     os.environ.update(PROJECT=project, IMAGE=image, HTTP_PORT=str(opt.port), MSG_RATE='0',
-                      NOTIFY_KAFKA='1', NOTIFY_FIXTURE='1', GO_TAGS='mysql faultinject',
+                      NOTIFY_KAFKA='1', NOTIFY_FIXTURE='1', NOTIFY_LOCKS=str(int(opt.locks)), GO_TAGS='mysql faultinject',
                       BASE='http://127.0.0.1:' + str(opt.port), EXPECTED_BUILD=build)
     os.environ.update({f'PORT{i}': str(opt.port+i+1) for i in range(3)})
     Path('.run').mkdir(exist_ok=True)
@@ -91,6 +163,9 @@ def main():
                         run(*LAB, 'compose', 'stop', 'gateway', *NODES)
                     os.environ['ONCEWIRE_NOTIFY_MODE'] = 'kafka' if enabled else 'off'
                     run(*LAB, 'up')
+                    if opt.mode == 'perf' and previous is None:
+                        subprocess.run(mysql(), input="SET GLOBAL innodb_monitor_enable='module_trx';",
+                                       text=True, check=True)
                     settings = read('scripts/check-notify.sh').splitlines()
                     if len(settings) != 3 or any(f'enabled={int(enabled)}' not in x for x in settings):
                         raise RuntimeError('通知开关不一致')
@@ -105,7 +180,10 @@ def main():
                 if case == 'provider-long':
                     cmd = ['node', 'tests/notify-outage.mjs']
                 begin = now()
-                row = measure(cmd, SERVICES, work)
+                with lock_sample(opt.locks) as sample:
+                    row = measure(cmd, SERVICES, work, pressure=opt.mode == 'perf')
+                if sample:
+                    row['lock_sample'] = sample
                 row.update(build=build, case=case, round=n, settings=settings, limit=0,
                            command=shlex.join(['python3', '-B', 'bench/notifications.py', *sys.argv[1:]]),
                            client=shlex.join(cmd), launch=launched, begin=begin, stop=now())

@@ -18,6 +18,17 @@ const counters = () =>
       .split('\n')
       .map((x) => x.split('\t'))
   );
+// Count read-write commits including autocommit statements. Keep this
+// separate from SQL per ack, which covers only the steady-state interval.
+function windowCounters() {
+  const rows = sql(`SHOW GLOBAL STATUS WHERE Variable_name IN
+    ('Com_commit','Innodb_data_fsyncs','Innodb_row_lock_time','Innodb_row_lock_time_max','Innodb_row_lock_waits');
+    SELECT name,count FROM information_schema.innodb_metrics WHERE name='trx_rw_commits' AND status='enabled';
+    SELECT 'flush',@@innodb_flush_log_at_trx_commit`);
+  const c = Object.fromEntries(rows.split('\n').map((x) => x.split('\t')));
+  assert.ok(c.trx_rw_commits && c.flush === '1');
+  return c;
+}
 const mark = () => +sql('SELECT COALESCE(MAX(id),0) FROM messages');
 const later = (ms) => new Promise((r) => setTimeout(r, ms));
 const enabled = process.env.ONCEWIRE_NOTIFY_MODE !== 'off';
@@ -156,7 +167,9 @@ async function load() {
     out.resumed = Date.now();
     docker('unpause', box('kafka'));
   }
-  await emit(2 * rate, rate);
+  const whole = ['on', 'off', 'empty'].includes(which);
+  const first = whole && windowCounters();
+  const warm = await emit(2 * rate, rate);
   for (const p of pairs) p.requests = [];
   const start = mark();
   const pending = () =>
@@ -194,6 +207,16 @@ async function load() {
     out.settled = sql(
       `SELECT IFNULL(NULLIF(o.reason,''),q.state),COUNT(*) FROM notify_outbox o LEFT JOIN notify_tasks q USING(msgid) WHERE o.msgid>${start} GROUP BY 1`
     );
+  }
+  if (whole) {
+    const end = windowCounters();
+    out.window = {
+      warm: warm.codes,
+      confirmed: (warm.codes[202] || 0) + n,
+      ...Object.fromEntries(Object.entries(end).map(([k, v]) =>
+        [k, k === 'flush' || k.endsWith('_max') ? +v : v - first[k]])),
+    };
+    out.window.extra_commits_per_ack = round(out.window.trx_rw_commits / out.window.confirmed - 1);
   }
   for (const p of pairs) p.a.close();
   console.log(JSON.stringify(out));

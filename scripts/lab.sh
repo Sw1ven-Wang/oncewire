@@ -25,6 +25,9 @@ if [[ $MODE == cluster && ${NOTIFY_KAFKA:-0} == 1 ]]; then
   files+=(-f deploy/compose.notify.yml)
   if [[ ${NOTIFY_FIXTURE:-0} == 1 ]]; then
     files+=(-f deploy/compose.notify-test.yml)
+    if [[ ${NOTIFY_LOCKS:-0} == 1 ]]; then
+      files+=(-f deploy/compose.notify-locks.yml)
+    fi
   fi
 fi
 dc() { docker compose -p "${PROJECT:-tinode-lab-$MODE}" "${files[@]}" "$@"; }
