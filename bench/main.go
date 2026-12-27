@@ -7,6 +7,7 @@ package main
 
 import (
 	crand "crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
@@ -52,6 +53,7 @@ type client struct {
 	reading sync.Mutex
 	// 收到的消息编号及次数，仅 slow 与 storm 记录。
 	seqs map[int]int
+	last map[string]int // shared 场景逐连接、逐群检查序号
 }
 
 // room 是一个群。
@@ -70,6 +72,7 @@ type sample struct {
 	code  int
 	flood bool
 	seq   int
+	identity
 }
 
 var (
@@ -106,11 +109,7 @@ func (c *client) read() {
 		now := time.Now()
 		var msg struct {
 			Ctrl *ctrl
-			Data *struct {
-				Topic   string
-				Seq     int
-				Content json.RawMessage
-			}
+			Data *delivery
 		}
 		if json.Unmarshal(raw, &msg) != nil {
 			continue
@@ -137,6 +136,19 @@ func (c *client) read() {
 			var text string
 			json.Unmarshal(msg.Data.Content, &text)
 			head, _, _ := strings.Cut(text, "|")
+			if study != nil {
+				n, err := strconv.Atoi(head)
+				digest := sha256.Sum256([]byte(text))
+				lock.Lock()
+				if err != nil || n < 0 || n >= len(samples) {
+					study.unmatched++
+				} else {
+					s := samples[n]
+					s.checkDelivery(c, msg.Data, digest, now.Sub(started.Add(s.at)))
+				}
+				lock.Unlock()
+				continue
+			}
 			if n, err := strconv.Atoi(head); err == nil {
 				lock.Lock()
 				if n >= 0 && n < len(samples) {
@@ -221,9 +233,9 @@ func summary(v []time.Duration) quantiles {
 var (
 	nodes    = flag.String("url", "http://127.0.0.1:6060", "节点地址，逗号分隔，连接轮流分配")
 	key      = flag.String("key", apiKey, "API key")
-	scenario = flag.String("scenario", "hot", "hot | many | idle | storm")
+	scenario = flag.String("scenario", "hot", "hot | many | idle | storm | shared")
 	users    = flag.Int("users", 50, "在线连接数，每个连接一个账号")
-	size     = flag.Int("members", 5, "many 场景每群人数")
+	size     = flag.Int("members", 5, "many、shared 场景每群人数")
 	rate     = flag.Float64("rate", 20, "每秒发送的消息总数")
 	slow     = flag.Int("slow", 0, "hot 场景中停止读取的连接数")
 	flood    = flag.Float64("flood", 0, "一个账号额外的每秒发送数")
@@ -245,6 +257,10 @@ func main() {
 		check(fmt.Errorf("正文太短，不能容纳样本编号"))
 	}
 	run := strconv.FormatInt(time.Now().UnixNano()%1e9, 36)
+	if *scenario == "shared" {
+		study = loadCohort()
+		run = "hot"
+	}
 	all := make([]*client, *users)
 	connect := time.Now()
 	each(*users, 8, func(i int) error {
@@ -253,9 +269,18 @@ func main() {
 			return err
 		}
 		login := fmt.Sprintf("bn%s%d", run, i)
-		secret := base64.StdEncoding.EncodeToString([]byte(login + ":bench-" + run))
-		r, err := c.req("acc", map[string]any{"user": "new", "scheme": "basic", "secret": secret, "login": true,
-			"desc": map[string]any{"public": map[string]any{"fn": login}}})
+		password := "bench-" + run
+		if study != nil {
+			password = os.Getenv("BENCH_PASSWORD")
+		}
+		secret := base64.StdEncoding.EncodeToString([]byte(login + ":" + password))
+		var r ctrl
+		if study != nil && len(study.Users) != 0 {
+			r, err = c.req("login", map[string]any{"scheme": "basic", "secret": secret})
+		} else {
+			r, err = c.req("acc", map[string]any{"user": "new", "scheme": "basic", "secret": secret, "login": true,
+				"desc": map[string]any{"public": map[string]any{"fn": login}}})
+		}
 		if err != nil {
 			return err
 		}
@@ -266,6 +291,13 @@ func main() {
 		return c.must("sub", map[string]any{"topic": "me"})
 	})
 	defer func() {
+		if study != nil {
+			// 整组实验用同一批账号，最后由独立项目一起回收。
+			for _, c := range all {
+				c.ws.Close()
+			}
+			return
+		}
 		each(len(all), 8, func(i int) error {
 			if !all[i].gone.Load() {
 				all[i].req("del", map[string]any{"what": "user", "hard": true})
@@ -279,7 +311,9 @@ func main() {
 		per = *users
 	}
 	var rooms []*room
-	if *scenario != "idle" {
+	if study != nil {
+		rooms = study.subscribe(all)
+	} else if *scenario != "idle" {
 		for i := 0; i+per <= *users; i += per {
 			rooms = append(rooms, &room{members: all[i : i+per]})
 		}
@@ -335,7 +369,9 @@ func main() {
 				from = append(from, c)
 			}
 		}
-		rand.Shuffle(len(from), func(i, j int) { from[i], from[j] = from[j], from[i] })
+		if study == nil {
+			rand.Shuffle(len(from), func(i, j int) { from[i], from[j] = from[j], from[i] })
+		}
 		if *senders > 0 {
 			from = from[:min(*senders, len(from))]
 		}
@@ -343,14 +379,27 @@ func main() {
 		publish := func(c *client, s *sample) {
 			time.Sleep(time.Until(started.Add(s.at)))
 			lock.Lock()
-			s.expect(c.group)
 			i := len(samples)
+			g := c.group
+			if study != nil {
+				// 每轮轮换起始群，避免同一账号永远只发往一个群。
+				g = rooms[(i+i/len(from))%len(rooms)]
+			}
+			s.expect(g)
+			var pkt map[string]any
+			if study != nil {
+				pkt = publication(g.name, i, *bytes, false)
+				s.identify(c, pkt)
+			}
 			samples = append(samples, s)
 			lock.Unlock()
 			pending.Add(1)
 			go func() {
 				defer pending.Done()
-				ch := c.send("pub", publication(c.group.name, i, *bytes, *legacy))
+				if pkt == nil {
+					pkt = publication(g.name, i, *bytes, *legacy)
+				}
+				ch := c.send("pub", pkt)
 				select {
 				case r := <-ch:
 					seq, _ := r.Params["seq"].(float64)
@@ -426,7 +475,9 @@ func main() {
 		"disconnected": lost, "ack_ms": summary(acks),
 	}
 	deliveries.write(result)
-	if *db != "" && len(rooms) > 0 {
+	if study != nil {
+		study.report(result, accepted)
+	} else if *db != "" && len(rooms) > 0 {
 		verifyRows(result, rooms, accepted)
 	}
 	if recovery != nil {
@@ -472,6 +523,7 @@ type deliveryIssue struct {
 }
 type deliveryStats struct {
 	wanted, repeated, unexpected int
+	outOfOrder, wrongSeq         int
 	got                          []time.Duration
 	issues                       []deliveryIssue
 }
@@ -498,6 +550,12 @@ func (s *sample) receive(c *client, topic string, d time.Duration) {
 	s.targets[c] = r
 }
 func (ds *deliveryStats) add(index int, s *sample) {
+	ds.outOfOrder += s.outOfOrder
+	for _, seq := range s.sequences {
+		if seq != s.seq {
+			ds.wrongSeq++
+		}
+	}
 	ds.unexpected += s.unexpected
 	for c, r := range s.targets {
 		ds.wanted++
@@ -511,6 +569,9 @@ func (ds *deliveryStats) add(index int, s *sample) {
 	}
 }
 func (ds *deliveryStats) write(result map[string]any) {
+	if study != nil {
+		result["out_of_order"], result["wrong_seq"] = ds.outOfOrder, ds.wrongSeq
+	}
 	result["deliveries_wanted"], result["deliveries"] = ds.wanted, len(ds.got)
 	result["delivered_per_s"] = float64(len(ds.got)) / length.Seconds()
 	result["missing"], result["repeated"], result["unexpected"] = ds.wanted-len(ds.got), ds.repeated, ds.unexpected
