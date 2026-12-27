@@ -3,19 +3,20 @@ package main
 import (
 	"errors"
 	"math/rand/v2"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/tinode/chat/server/logs"
+	"github.com/tinode/chat/server/publishstats"
 	"github.com/tinode/chat/server/store/types"
 )
 
 // limitsConfig protects a node from too much work. A missing value means the
 // default, zero disables the limit.
 type limitsConfig struct {
-	// Messages per second which one account may publish through this node in the
-	// long run, and at once after a pause.
+	// Per account, on this node or shared across nodes in Redis mode.
 	UserMsgRate  *float64 `json:"user_msg_rate"`
 	UserMsgBurst *int     `json:"user_msg_burst"`
 	// The node starts to refuse work when more messages are being written to the
@@ -48,13 +49,67 @@ func limitsInit(config *limitsConfig) error {
 	if rate < 0 || burst < 0 || inflight < 0 || latency < 0 {
 		return errors.New("limits must not be negative")
 	}
-	globals.pubLimit = newPubLimiter(rate, burst)
+	mode := os.Getenv("ONCEWIRE_RATE_MODE")
+	if mode == "" {
+		mode = "local"
+	}
+	if mode != "local" && mode != "redis" {
+		return errors.New("ONCEWIRE_RATE_MODE must be local or redis")
+	}
+	var local *pubLimiter
+	var shared *redisLimiter
+	if rate > 0 && burst > 0 {
+		if mode == "redis" {
+			var err error
+			if shared, err = newRedisLimiter(rate, burst); err != nil {
+				return err
+			}
+		} else {
+			local = newPubLimiter(rate, burst)
+		}
+	}
+	globals.pubLimit, globals.pubRedis = local, shared
+	metrics.rate.Set(rate)
+	metrics.burst.Set(float64(burst))
+	metrics.rateRedis.Set(0)
+	if mode == "redis" {
+		metrics.rateRedis.Set(1)
+	}
 	globals.overload = newOverloadGuard(inflight, time.Duration(latency)*time.Millisecond)
 	go globals.pubLimit.run()
 	go globals.overload.run()
-	logs.Info.Printf("limits: user_msg_rate=%v user_msg_burst=%d max_inflight_saves=%d save_latency_high_ms=%d",
-		rate, burst, inflight, latency)
+	logs.Info.Printf("limits: mode=%s user_msg_rate=%v user_msg_burst=%d max_inflight_saves=%d save_latency_high_ms=%d",
+		mode, rate, burst, inflight, latency)
 	return nil
+}
+
+// Check the authenticated sender (including root acting on another user's
+// behalf) once at the entrance, before forwarding or taking any queue space.
+func (msg *ClientComMessage) admitAccount() bool {
+	uid := types.ParseUserId(msg.AsUser)
+	var wait time.Duration
+	if l := globals.pubRedis; l != nil {
+		var at int64
+		var failure rateFailure
+		wait, at, failure = l.take(uid)
+		if failure != rateOK {
+			metrics.rateFailures[failure].Inc()
+			reply := ErrServiceUnavailableReply(msg, types.TimeNow())
+			reply.Ctrl.Params = retryParams("rate_unavailable", time.Duration(1000+rand.IntN(2001))*time.Millisecond)
+			msg.replyWithCause(reply, publishstats.RateUnavailable)
+			return false
+		}
+		msg.Origin.trace("rate", "redis_us", at, "wait_us", wait.Microseconds())
+	} else {
+		wait = globals.pubLimit.take(uid, time.Now())
+	}
+	if wait > 0 {
+		metrics.throttled[throttledRate].Inc()
+		msg.reply(ErrTooManyRequestsReply(msg, types.TimeNow(), wait))
+		return false
+	}
+	metrics.rateAdmitted.Inc()
+	return true
 }
 
 const (

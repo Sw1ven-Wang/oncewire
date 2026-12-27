@@ -31,6 +31,19 @@ const (
 var endReasons = []string{endClient: "client", endTimeout: "timeout", endSlow: "slow", endExpired: "expired",
 	endEvicted: "evicted", endShutdown: "shutdown"}
 
+type rateFailure int
+
+const rateOK rateFailure = -1
+
+const (
+	ratePoolWait rateFailure = iota
+	rateTimedOut
+	rateBackend
+	rateCircuit
+)
+
+var rateReasons = []string{ratePoolWait: "pool_wait", rateTimedOut: "timeout", rateBackend: "backend", rateCircuit: "circuit"}
+
 // throttledKind tells what was refused.
 type throttledKind int
 
@@ -60,13 +73,17 @@ var saveResults = []string{saveOK: "success", saveFailed: "failure", saveRejecte
 type serverMetrics struct {
 	registry *prometheus.Registry
 
-	saved      []prometheus.Counter
-	slow       []prometheus.Counter
-	closed     []prometheus.Counter
-	throttled  []prometheus.Counter
-	duplicates prometheus.Counter
-	deliveries prometheus.Counter
-	forwards   prometheus.Counter
+	saved                     []prometheus.Counter
+	slow                      []prometheus.Counter
+	closed                    []prometheus.Counter
+	throttled                 []prometheus.Counter
+	duplicates                prometheus.Counter
+	deliveries                prometheus.Counter
+	forwards                  prometheus.Counter
+	rateAdmitted, pubEnqueued prometheus.Counter
+	rateFailures              []prometheus.Counter
+	rateRedisSeconds          prometheus.Histogram
+	rate, burst, rateRedis    prometheus.Gauge
 
 	ackSeconds     prometheus.Histogram
 	saveSeconds    prometheus.Histogram
@@ -106,6 +123,17 @@ func newMetrics() *serverMetrics {
 	m.duplicates = counter("publish_duplicates_total", "Repeated messages which had already been saved.")
 	m.deliveries = counter("broadcast_deliveries_total", "Copies of messages queued for clients of this node.")
 	m.forwards = counter("cluster_forwards_total", "Client requests forwarded to the node which hosts the topic.")
+	m.rateAdmitted = counter("rate_admitted_total", "Publishes admitted before entering the topic or forwarding queue.")
+	m.pubEnqueued = counter("publish_enqueued_total", "Publishes put on the first queue at the connected node.")
+	m.rateFailures = labeled("rate_unavailable_total", "Publishes refused because account quota could not be checked.", "reason", rateReasons)
+	m.rateRedisSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name: "tinode_rate_redis_seconds", Help: "Redis quota check including dial and authentication, excluding pool wait.",
+		Buckets: []float64{.00005, .0001, .00015, .0002, .00025, .0003, .0004, .0005, .00075, .001, .0015, .002, .003, .004, .005, .0075, .01, .015, .02, .03, .04, .05, .075, .1},
+	})
+	m.rate = prometheus.NewGauge(prometheus.GaugeOpts{Name: "tinode_rate_per_second", Help: "Configured account publish rate."})
+	m.burst = prometheus.NewGauge(prometheus.GaugeOpts{Name: "tinode_rate_burst", Help: "Configured account publish burst."})
+	m.rateRedis = prometheus.NewGauge(prometheus.GaugeOpts{Name: "tinode_rate_redis", Help: "Redis mode configured (1) or local mode (0)."})
+	m.registry.MustRegister(m.rateRedisSeconds, m.rate, m.burst, m.rateRedis)
 	m.ackSeconds = histogram("publish_ack_seconds", "Time from receiving a message to writing its confirmation to the client.")
 	m.saveSeconds = histogram("message_save_seconds", "Time per database save, including retries.")
 	m.saveBatchSize = prometheus.NewHistogram(prometheus.HistogramOpts{

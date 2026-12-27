@@ -17,10 +17,12 @@ const (
 	Other Cause = iota
 	QueueFull
 	Overload
+	RateUnavailable
+	causeCount
 )
 
 type Metrics struct {
-	Unavailable                      [3]prometheus.Counter
+	Unavailable                      [causeCount]prometheus.Counter
 	Queue, Service, Broadcast        prometheus.Observer
 	Conn, Begin, Lock, Write, Commit prometheus.Observer
 }
@@ -37,10 +39,11 @@ func New(reg prometheus.Registerer) *Metrics {
 	reg.MustRegister(rejected, stages)
 	stage := stages.WithLabelValues
 	return &Metrics{
-		Unavailable: [3]prometheus.Counter{
-			Other:     rejected.WithLabelValues("other"),
-			QueueFull: rejected.WithLabelValues("queue_full"),
-			Overload:  rejected.WithLabelValues("overload"),
+		Unavailable: [causeCount]prometheus.Counter{
+			Other:           rejected.WithLabelValues("other"),
+			QueueFull:       rejected.WithLabelValues("queue_full"),
+			Overload:        rejected.WithLabelValues("overload"),
+			RateUnavailable: rejected.WithLabelValues("rate_unavailable"),
 		},
 		Queue: stage("topic_queue"), Service: stage("service"), Broadcast: stage("broadcast"),
 		Conn: stage("db_conn"), Begin: stage("db_begin"), Lock: stage("db_lock"),

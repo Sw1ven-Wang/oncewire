@@ -119,8 +119,14 @@ func TestPubLimiterConcurrent(t *testing.T) {
 }
 
 func limited(t *testing.T, limiter *pubLimiter, guard *overloadGuard) {
-	oldLimit, oldGuard := globals.pubLimit, globals.overload
-	t.Cleanup(func() { globals.pubLimit, globals.overload = oldLimit, oldGuard })
+	oldLimit, oldGuard, oldRedis := globals.pubLimit, globals.overload, globals.pubRedis
+	t.Cleanup(func() {
+		if globals.pubRedis != nil && globals.pubRedis != oldRedis {
+			globals.pubRedis.close()
+		}
+		globals.pubLimit, globals.overload, globals.pubRedis = oldLimit, oldGuard, oldRedis
+	})
+	globals.pubRedis = nil
 	globals.pubLimit, globals.overload = limiter, guard
 }
 

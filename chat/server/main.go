@@ -150,6 +150,7 @@ var globals struct {
 	plugins []Plugin
 	// Limits of new work, nil if disabled.
 	pubLimit    *pubLimiter
+	pubRedis    *redisLimiter
 	overload    *overloadGuard
 	groupWriter batchWriter
 	// Runtime statistics communication channel.
@@ -742,6 +743,9 @@ func main() {
 
 	if err = limitsInit(config.Limits); err != nil {
 		logs.Err.Fatal("Invalid limits: ", err)
+	}
+	if globals.pubRedis != nil {
+		defer globals.pubRedis.close()
 	}
 	if config.TracePublish < 0 || config.TracePublish > 1 {
 		logs.Err.Fatal("trace_publish must be between 0 and 1")

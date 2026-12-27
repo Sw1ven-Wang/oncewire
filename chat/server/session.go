@@ -902,11 +902,7 @@ func (s *Session) publish(msg *ClientComMessage) {
 		return
 	}
 
-	// The limit applies at the node the client is connected to, before the message
-	// takes any place in the queues of topics and of the cluster.
-	if wait := globals.pubLimit.take(types.ParseUserId(msg.AsUser), time.Now()); wait > 0 {
-		metrics.throttled[throttledRate].Inc()
-		msg.reply(ErrTooManyRequestsReply(msg, types.TimeNow(), wait))
+	if !msg.admitAccount() {
 		return
 	}
 
@@ -915,6 +911,7 @@ func (s *Session) publish(msg *ClientComMessage) {
 		msg.startTopicWait()
 		select {
 		case sub.broadcast <- msg:
+			metrics.pubEnqueued.Inc()
 		default:
 			// Reply with a 503 to the user.
 			msg.replyQueueFull(msg.Timestamp)
@@ -924,6 +921,7 @@ func (s *Session) publish(msg *ClientComMessage) {
 		// Publishing to "sys" topic requires no subscription.
 		select {
 		case globals.hub.routeCli <- msg:
+			metrics.pubEnqueued.Inc()
 		default:
 			// Reply with a 503 to the user.
 			msg.reply(ErrServiceUnavailableReply(msg, msg.Timestamp))
