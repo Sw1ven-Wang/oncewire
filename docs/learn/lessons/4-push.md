@@ -8,10 +8,11 @@
 
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
-| [`saveAndBroadcastMessage`](../../../chat/server/topic.go#L1320) | 已通过权限检查的消息 | 保存、答复发送者、触发推送 |
-| [`recoverBroadcasts`](../../../chat/server/topic.go#L1499) | 目标序号 | 补推“已保存却没推送”的消息，保证先后顺序 |
-| [`announceMessage`](../../../chat/server/topic.go#L1547) | 一条消息 | 推给在线的人，通知其余成员 |
-| [`broadcastToSessions`](../../../chat/server/topic.go#L1812) | 一条消息 | 逐个检查读取权限，放入发送队列 |
+| [`saveAndBroadcastMessage`](../../../chat/server/topic.go#L1350) | 已通过权限检查的消息 | 保存单条消息，交给 `finishMessage` 结算 |
+| [`finishMessage`](../../../chat/server/topic.go#L1410) | 一条消息的保存结果 | 答复发送者，触发推送。批量提交时按顺序逐条调用 |
+| [`recoverBroadcasts`](../../../chat/server/topic.go#L1516) | 目标序号 | 补推“已保存却没推送”的消息，保证先后顺序 |
+| [`announceMessage`](../../../chat/server/topic.go#L1564) | 一条消息 | 推给在线的人，通知其余成员 |
+| [`broadcastToSessions`](../../../chat/server/topic.go#L1830) | 一条消息 | 逐个检查读取权限，放入发送队列 |
 
 **要点**：顺序是“先保存，再确认，后推送”。反过来的话，对方看到了消息，服务器却可能在保存前退出，消息就凭空消失。
 

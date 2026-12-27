@@ -9,7 +9,7 @@
 | 能力 | 上游已有，直接复用 | 本项目的改动 | 证据 |
 | --- | --- | --- | --- |
 | 私聊删除与重开 | 沿用双方固定的私聊名 | 每段有独立标识。MySQL 在同一事务锁话题后核对标识，再保存消息或恢复订阅。整段删除后主节点停用旧副本，网页重置历史和已读，保留草稿 | `tests/cluster_delete.mjs`、`tests/chat-instance.mjs`、`TestRestoreAfterParentDeleted` |
-| 发送与重试 | WebSocket 协议、权限检查、会话序号 | **新增**业务编号、数据库去重表、单事务写入；网页手动与自动重试按会话排队，明确失败或耗尽次数后允许后续消息继续 | T02–T05，[`saveMessageAttempt`](../chat/server/db/mysql/message_save.go#L98)、[`Outbox`](../webapp/src/lib/outbox.js#L73) |
+| 发送与重试 | WebSocket 协议、权限检查、会话序号 | **新增**业务编号、数据库去重表、单事务写入；网页手动与自动重试按会话排队，明确失败或耗尽次数后允许后续消息继续 | T02–T05，[`saveMessageAttempt`](../chat/server/db/mysql/message_save.go#L175)、[`Outbox`](../webapp/src/lib/outbox.js#L73) |
 | 状态提示 | 发送中、已收到、已读 | **新增**待确认、明确失败、发送太快、服务器繁忙，并配重试按钮 | T02、T12 |
 | 离线补拉 | 按序号查询历史与缺口 | **修复**补拉与实时消息交叉时的遗漏；删除编辑后回退到保留版本。MySQL 按完整删除编号分页，连续同步位置与已读位置分开保存 | T06，[`HistorySync`](../webapp/src/lib/history-sync.js#L240) |
 | 多端已读 | `note read` 协议 | **修复**位置回退、后台标签页误清未读；未读数不再包含自己的消息 | T07 |
@@ -19,7 +19,7 @@
 | 大批历史 | 逐条放入发送队列 | **修复**多人同时补拉可耗尽内存；历史回复按批发送并限制总字节 | `tests/cluster_history_memory.mjs` |
 | 集群 | 会话归属、代理转发、选主 | **修复**私聊删除或代理首次加入被拒后空话题未回收、主节点卡住或断网后出现两个主节点、重启后沿用失效连接、应答丢失；**新增**租约 | T11，`tests/cluster_partition.mjs`，[`leaseHeld`](../chat/server/cluster_lease.go#L86) |
 | 限流与过载 | 无 | **新增**按账号限速、按写库耗时与并发逐步收紧和放开 | T12，[`limitsConfig`](../chat/server/limits.go#L16) |
-| 热门群 | 单群依次处理发送 | **新增**可选的排队、写库、广播分段计时和 503 分支计数，按相同接收人数对照单群和多群 | [热门群报告](../reports/hot-group.md) |
+| 热门群 | 单群依次处理发送 | **新增**发送分段计时和 503 分支计数。MySQL 可把已排队的同群文字合成一次事务，逐条查重、确认和广播，默认逐条提交 | [热门群报告](../reports/hot-group.md) |
 | 监控 | expvar 统计 | **新增** Prometheus 指标、Grafana 面板、不含正文与账号的发送追踪；关闭公网端口上的 `/debug/vars` | [部署说明](../deploy/README.md) |
 | 文件上传 | 小文件整体上传、下载、无引用回收 | **新增**大于 4 MiB 的文件分片上传、续传、完整性校验、过期清理 | T13，[`Transfers`](../webapp/src/lib/transfers.js#L70) |
 | 数据库升级 | 版本号与升级框架 | **新增** 116→117（去重表）、117→118（上传会话）；SQL 和上传卷停机配套备份、校验、恢复及空卷演练 | T14，`tests/m6-upgrade.sh` |
