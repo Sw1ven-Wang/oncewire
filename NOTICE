@@ -1,0 +1,16 @@
+Oncewire
+Copyright 2026 Sw1ven-Wang
+
+Oncewire is a modified version of Tinode v0.25.5 (Copyright Tinode LLC and contributors),
+https://github.com/tinode. It has been changed since 2026-12-26. It is not made or endorsed by Tinode.
+
+  chat/                      from github.com/tinode/chat       GNU GPL 3.0       chat/LICENSE
+  webapp/                    from github.com/tinode/webapp     Apache License 2.0  webapp/LICENSE
+  webapp/vendor/tinode-js/   from github.com/tinode/tinode-js  Apache License 2.0  webapp/vendor/tinode-js/LICENSE
+
+Some directories inside chat/ carry their own LICENSE file (Apache 2.0), which applies to them.
+Everything else in this repository, and the work as a whole, is licensed under the GNU GPL 3.0, see LICENSE.
+
+The exact upstream commits are listed in UPSTREAM.md. The Git tag `upstream-baseline` holds the
+unmodified sources; `git diff upstream-baseline -- chat webapp` shows every change.
+A summary of the changes is in docs/changes.md.

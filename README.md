@@ -1,8 +1,22 @@
-# 团队聊天（基于 Tinode v0.25.5）
+# Oncewire
 
-可自行部署的中文网页聊天工具：私聊、群聊、历史记录、文件续传、多设备同步。后端 Go，前端 React，数据库 MySQL。重点解决网络不稳时的三个问题：**重试不会重复发送、断线后能补齐、文件不用从头传**。
+**可自行部署的中文网页聊天工具。网络再差，一条消息也只送达一次。**
 
-不需要付费接口或外网账号。所有端口只在本机开放。
+*A self-hosted team chat for unreliable networks: retries never duplicate a message, reconnects fill every gap, uploads resume where they stopped. Go + React + MySQL, single node or a three-node cluster. Based on [Tinode](https://github.com/tinode) v0.25.5. The interface is available in English; the documentation is in Chinese.*
+
+![群聊界面](docs/learn/img/group.png)
+
+- **重试不会重复发送**：确认丢了可以放心重试，双方都只看到一条。
+- **断线后能补齐**：离线期间的消息、删除和已读状态，重连后逐条补上。
+- **文件不用从头传**：断网、暂停或刷新后，只补传缺少的部分。
+- **节点停掉也不丢消息**：三节点集群下重启、强杀、断开链路，已确认的消息不丢不重。
+
+不需要付费接口或外网账号，所有端口默认只在本机开放。测试方法和数据见 [验收报告](reports/acceptance.md) 与 [性能报告](reports/performance.md)。
+
+```bash
+git clone https://github.com/Sw1ven-Wang/oncewire.git && cd oncewire
+scripts/lab.sh mod up      # Windows：双击 启动.cmd
+```
 
 ## 10 分钟体验
 
@@ -44,7 +58,7 @@
 - `api_key_salt`：换掉后还要用上游的 `keygen` 工具生成新的网页 API key。
 - `store_config.uid_key`：只能在第一次启动之前换。已有数据后更换，所有账号编号都会错乱。
 
-另外还需要 HTTPS，并删除演示账号。
+另外还需要 HTTPS，并删除演示账号。离线推送默认关闭；要启用，先把 `webapp/firebase-init.js` 里的上游示例换成自己的 Firebase 配置。
 
 ## 目录
 
@@ -55,7 +69,6 @@
 | [`reports/performance.md`](reports/performance.md) | 压测环境、改前改后数据、瓶颈 |
 | [`docs/changes.md`](docs/changes.md) | 上游已有什么、本项目改了什么、保留了哪些限制 |
 | [`deploy/README.md`](deploy/README.md) | 集群升级、限流参数、监控面板、追踪 |
-| [`PROGRESS.md`](PROGRESS.md) | 开发进度与未完成项 |
 | `chat/`、`webapp/` | 服务端与网页端的完整源码。通信库的改动在 `webapp/vendor/tinode-js/` |
 | `tests/`、`bench/` | 可重跑的验收脚本与压测程序 |
 | `scripts/`、`deploy/` | 启动脚本、Compose、数据库与监控配置 |
@@ -84,4 +97,12 @@ go -C chat test -p 1 -race -tags mysql ./server
 
 ## 来源与许可证
 
-服务端 [tinode/chat](https://github.com/tinode/chat/tree/v0.25.5) 使用 GPL-3.0，网页端 [tinode/webapp](https://github.com/tinode/webapp/tree/v0.25.5) 与通信库 [tinode-js](https://github.com/tinode/tinode-js/tree/v0.25.5) 使用 Apache-2.0。许可文件保留在各自目录，来源提交号见 [UPSTREAM.md](UPSTREAM.md)。
+Oncewire 是 Tinode v0.25.5 的修改版，与 Tinode 官方无关。整体以 [GPL-3.0](LICENSE) 发布。
+
+| 部分 | 来源 | 许可证 |
+| --- | --- | --- |
+| `chat/` | [tinode/chat](https://github.com/tinode/chat/tree/v0.25.5) | GPL-3.0 |
+| `webapp/` | [tinode/webapp](https://github.com/tinode/webapp/tree/v0.25.5) | Apache-2.0 |
+| `webapp/vendor/tinode-js/` | [tinode/tinode-js](https://github.com/tinode/tinode-js/tree/v0.25.5) | Apache-2.0 |
+
+详见 [NOTICE](NOTICE) 和 [UPSTREAM.md](UPSTREAM.md)。改了什么见 [改动说明](docs/changes.md)。
