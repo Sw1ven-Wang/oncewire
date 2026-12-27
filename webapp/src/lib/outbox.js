@@ -587,7 +587,8 @@ export default class Outbox {
       await update(row, current => {
         if (current.attempts !== row.attempts) return false;
         // Does not count as an attempt: the outcome is known.
-        current.attempts = row.attempts = waiting ? Math.max(0, row.attempts - 1) : this.retries + 1;
+        current.attempts = row.attempts = waiting ?
+          Math.min(this.retries, Math.max(0, row.attempts - 1)) : this.retries + 1;
         current.throttled = row.throttled = waiting ? since : 0;
         current.waited = row.waited = !waiting;
         current.reason = row.reason = reason;

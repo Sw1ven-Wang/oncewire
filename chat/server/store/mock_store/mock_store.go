@@ -813,6 +813,21 @@ func (m *MockTopicsPersistenceInterface) Delete(topic string, isChan, hard bool)
 	return ret0
 }
 
+// DeleteUnused mocks base method.
+func (m *MockTopicsPersistenceInterface) DeleteUnused(topic string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteUnused", topic)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteUnused indicates an expected call of DeleteUnused.
+func (mr *MockTopicsPersistenceInterfaceMockRecorder) DeleteUnused(topic interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUnused", reflect.TypeOf((*MockTopicsPersistenceInterface)(nil).DeleteUnused), topic)
+}
+
 // Delete indicates an expected call of Delete.
 func (mr *MockTopicsPersistenceInterfaceMockRecorder) Delete(topic, isChan, hard interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()

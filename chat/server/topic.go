@@ -133,6 +133,8 @@ type Topic struct {
 	userStatus chan *userStatusReq
 	// User account deletion requests. Unbuffered to synchronize with the topic loop.
 	userDelete chan *userDeleteReq
+	// Users who have deleted this P2P topic at a node where it was not loaded. Buffered.
+	userGone chan types.Uid
 	// Channel to terminate topic  -- either the topic is deleted or system is being shut down. Buffered = 1.
 	exit chan *shutDown
 	// Closed when the topic run loop exits.
@@ -385,6 +387,9 @@ func (t *Topic) registerSession(msg *ClientComMessage) {
 		select {
 		case leave := <-t.unreg:
 			t.unregisterSession(leave)
+			continue
+		case uid := <-t.userGone:
+			t.handleUserGone(uid)
 			continue
 		default:
 		}
@@ -868,6 +873,9 @@ func (t *Topic) runLocal(hub *Hub) {
 				t.handleTopicTermination(&shutDown{reason: request.reason, done: request.done})
 				return
 			}
+
+		case uid := <-t.userGone:
+			t.handleUserGone(uid)
 
 		case <-uaTimer.C:
 			t.handleUATimerEvent(currentUA)
@@ -4028,6 +4036,30 @@ func (t *Topic) replyDelSub(sess *Session, asUid types.Uid, msg *ClientComMessag
 	}
 
 	return nil
+}
+
+// handleUserGone brings the loaded P2P topic in line with the database after the user has
+// deleted it at another node.
+func (t *Topic) handleUserGone(uid types.Uid) {
+	pud, ok := t.perUser[uid]
+	if t.cat != types.TopicCatP2P || !ok || pud.deleted || t.isInactive() {
+		return
+	}
+	// The user may have started over already.
+	if sub, err := store.Subs.Get(t.name, uid, false); err != nil || sub != nil {
+		if err != nil {
+			logs.Err.Println("topic: deleted subscription is not checked", t.name, err)
+		}
+		return
+	}
+	// The node which has deleted the subscription has sent the notifications.
+	t.evictUser(uid, true, "")
+	if t.subsCount() == 0 {
+		t.markPaused(true)
+		globals.hub.unreg <- &topicUnreg{del: true, rcptTo: t.name}
+	} else if len(t.sessions) == 0 {
+		t.killTimer.Reset(idleMasterTopicTimeout)
+	}
 }
 
 // replyLeaveUnsub is a request to unsubscribe user and detach all user's sessions from topic.

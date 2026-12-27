@@ -1072,6 +1072,46 @@ func (c *Cluster) topicGone(name string) {
 	}()
 }
 
+// ClusterUserGone names a user who has deleted a P2P topic at a node where it was not loaded.
+type ClusterUserGone struct {
+	Topic string
+	User  string
+}
+
+// UserGone is called at the master of a P2P topic: it must not serve a copy with the old members.
+func (c *Cluster) UserGone(req *ClusterUserGone, unused *bool) error {
+	t := globals.hub.topicGet(req.Topic)
+	if t == nil || t.isProxy {
+		return nil
+	}
+	select {
+	case t.userGone <- types.ParseUserId(req.User):
+	case <-t.done:
+	case <-time.After(time.Second):
+		return errors.New("cluster: topic is busy")
+	}
+	return nil
+}
+
+// userGone tells the master of a P2P topic that the subscription of the user is deleted,
+// then calls done. It must not wait: called by the hub.
+func (c *Cluster) userGone(name string, uid types.Uid, done func()) {
+	if !c.isRemoteTopic(name) {
+		done()
+		return
+	}
+	go func() {
+		defer done()
+		node := c.nodes[c.ring.Load().Get(name)]
+		if node == nil {
+			return
+		}
+		if err := node.call("Cluster.UserGone", &ClusterUserGone{Topic: name, User: uid.UserId()}, new(bool)); err != nil {
+			logs.Warn.Println("cluster: master is not told about a deleted subscription", name, err)
+		}
+	}()
+}
+
 // registerGobTypes lists everything a packet may have in a field of type any. A packet
 // with any other type cannot be sent to another node: encoding fails and cuts the link.
 func registerGobTypes() {

@@ -515,6 +515,7 @@ type TopicsPersistenceInterface interface {
 	UpdateSubCnt(topic string) error
 	OwnerChange(topic string, newOwner types.Uid) error
 	Delete(topic string, isChan, hard bool) error
+	DeleteUnused(topic string) (bool, error)
 }
 
 // topicsMapper is a concrete type implementing TopicsPersistenceInterface.
@@ -608,6 +609,22 @@ func (topicsMapper) OwnerChange(topic string, newOwner types.Uid) error {
 // Delete deletes topic, messages, attachments, and subscriptions.
 func (topicsMapper) Delete(topic string, isChan, hard bool) error {
 	return adp.TopicDelete(topic, isChan, hard)
+}
+
+// DeleteUnused deletes the topic with its messages if nobody is subscribed to it.
+// Returns false if it is in use.
+func (topicsMapper) DeleteUnused(topic string) (bool, error) {
+	if a, ok := adp.(interface {
+		TopicDeleteUnused(topic string) (bool, error)
+	}); ok {
+		return a.TopicDeleteUnused(topic)
+	}
+	// Other databases: not protected from a subscription created in between.
+	subs, err := adp.SubsForTopic(topic, false, nil)
+	if err != nil || len(subs) > 0 {
+		return false, err
+	}
+	return true, adp.TopicDelete(topic, false, true)
 }
 
 // SubsPersistenceInterface is an interface which defines methods for persistent storage of subscriptions.

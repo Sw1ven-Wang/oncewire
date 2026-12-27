@@ -674,3 +674,17 @@ test('a message waiting behind one refused for too long is not forgotten', async
   expect(left.every(e => e.draft._failed)).toBe(true);
   expect(left.map(e => e.draft.content)).not.toContain('B');
 }, 30000);
+
+test('a manual retry refused by a busy server is sent when the server recovers', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage = jest.fn().mockRejectedValue(busy(503, 'overload', 1000));
+  await box.enqueue(topic, msg, id);
+  const entry = first(box);
+  await advance(box, 130000);
+  expect(entry.draft._failed).toBe(true);
+  await entry.draft._retry();
+  expect(entry.draft).toMatchObject({_throttled: 'overload', _failed: false});
+  client.publishMessage.mockResolvedValue({code: 202, params: {seq: 4}});
+  await advance(box, 5000);
+  expect(box.entries.size).toBe(0);
+});

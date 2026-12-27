@@ -1502,7 +1502,7 @@ export default class Topic {
    */
   deletionsSince() {
     // One deletion may be split between two pages: ask for the last one again.
-    return this._delPage >= 1000 ? this._delSynced : this._delSynced + 1;
+    return this._delPage ? this._delSynced : this._delSynced + 1;
   }
   /**
    * Get the number of messages in the cache.

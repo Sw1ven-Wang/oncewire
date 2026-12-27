@@ -176,3 +176,50 @@ func TestFileDeleteUnusedRechecksLinks(t *testing.T) {
 		t.Fatal(loc, err)
 	}
 }
+
+func TestTopicDeleteUnused(t *testing.T) {
+	a := messageDB(t)
+	if _, err := saveTestMessage(a, "retry-1234567890", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := a.TopicDeleteUnused("grpRetry"); err != nil || deleted {
+		t.Fatal("deleted a topic in use", deleted, err)
+	}
+	a.db.MustExec("UPDATE subscriptions SET deletedat=NOW() WHERE topic='grpRetry'")
+
+	// Another node deletes the topic and creates it anew after this one has found no subscribers.
+	tx := a.db.MustBegin()
+	defer tx.Rollback()
+	tx.MustExec("UPDATE topics SET seqid=0 WHERE name='grpRetry'")
+	type result struct {
+		deleted bool
+		err     error
+	}
+	res, done := make(chan result, 1), make(chan error, 1)
+	go func() {
+		deleted, err := a.TopicDeleteUnused("grpRetry")
+		res <- result{deleted, err}
+		done <- err
+	}()
+	waitForMessageQuery(t, a, done, "%FROM topics%FOR UPDATE%")
+	tx.MustExec("UPDATE subscriptions SET deletedat=NULL WHERE topic='grpRetry'")
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-res; r.err != nil || r.deleted {
+		t.Fatal("deleted the new topic", r)
+	}
+
+	a.db.MustExec("UPDATE subscriptions SET deletedat=NOW() WHERE topic='grpRetry'")
+	for range 2 {
+		if deleted, err := a.TopicDeleteUnused("grpRetry"); err != nil || !deleted {
+			t.Fatal("not deleted", deleted, err)
+		}
+	}
+	for _, table := range []string{"topics WHERE name", "subscriptions WHERE topic", "messages WHERE topic"} {
+		var n int
+		if err := a.db.Get(&n, "SELECT COUNT(*) FROM "+table+"='grpRetry'"); err != nil || n != 0 {
+			t.Error("left in", table, n, err)
+		}
+	}
+}

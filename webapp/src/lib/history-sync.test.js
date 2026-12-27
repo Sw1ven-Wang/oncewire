@@ -616,7 +616,8 @@ test('a deletion missed before a later one is requested and applied', async () =
   await sync.metadata(topic);
   expect(topic.findMessage(1)?.content).toBeUndefined();
   await sync.metadata(topic);
-  expect(since).toEqual([1, 3]);
+  // The second request checks that nothing is left of the last deletion.
+  expect(since).toEqual([1, 2, 3]);
   sync.close();
 });
 
@@ -644,5 +645,26 @@ test('a long log of deletions is read to the end at once', async () => {
   sync.current = topic;
   await sync.metadata(topic);
   expect(topic.deletionsSince()).toBe(2501);
+  sync.close();
+});
+
+test('a full page of merged ranges does not end the reading', async () => {
+  // Two messages per deletion, a deletion is split between the pages.
+  const log = Array.from({length: 2501}, (_, i) => ({id: Math.floor(i / 2) + 1, low: i + 1}));
+  const seen = new Set();
+  topic.getMeta = jest.fn(async ({del}) => {
+    const rows = del ? log.filter(r => r.id >= del.since).slice(0, 1001) : [];
+    rows.forEach(r => seen.add(r.low));
+    if (rows.length) {
+      topic._routeMeta({topic: topic.name, del: {clear: rows.at(-1).id, delseq: [{low: rows[0].low, hi: rows.at(-1).low + 1}]}});
+    }
+    return {code: 200};
+  });
+  const sync = manager();
+  clearTimeout(sync.timer);
+  sync.current = topic;
+  await sync.metadata(topic);
+  expect(seen.size).toBe(2501);
+  expect(topic.deletionsSince()).toBe(1252);
   sync.close();
 });

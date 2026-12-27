@@ -3,7 +3,6 @@ import { throttleReason } from './outbox.js';
 // One volatile history window per topic. Neither "read" nor the largest seen
 // sequence number is a completeness cursor. All ranges are half open.
 // The most ranges the server returns at once, see max_results.
-const DEL_PAGE = 1000;
 const PAGE = 100;
 const MAX_UNREAD_SPAN = 2000;
 
@@ -473,13 +472,16 @@ export default class HistorySync {
       await topic.getMeta(topic.startMetaQuery().withSub().withAux().build());
       // The log of deletions comes in pages.
       // On its own: a combined request is over after the first of the replies.
-      for (let last = 0; topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed;) {
-        const since = topic.deletionsSince();
-        if (since <= last) break;
-        last = since;
+      for (let since = topic.deletionsSince(); topic === this.current && !topic._revoked && !topic._readDisabled && !this.closed;) {
         topic._delPage = 0;
         await topic.getMeta(topic.startMetaQuery().withDel(since).build());
-        if (topic._delPage < DEL_PAGE) break;
+        // The server merges adjacent ranges: a full page may look short, and the rest
+        // of the last deletion may be on the next one.
+        if (!topic._delPage || topic._delSynced <= since) {
+          topic._delPage = 0;
+          break;
+        }
+        since = topic._delSynced;
       }
     }
   }

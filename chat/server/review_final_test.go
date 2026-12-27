@@ -243,9 +243,8 @@ func TestLastP2PDeleteAfterUnload(t *testing.T) {
 	}
 	hub.topicDel(name, h.topic)
 	gomock.InOrder(
-		h.tt.EXPECT().GetSubs(name, nil).Return([]types.Subscription{{}}, nil),
-		h.tt.EXPECT().GetSubs(name, nil).Return(nil, nil),
-		h.tt.EXPECT().Delete(name, false, true).Return(nil))
+		h.tt.EXPECT().DeleteUnused(name).Return(false, nil),
+		h.tt.EXPECT().DeleteUnused(name).Return(true, nil))
 	for range 2 {
 		hub.topicUnreg(nil, name, nil, StopDeleted)
 	}
@@ -268,4 +267,43 @@ func TestOwnerDeletesGroupFromAnotherNode(t *testing.T) {
 	if req := <-hub.unreg; !req.del || req.pkt != msg || req.rcptTo != h.topic.name || req.sess != h.sessions[0] {
 		t.Fatal("wrong request", req)
 	}
+}
+
+// Both users of a P2P topic delete it at nodes where it is not loaded.
+func TestMasterForgetsUsersGoneElsewhere(t *testing.T) {
+	h, hub, _ := p2pForDeletion(t)
+	defer h.tearDown()
+	hub.unreg = make(chan *topicUnreg, 1)
+	globals.hub = hub
+	h.topic.userGone = make(chan types.Uid, 8)
+	h.topic.killTimer = time.NewTimer(time.Hour)
+	name, a, b := h.topic.name, h.uids[0], h.uids[1]
+	c := &Cluster{}
+	gone := func(uid types.Uid) {
+		if err := c.UserGone(&ClusterUserGone{Topic: name, User: uid.UserId()}, new(bool)); err != nil {
+			t.Fatal(err)
+		}
+		h.topic.handleUserGone(<-h.topic.userGone)
+	}
+	gomock.InOrder(
+		h.ss.EXPECT().Get(name, a, false).Return(&types.Subscription{}, nil), // Has started over.
+		h.ss.EXPECT().Get(name, a, false).Return(nil, nil),
+		h.ss.EXPECT().Get(name, b, false).Return(nil, nil),
+		h.tt.EXPECT().DeleteUnused(name).Return(false, types.ErrInternal))
+	gone(a)
+	if h.topic.perUser[a].deleted {
+		t.Fatal("removed a user who is back")
+	}
+	gone(a)
+	gone(a)
+	if !h.topic.perUser[a].deleted || h.topic.perUser[b].deleted || len(hub.unreg) != 0 || h.topic.isInactive() {
+		t.Fatal("the other user must keep the chat")
+	}
+	gone(b)
+	req := <-hub.unreg
+	hub.topicUnreg(req.sess, req.rcptTo, req.pkt, StopDeleted)
+	if hub.topicGet(name) != nil {
+		t.Fatal("the old copy is still served")
+	}
+	h.finish()
 }

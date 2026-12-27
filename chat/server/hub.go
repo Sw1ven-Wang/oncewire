@@ -208,6 +208,7 @@ func (h *Hub) run() {
 					meta:        make(chan *ClientComMessage, 64),
 					userStatus:  make(chan *userStatusReq, 1),
 					userDelete:  make(chan *userDeleteReq),
+					userGone:    make(chan types.Uid, 8),
 					perUser:     make(map[types.Uid]perUserData),
 					exit:        make(chan *shutDown, 1),
 					done:        make(chan struct{}),
@@ -589,7 +590,13 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 					// Soft-deleting does not make sense for p2p topics.
 					hard = msg.Del.Hard || t.cat == types.TopicCatP2P
 				}
-				if err := store.Topics.Delete(topic, t.isChan, hard); err != nil {
+				if msg == nil {
+					// Both users have left. They may have started over at another node: keep the new
+					// topic. Unload this one even if deletion fails, the next load will finish it.
+					if _, err := store.Topics.DeleteUnused(topic); err != nil {
+						logs.Err.Println("hub: abandoned topic is not deleted", topic, err)
+					}
+				} else if err := store.Topics.Delete(topic, t.isChan, hard); err != nil {
 					t.markPaused(false)
 					if sess != nil {
 						sess.queueOut(ErrUnknownReply(msg, now))
@@ -628,11 +635,8 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 			// Case 1.2: topic is offline.
 			if msg == nil {
 				// Both users of a P2P topic have left, but it was unloaded in the meantime.
-				subs, err := store.Topics.GetSubs(topic, nil)
-				if err != nil || len(subs) > 0 {
-					return err
-				}
-				return store.Topics.Delete(topic, false, true)
+				_, err := store.Topics.DeleteUnused(topic)
+				return err
 			}
 
 			// Is user a channel subscriber? Use chnABC instead of grpABC and get only this user's subscription.
@@ -654,7 +658,7 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 			if len(subs) == 0 {
 				if tcat == types.TopicCatP2P {
 					// No subscribers: delete.
-					store.Topics.Delete(topic, false, true)
+					store.Topics.DeleteUnused(topic)
 				}
 				sess.queueOut(InfoNoActionReply(msg, now))
 				return nil
@@ -679,17 +683,7 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 			if !(sub.ModeGiven & sub.ModeWant).IsOwner() {
 				// Case 1.2.2.1 Not the owner, but possibly last subscription in a P2P topic.
 
-				if tcat == types.TopicCatP2P && len(subs) < 2 {
-					// This is a P2P topic and fewer than 2 subscriptions, delete the entire topic
-					if err := store.Topics.Delete(topic, false, msg.Del.Hard); err != nil {
-						sess.queueOut(ErrUnknownReply(msg, now))
-						return err
-					}
-					// Inform plugin that the topic was deleted.
-					pluginTopic(&Topic{name: topic}, plgActDel)
-				} else if err := store.Subs.Delete(topic, asUid); err != nil {
-					// Not P2P or more than 1 subscription left.
-					// Delete user's own subscription only
+				if err := store.Subs.Delete(topic, asUid); err != nil {
 					if err == types.ErrNotFound {
 						sess.queueOut(InfoNoActionReply(msg, now))
 						err = nil
@@ -697,6 +691,17 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 						sess.queueOut(ErrUnknownReply(msg, now))
 					}
 					return err
+				}
+
+				if tcat == types.TopicCatP2P && len(subs) < 2 {
+					// The other user has left before: delete the entire topic, unless that user has just
+					// started over. If it fails, the next load of the topic will finish it.
+					if deleted, err := store.Topics.DeleteUnused(topic); err != nil {
+						logs.Err.Println("hub: abandoned topic is not deleted", topic, err)
+					} else if deleted {
+						// Inform plugin that the topic was deleted.
+						pluginTopic(&Topic{name: topic}, plgActDel)
+					}
 				}
 
 				// Notify user's other sessions that the subscription is gone
@@ -713,6 +718,13 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 
 				// Inform plugin that the subscription was deleted.
 				pluginSubscription(sub, plgActDel)
+
+				if tcat == types.TopicCatP2P {
+					// The master of the topic may have it loaded. Reply when it knows:
+					// the user may start over right away.
+					globals.cluster.userGone(topic, asUid, func() { sess.queueOut(NoErrReply(msg, now)) })
+					return nil
+				}
 			} else {
 				// Case 1.2.1.1: owner, delete the group topic from db. Only group topics have owners.
 				// We don't know if the group topic is a channel, but cleaning it as a channel does no harm

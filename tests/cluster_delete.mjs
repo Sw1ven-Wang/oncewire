@@ -38,5 +38,27 @@ for (let n = 0; n < N; n++) {
   ok(c1 < 300 && c2 < 300 && s.code < 400 && p.code === 202, `入口${n}：双方删除后可以重新聊天`, c1, c2, s.code, p.code);
   await a.remove(); await b.remove(); a.close(); b.close();
 }
+// 双方删除后重新开始，此时主节点仍开着这个会话。新消息必须从 1 编号，对方能读到，且不会被清掉。
+const login = async (base, who) => { const c = new Client(base, 'd2'); await c.connect(); await c.login(...who.secret.split(':')); return c; };
+const again = async (c, uid) => { let s; for (let i = 0; i < 40; i++) { s = await c.sub(uid).catch(() => ({ code: 999 })); if (s.code < 400) break; await sleep(250); } return s.code; };
+const restart = async (n, twoDevices) => {
+  const a = await signup(nodes[n]), b = await signup(nodes[(n + 1) % N]), a2 = await login(nodes[(n + 2) % N], a);
+  await a.sub(b.uid); await b.sub(a.uid); for (let i = 0; i < 3; i++) await pub(a, b.uid, '旧');
+  if (!twoDevices) await a.leave(b.uid);
+  await sleep(3000); // 代理节点上的会话此时已卸载
+  // 从没有打开该会话的节点删除，另一台设备或对方仍开着它。
+  const c1 = (await (twoDevices ? a2 : a).req('del', { topic: b.uid, what: 'topic', hard: true })).code; await sleep(200);
+  const alone = (await pub(b, a.uid, '对方仍可发送')).code;
+  const c2 = (await b.req('del', { topic: a.uid, what: 'topic', hard: true })).code;
+  const s1 = await again(a, b.uid), p = await pub(a, b.uid, '新');
+  b.data.length = 0; const s2 = await again(b, a.uid);
+  await b.req('get', { topic: a.uid, what: 'data', data: { limit: 24 } }).catch(() => {}); await sleep(300);
+  const last = (await b.req('get', { topic: a.uid, what: 'desc' }).catch(() => ({}))).desc?.seq;
+  const got = b.data.filter(d => d.topic === a.uid).map(d => d.seq + d.content);
+  ok(c1 < 300 && alone === 202 && c2 < 300 && s1 < 400 && p.code === 202 && p.params.seq === 1 && s2 < 400 && last === 1 && [...new Set(got)].join() === '1新',
+    `入口${n}：${twoDevices ? '另一台设备开着' : '对方开着'}时双方删除并重新开始`, c1, alone, c2, s1, p.code, p.params?.seq, s2, '最新编号 ' + last, got.join());
+  await a.remove(); await b.remove(); for (const c of [a, a2, b]) c.close();
+};
+await Promise.all(nodes.flatMap((_, n) => [0, 1, 2].flatMap(() => [restart(n, false), restart(n, true)])));
 for (const c of [owner, ...peers]) await c.remove();
 process.exit(bad ? 1 : 0);

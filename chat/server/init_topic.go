@@ -248,27 +248,29 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 
 	t.cat = types.TopicCatP2P
 
-	// Check if the topic already exists
-	stopic, err := store.Topics.Get(t.name)
-	if err != nil {
-		return err
-	}
-
-	// If topic exists, load subscriptions
+	var stopic *types.Topic
 	var subs []types.Subscription
-	if stopic != nil {
+	var err error
+	for {
+		// Check if the topic already exists
+		if stopic, err = store.Topics.Get(t.name); err != nil {
+			return err
+		}
+		if stopic == nil {
+			break
+		}
+		// If topic exists, load subscriptions
 		// Subs already have Public swapped
 		if subs, err = store.Topics.GetUsers(t.name, nil); err != nil {
 			return err
 		}
-
-		// Case 3, finish the deletion.
-		if len(subs) == 0 {
-			logs.Warn.Println("hub: both users have left, starting over", t.name)
-			if err = store.Topics.Delete(t.name, false, true); err != nil {
-				return err
-			}
-			stopic = nil
+		if len(subs) > 0 {
+			break
+		}
+		// Case 3, finish the deletion. If another node has just done it and created the topic anew, read that one.
+		logs.Warn.Println("hub: both users have left, starting over", t.name)
+		if _, err = store.Topics.DeleteUnused(t.name); err != nil {
+			return err
 		}
 	}
 

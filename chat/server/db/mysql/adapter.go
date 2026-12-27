@@ -2136,13 +2136,23 @@ func (a *adapter) TopicShare(topic string, shares []*t.Subscription) error {
 
 // TopicDelete deletes topic, subscriptions, messages.
 func (a *adapter) TopicDelete(topic string, isChan, hard bool) error {
+	_, err := a.topicDelete(topic, isChan, hard, false)
+	return err
+}
+
+// TopicDeleteUnused deletes the topic for good if it has no subscribers. Returns false if it has.
+func (a *adapter) TopicDeleteUnused(topic string) (bool, error) {
+	return a.topicDelete(topic, false, true, true)
+}
+
+func (a *adapter) topicDelete(topic string, isChan, hard, unused bool) (deleted bool, err error) {
 	ctx, cancel := a.getContextForTx()
 	if cancel != nil {
 		defer cancel()
 	}
 	tx, err := a.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	defer func() {
@@ -2155,10 +2165,22 @@ func (a *adapter) TopicDelete(topic string, isChan, hard bool) error {
 	var id int
 	err = tx.QueryRowContext(ctx, "SELECT id FROM topics WHERE name=? FOR UPDATE", topic).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return tx.Rollback()
+		return true, tx.Rollback()
 	}
 	if err != nil {
-		return err
+		return false, err
+	}
+
+	if unused {
+		// With the topic locked nobody else is deleting it or creating it anew.
+		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM subscriptions WHERE topic=? AND deletedat IS NULL FOR UPDATE",
+			topic).Scan(&count); err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return false, tx.Rollback()
+		}
 	}
 
 	// If the topic is a channel, must try to delete subscriptions under both grpXXX and chnXXX names.
@@ -2171,34 +2193,37 @@ func (a *adapter) TopicDelete(topic string, isChan, hard bool) error {
 		// Delete subscriptions. If this is a channel, delete both group subscriptions and channel subscriptions.
 		q, args, _ := sqlx.In("DELETE FROM subscriptions WHERE topic IN (?)", args)
 		if _, err = tx.Exec(tx.Rebind(q), args...); err != nil {
-			return err
+			return false, err
 		}
 
 		if err = messageDeleteList(tx, topic, nil); err != nil {
-			return err
+			return false, err
 		}
 
 		if _, err = tx.Exec("DELETE FROM topictags WHERE topic=?", topic); err != nil {
-			return err
+			return false, err
 		}
 
 		if _, err = tx.Exec("DELETE FROM topics WHERE name=?", topic); err != nil {
-			return err
+			return false, err
 		}
 	} else {
 		now := t.TimeNow()
 
 		q, args, _ := sqlx.In("UPDATE subscriptions SET updatedat=?,deletedat=? WHERE topic IN (?)", now, now, args)
 		if _, err = tx.Exec(tx.Rebind(q), args...); err != nil {
-			return err
+			return false, err
 		}
 
 		if _, err = tx.Exec("UPDATE topics SET updatedat=?,touchedat=?,state=?,stateat=? WHERE name=?",
 			now, now, t.StateDeleted, now, topic); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // TopicUpdateOnMessage updates topic's seqid and touchedat when a new message is posted.
