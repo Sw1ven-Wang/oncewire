@@ -180,13 +180,16 @@ type overloadGuard struct {
 	maxLatency  time.Duration
 
 	lock sync.Mutex
-	// Messages being written, and the sum of the times when they started.
+	// Concurrent transactions and the sum of their start times. Message
+	// counts only decide if there are enough samples to use the latency.
 	inflight int
+	messages int
 	started  time.Duration
 	// Finished ones, by tick.
 	ticks [overloadWindow]struct {
-		count int
-		total time.Duration
+		count    int
+		messages int
+		total    time.Duration
 	}
 	tick, bad int
 
@@ -206,23 +209,34 @@ func newOverloadGuard(maxInflight int, maxLatency time.Duration) *overloadGuard 
 
 // begin and end enclose writing of one message. It's never interrupted.
 func (g *overloadGuard) begin(now time.Time) {
+	g.beginBatch(now, 1)
+}
+
+func (g *overloadGuard) beginBatch(now time.Time, messages int) {
 	if g == nil {
 		return
 	}
 	g.lock.Lock()
 	g.inflight++
+	g.messages += messages
 	g.started += now.Sub(g.epoch)
 	g.lock.Unlock()
 }
 
 func (g *overloadGuard) end(start, now time.Time) {
+	g.endBatch(start, now, 1)
+}
+
+func (g *overloadGuard) endBatch(start, now time.Time, messages int) {
 	if g == nil {
 		return
 	}
 	g.lock.Lock()
 	g.inflight--
+	g.messages -= messages
 	g.started -= start.Sub(g.epoch)
 	g.ticks[g.tick].count++
+	g.ticks[g.tick].messages += messages
 	g.ticks[g.tick].total += now.Sub(start)
 	g.lock.Unlock()
 }
@@ -231,19 +245,22 @@ func (g *overloadGuard) end(start, now time.Time) {
 func (g *overloadGuard) step(now time.Time) {
 	g.lock.Lock()
 	inflight := g.inflight
+	messages := g.messages
 	// The time spent on unfinished messages counts too: if the database does not
 	// respond at all, there are no others.
 	count, total := inflight, time.Duration(inflight)*now.Sub(g.epoch)-g.started
 	for _, t := range g.ticks {
 		count += t.count
+		messages += t.messages
 		total += t.total
 	}
 	g.tick = (g.tick + 1) % overloadWindow
 	g.ticks[g.tick].count, g.ticks[g.tick].total = 0, 0
+	g.ticks[g.tick].messages = 0
 	g.lock.Unlock()
 
 	var latency time.Duration
-	if count >= overloadSamples {
+	if messages >= overloadSamples && count > 0 {
 		latency = total / time.Duration(count)
 	}
 	over := g.maxInflight > 0 && inflight > g.maxInflight || g.maxLatency > 0 && latency > g.maxLatency
@@ -267,7 +284,7 @@ func (g *overloadGuard) step(now time.Time) {
 	}
 	g.level.Store(level)
 	if before == 0 && level > 0 {
-		logs.Warn.Printf("overload: refusing new work, saving %d messages, %v on average", inflight, latency)
+		logs.Warn.Printf("overload: refusing new work, %d saves in flight, %v on average", inflight, latency)
 	} else if before > 0 && level == 0 {
 		logs.Info.Println("overload: over")
 	}

@@ -70,6 +70,7 @@ type serverMetrics struct {
 
 	ackSeconds     prometheus.Histogram
 	saveSeconds    prometheus.Histogram
+	saveBatchSize  prometheus.Histogram
 	historySeconds prometheus.Histogram
 }
 
@@ -106,7 +107,12 @@ func newMetrics() *serverMetrics {
 	m.deliveries = counter("broadcast_deliveries_total", "Copies of messages queued for clients of this node.")
 	m.forwards = counter("cluster_forwards_total", "Client requests forwarded to the node which hosts the topic.")
 	m.ackSeconds = histogram("publish_ack_seconds", "Time from receiving a message to writing its confirmation to the client.")
-	m.saveSeconds = histogram("message_save_seconds", "Time to write a message to the database.")
+	m.saveSeconds = histogram("message_save_seconds", "Time per database save, including retries.")
+	m.saveBatchSize = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace: "tinode", Name: "message_batch_size", Help: "Messages submitted per database save, including singletons.",
+		Buckets: prometheus.LinearBuckets(1, 1, 16),
+	})
+	m.registry.MustRegister(m.saveBatchSize)
 	m.historySeconds = histogram("history_fetch_seconds", "Time to read one page of message history.")
 
 	m.registry.MustRegister(&sessionCollector{

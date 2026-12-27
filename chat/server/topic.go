@@ -119,7 +119,7 @@ type Topic struct {
 	// Only available for p2p topics.
 	currentCall *videoCall
 
-	// Channel for receiving client messages from sessions or other topics, buffered = 256.
+	// Channel for receiving client messages from sessions or other topics, buffered = 192.
 	clientMsg chan *ClientComMessage
 	// Channel for receiving server messages generated on the server or received from other cluster nodes, buffered = 64.
 	serverMsg chan *ServerComMessage
@@ -847,6 +847,7 @@ func (t *Topic) runLocal(hub *Hub) {
 	t.counted = make(chan *countsRequest, cap(metaCounts))
 
 	for {
+		var deletion *userDeleteReq
 		select {
 		case msg := <-t.reg:
 			t.registerSession(msg)
@@ -858,7 +859,7 @@ func (t *Topic) runLocal(hub *Hub) {
 			t.unregisterSession(msg)
 
 		case msg := <-t.clientMsg:
-			t.handleClientMsg(msg)
+			deletion = t.handleQueuedClient(msg, globals.groupWriter)
 
 		case msg := <-t.serverMsg:
 			t.handleServerMsg(msg)
@@ -872,11 +873,7 @@ func (t *Topic) runLocal(hub *Hub) {
 		case status := <-t.userStatus:
 			t.handleUserStatus(status)
 
-		case request := <-t.userDelete:
-			if t.handleUserDelete(hub, request) {
-				t.handleTopicTermination(&shutDown{reason: request.reason, done: request.done})
-				return
-			}
+		case deletion = <-t.userDelete:
 
 		case uid := <-t.userGone:
 			t.handleUserGone(uid)
@@ -892,6 +889,10 @@ func (t *Topic) runLocal(hub *Hub) {
 
 		case sd := <-t.exit:
 			t.handleTopicTermination(sd)
+			return
+		}
+		if deletion != nil && t.handleUserDelete(hub, deletion) {
+			t.handleTopicTermination(&shutDown{reason: deletion.reason, done: deletion.done})
 			return
 		}
 	}
@@ -1302,6 +1303,12 @@ func saveMessage(save func() (types.MessageSaveResult, error)) (types.MessageSav
 	now := time.Now()
 	globals.overload.end(start, now)
 	metrics.saveSeconds.Observe(now.Sub(start).Seconds())
+	metrics.saveBatchSize.Observe(1)
+	countSaveResult(result, err)
+	return result, err
+}
+
+func countSaveResult(result types.MessageSaveResult, err error) {
 	switch {
 	case errors.Is(err, errNewCallRejected):
 	case errors.Is(err, types.ErrNotFound), errors.Is(err, types.ErrAttachmentMissing), errors.Is(err, types.ErrMessageIDConflict):
@@ -1313,24 +1320,37 @@ func saveMessage(save func() (types.MessageSaveResult, error)) (types.MessageSav
 	default:
 		metrics.saved[saveOK].Inc()
 	}
-	return result, err
 }
 
-// Saves a message and reports whether a new message was committed and broadcast.
-func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, attachments []string, head map[string]any, content any, callRejection *ServerComMessage) (bool, error) {
+func (t *Topic) checkWrite(msg *ClientComMessage, asUid types.Uid) (*ServerComMessage, error) {
 	if globals.cluster.isPartitioned() {
-		msg.reply(ErrClusterUnreachableReply(msg, msg.Timestamp))
-		return false, types.ErrInternal
+		return ErrClusterUnreachableReply(msg, msg.Timestamp), types.ErrInternal
 	}
-	pud, userFound := t.perUser[asUid]
+	pud := t.perUser[asUid]
 	// Anyone is allowed to post to 'sys' topic.
 	if t.cat != types.TopicCatSys {
 		// If it's not 'sys' check write permission.
 		mode := pud.modeWant & pud.modeGiven
 		if pud.deleted || !mode.IsWriter() || (t.cat == types.TopicCatGrp && (!mode.IsJoiner() || !mode.IsReader())) {
-			msg.reply(ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp))
-			return false, types.ErrPermissionDenied
+			return ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp), types.ErrPermissionDenied
 		}
+	}
+	return nil, nil
+}
+
+func (t *Topic) outgoingMessage(msg *ClientComMessage, asUid types.Uid, head map[string]any, content any) (*types.Message, bool) {
+	pud := t.perUser[asUid]
+	return &types.Message{
+		Instance: t.instance, ObjHeader: types.ObjHeader{CreatedAt: msg.Timestamp},
+		SeqId: t.lastID + 1, Topic: t.name, From: asUid.String(), Head: head, Content: content,
+	}, !store.VisibleUnread() && (pud.modeGiven & pud.modeWant).IsReader()
+}
+
+// Saves a message and reports whether a new message was committed and broadcast.
+func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, attachments []string, head map[string]any, content any, callRejection *ServerComMessage) (bool, error) {
+	if reply, err := t.checkWrite(msg, asUid); err != nil {
+		msg.reply(reply)
+		return false, err
 	}
 
 	// Session.publish already validated sender before forwarding to the master.
@@ -1352,16 +1372,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 		msg.reply(decodeStoreErrorExplicitTs(types.ErrChatInstance, msg.Id, t.original(asUid), types.TimeNow(), msg.Timestamp, nil))
 		return false, types.ErrChatInstance
 	}
-	outgoing := &types.Message{
-		Instance:  t.instance,
-		ObjHeader: types.ObjHeader{CreatedAt: msg.Timestamp},
-		SeqId:     t.lastID + 1,
-		Topic:     t.name,
-		From:      asUid.String(),
-		Head:      head,
-		Content:   content,
-	}
-	readBySender := !store.VisibleUnread() && (pud.modeGiven & pud.modeWant).IsReader()
+	outgoing, readBySender := t.outgoingMessage(msg, asUid, head, content)
 	var err error
 	var result types.MessageSaveResult
 	if value, numbered := head[clientMessageIDHeader]; numbered {
@@ -1391,6 +1402,12 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 			return types.MessageSaveResult{MarkedRead: markedRead}, err
 		})
 	}
+	return t.finishMessage(msg, asUid, noEcho, outgoing, result, err, hasInstance, callRejection)
+}
+
+// Apply exactly one result in dispatch order, even when other messages in
+// the same transaction already have higher committed sequence numbers.
+func (t *Topic) finishMessage(msg *ClientComMessage, asUid types.Uid, noEcho bool, outgoing *types.Message, result types.MessageSaveResult, err error, hasInstance bool, callRejection *ServerComMessage) (bool, error) {
 	switch {
 	case t.instance != "" && (errors.Is(err, types.ErrChatInstance) || errors.Is(err, types.ErrNotFound)):
 		t.retireChat()
@@ -1447,7 +1464,7 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 	t.lastID = max(t.lastID, outgoing.SeqId)
 	t.touched = msg.Timestamp
 
-	if userFound && result.MarkedRead {
+	if pud, userFound := t.perUser[asUid]; userFound && result.MarkedRead {
 		pud.readID = max(pud.readID, outgoing.SeqId)
 		pud.recvID = max(pud.recvID, outgoing.SeqId)
 		t.perUser[asUid] = pud
@@ -1470,8 +1487,8 @@ func (t *Topic) saveAndBroadcastMessage(msg *ClientComMessage, asUid types.Uid, 
 			From:      msg.AsUser,
 			Timestamp: msg.Timestamp,
 			SeqId:     outgoing.SeqId,
-			Head:      head,
-			Content:   content,
+			Head:      outgoing.Head,
+			Content:   outgoing.Content,
 		},
 		// Internal-only values.
 		Id:        msg.Id,
@@ -1577,6 +1594,20 @@ func publishHash(head map[string]any, content any, attachments []string) ([32]by
 	return sha256.Sum256(payload), nil
 }
 
+func (t *Topic) admitPublish(msg *ClientComMessage, asUid types.Uid) (*ServerComMessage, publishstats.Cause) {
+	if t.isInactive() {
+		return ErrLocked(msg.Id, t.original(asUid), msg.Timestamp), publishstats.Other
+	}
+	if t.isReadOnly() {
+		return ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp), publishstats.Other
+	}
+	if wait := globals.overload.admitPub(); wait > 0 {
+		metrics.throttled[throttledOverload].Inc()
+		return ErrOverloadedReply(msg, types.TimeNow(), wait), publishstats.Overload
+	}
+	return nil, publishstats.Other
+}
+
 // handlePubBroadcast saves and fans out a {pub} message as {data} in a master topic.
 // This is a NON-proxy broadcast.
 func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
@@ -1588,14 +1619,8 @@ func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
 		defer func() { m.Service.Observe(time.Since(start).Seconds()) }()
 	}
 	asUid := types.ParseUserId(msg.AsUser)
-	if t.isInactive() {
-		// Ignore broadcast - topic is paused or being deleted.
-		msg.reply(ErrLocked(msg.Id, t.original(asUid), msg.Timestamp))
-		return
-	}
-
-	if t.isReadOnly() {
-		msg.reply(ErrPermissionDenied(msg.Id, t.original(asUid), msg.Timestamp))
+	if reply, cause := t.admitPublish(msg, asUid); reply != nil {
+		msg.replyWithCause(reply, cause)
 		return
 	}
 
@@ -1610,13 +1635,6 @@ func (t *Topic) handlePubBroadcast(msg *ClientComMessage) {
 		case t.currentCall != nil:
 			callRejection = ErrCallBusyReply(msg, types.TimeNow())
 		}
-	}
-
-	// Nothing has been written yet. After this point the message is not refused.
-	if wait := globals.overload.admitPub(); wait > 0 {
-		metrics.throttled[throttledOverload].Inc()
-		msg.replyWithCause(ErrOverloadedReply(msg, types.TimeNow(), wait), publishstats.Overload)
-		return
 	}
 
 	// Save to DB at master topic.

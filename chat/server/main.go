@@ -149,8 +149,9 @@ var globals struct {
 	// Plugins.
 	plugins []Plugin
 	// Limits of new work, nil if disabled.
-	pubLimit *pubLimiter
-	overload *overloadGuard
+	pubLimit    *pubLimiter
+	overload    *overloadGuard
+	groupWriter batchWriter
 	// Runtime statistics communication channel.
 	statsUpdate chan *varUpdate
 	// Users cache communication channel.
@@ -474,6 +475,12 @@ func main() {
 		logs.Info.Println("All done, good bye")
 	}()
 	statsRegisterDbStats()
+	if w, ok := store.Store.GetAdapter().(interface {
+		GroupBatchSize() int
+		MessageSaveBatch([]types.MessageWrite)
+	}); ok {
+		globals.groupWriter = batchWriter{size: w.GroupBatchSize(), save: w.MessageSaveBatch}
+	}
 
 	// API key signing secret
 	globals.apiKeySalt = config.APIKeySalt
