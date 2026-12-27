@@ -7,15 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/tinode/chat/server/notify"
-	"github.com/tinode/chat/server/push"
-	"github.com/tinode/chat/server/store"
-	t "github.com/tinode/chat/server/store/types"
 	"io"
 	"net/http"
 	"os"
 	"sync"
 	"time"
+
+	"github.com/tinode/chat/server/notify"
+	"github.com/tinode/chat/server/push"
+	"github.com/tinode/chat/server/store"
+	t "github.com/tinode/chat/server/store/types"
 )
 
 // Arm barriers only by creating files inside the disposable test container.

@@ -14,7 +14,6 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
-	"github.com/tinode/chat/server/notify"
 	"net/http"
 	"os"
 	"runtime"
@@ -43,6 +42,7 @@ import (
 	_ "github.com/tinode/chat/server/db/rethinkdb"
 
 	"github.com/tinode/chat/server/logs"
+	"github.com/tinode/chat/server/notify"
 	"github.com/tinode/chat/server/publishstats"
 
 	// Push notifications

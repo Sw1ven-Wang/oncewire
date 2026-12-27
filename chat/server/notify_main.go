@@ -3,16 +3,17 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/tinode/chat/server/notify"
-	"github.com/tinode/chat/server/push/fcm"
-	"github.com/tinode/chat/server/store"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/tinode/chat/server/notify"
+	"github.com/tinode/chat/server/push/fcm"
+	"github.com/tinode/chat/server/store"
 )
 
 // The worker has no chat listener or cluster membership and can be stopped

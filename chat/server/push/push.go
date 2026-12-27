@@ -60,6 +60,7 @@ type ChannelReq struct {
 
 // Payload is content of the push.
 type Payload struct {
+	// Instance identifies this lifetime of the topic for internal event tracking.
 	Instance string `json:"-"`
 	// Action type of the push: new message (msg), new subscription (sub), etc.
 	What string `json:"what"`
