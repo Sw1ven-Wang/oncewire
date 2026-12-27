@@ -1139,10 +1139,15 @@ func InfoUseOtherReply(msg *ClientComMessage, other string, ts time.Time) *Serve
 }
 
 // InfoAlreadySubscribed response means request to subscribe was ignored because user is already subscribed (304).
-func InfoAlreadySubscribed(id, topic string, ts time.Time) *ServerComMessage {
+func InfoAlreadySubscribed(id, topic string, ts time.Time, instance string) *ServerComMessage {
+	var params any
+	if instance != "" {
+		params = map[string]any{"instance": instance}
+	}
 	return &ServerComMessage{
 		Ctrl: &MsgServerCtrl{
 			Id:        id,
+			Params:    params,
 			Code:      http.StatusNotModified, // 304
 			Text:      "already subscribed",
 			Topic:     topic,

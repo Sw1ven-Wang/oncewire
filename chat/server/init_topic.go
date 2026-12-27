@@ -482,8 +482,9 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 
 		// Proxies need both participants for addressing and filtering, but the master
 		// is the only node allowed to create or restore their subscriptions.
-		keepAbsent := pktsub.Instance != "" && !user1only
-		if t.isProxy || keepAbsent {
+		// An instance-bound request already proved that the requester is a member.
+		// Restore the peer on a cold join, just like an ordinary subscription.
+		if t.isProxy {
 			pktsub.Created, pktsub.Newsub = false, false
 		} else if stopic == nil {
 			if err = store.Topics.CreateP2P(sub1, sub2); err != nil {
@@ -534,7 +535,6 @@ func initTopicP2P(t *Topic, sreg *ClientComMessage) error {
 		t.perUser[userID1] = userData
 
 		t.perUser[userID2] = perUserData{
-			deleted:   keepAbsent,
 			public:    sub2.GetPublic(),
 			trusted:   sub2.GetTrusted(),
 			topicName: userID1.UserId(),

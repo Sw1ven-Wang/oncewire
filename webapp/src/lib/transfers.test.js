@@ -292,3 +292,28 @@ test('reload before the checksum is known: only the file with the same name and 
   await after.select(entry, file('A.zip', bytes));
   expect(s.sent).toHaveLength(1);
 });
+
+test('a first-contact upload records an unbound start and binds only to the first chat', async () => {
+  const client = {cacheGetTopic: () => ({})};
+  const t = lab().open({client});
+  const entry = t.add('usrPeer', file(bytes.slice(0, 8)));
+  try {
+    expect(entry.instance).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(t.storageKey))[0].instance).toBe('');
+    client.onChatBound({name: 'usrPeer', instance: 'one'});
+    client.onChatBound({name: 'usrPeer', instance: 'two'});
+    expect(entry.instance).toBe('one');
+    expect(JSON.parse(sessionStorage.getItem(t.storageKey))[0].instance).toBe('one');
+  } finally {
+    await entry.run;
+  }
+});
+
+test('a legacy upload without a binding never adopts a new contact automatically', () => {
+  const client = {};
+  const s = lab();
+  sessionStorage.setItem(s.open().storageKey, JSON.stringify([{topic: 'usrPeer', key: 'legacy'}]));
+  const t = s.open({client});
+  client.onChatBound({name: 'usrPeer', instance: 'new'});
+  expect(t.entries[0].instance).toBeUndefined();
+});

@@ -408,7 +408,7 @@ func (t *Topic) registerSession(msg *ClientComMessage) {
 		// but there is a gap between topic creation/un-pausing and processing the
 		// first subscription request, before the topic is linked to session: a client
 		// may send several subscription requests in that gap.
-		msg.sess.queueOut(InfoAlreadySubscribed(msg.Id, msg.Original, msg.Timestamp))
+		msg.sess.queueOut(InfoAlreadySubscribed(msg.Id, msg.Original, msg.Timestamp, t.instance))
 	} else {
 		// The topic is alive, so stop the kill timer, if it's ticking. We don't want the topic to die
 		// while processing the call.

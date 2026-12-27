@@ -697,6 +697,8 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 					if err == types.ErrNotFound {
 						sess.queueOut(InfoNoActionReply(msg, now))
 						err = nil
+					} else if err == types.ErrChatInstance {
+						sess.queueOut(ErrServiceUnavailableReply(msg, now))
 					} else {
 						sess.queueOut(ErrUnknownReply(msg, now))
 					}
@@ -736,10 +738,9 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 					// the user may start over right away.
 					globals.cluster.userGone(topic, asUid, change, func(err error) {
 						if err != nil {
-							sess.queueOut(ErrServiceUnavailableReply(msg, now))
-						} else {
-							sess.queueOut(NoErrReply(msg, now))
+							logs.Warn.Println("hub: chat deletion committed, retrying master notification", topic)
 						}
+						sess.queueOut(NoErrReply(msg, now))
 					})
 					return nil
 				}

@@ -154,3 +154,9 @@ test.each(['grpKeep', 'usrPeer'])('pre-upgrade outbox restores %s safely', async
   await first()?.flight;
   expect(client.publishMessage).toHaveBeenCalledTimes(name === 'grpKeep' ? 1 : 0);
 });
+
+test('bind a first upload when the contact is first learned from the list', () => {
+  client.onChatBound = jest.fn();
+  contact('first', 0);
+  expect(client.onChatBound).toHaveBeenCalledWith(topic);
+});

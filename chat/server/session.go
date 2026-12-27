@@ -813,13 +813,9 @@ func (s *Session) subscribe(msg *ClientComMessage) {
 		}
 	}
 	if sub != nil && !sub.leaving.Load() {
-		reply := InfoAlreadySubscribed(msg.Id, msg.Original, msg.Timestamp)
-		if sub.instance != "" {
-			if msg.Sub.Instance != "" && sub.instance != msg.Sub.Instance {
-				reply = decodeStoreErrorExplicitTs(types.ErrChatInstance, msg.Id, msg.Original, types.TimeNow(), msg.Timestamp, nil)
-			} else {
-				reply.Ctrl.Params = map[string]any{"instance": sub.instance}
-			}
+		reply := InfoAlreadySubscribed(msg.Id, msg.Original, msg.Timestamp, sub.instance)
+		if sub.instance != "" && msg.Sub.Instance != "" && sub.instance != msg.Sub.Instance {
+			reply = decodeStoreErrorExplicitTs(types.ErrChatInstance, msg.Id, msg.Original, types.TimeNow(), msg.Timestamp, nil)
 		}
 		s.queueOut(reply)
 		s.inflightReqs.Done()

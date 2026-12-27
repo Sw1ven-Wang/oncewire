@@ -25,4 +25,26 @@ for (const [n, base] of nodes.entries()) {
   check(last < 300, `入口${n}：对方也可以删除`, String(last));
   await a.remove(); await b.remove(); a.close(); b.close();
 }
+// A cold join by the remaining member restores the other side even when the
+// web client supplies an instance. Neither the probe nor the list may join B.
+{
+  const a = await signup(nodes[0]), b = await signup(nodes.at(-1));
+  const instance = (await a.sub(b.uid)).params.instance;
+  await b.sub('me');
+  await b.sub(a.uid);
+  await b.req('del', {topic: a.uid, what: 'topic'});
+  await a.leave(b.uid);
+  await sleep(8000);
+  const joined = await a.sub(b.uid, {instance});
+  const sent = await a.pub(b.uid, 'after-return', {'x-im-instance': instance, [CMID]: cmid()});
+  const contacts = await b.req('get', {topic: 'me', what: 'sub'});
+  check(!!instance && joined.params?.instance === instance && sent.code === 202 &&
+    contacts.sub?.some(s => s.topic === a.uid && s.instance === instance && s.seq === sent.params.seq),
+    '单方删除后，另一方带标识冷加入并发消息，删除方列表恢复');
+  const restored = await b.sub(a.uid, {instance});
+  check(restored.code === 200 && restored.params.instance === instance &&
+    (await b.history(a.uid)).some(m => m.seq === sent.params.seq && m.content === 'after-return'),
+    '删除方在原段收到新消息');
+  await a.remove(); await b.remove(); a.close(); b.close();
+}
 process.exit(failed ? 1 : 0);

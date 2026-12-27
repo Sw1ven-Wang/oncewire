@@ -11,8 +11,8 @@
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
 | [`hashFile`](../../../webapp/src/lib/sha256.js#L73) | 文件 | 每一片和整个文件的摘要 |
-| [`open`](../../../webapp/src/lib/transfers.js#L294) | 本地记录 | 找回或新建上传会话，得到已收到的片号 |
-| [`upload`](../../../webapp/src/lib/transfers.js#L320) | 会话 | 只发送缺少的片，然后请求合并，返回文件地址 |
+| [`open`](../../../webapp/src/lib/transfers.js#L307) | 本地记录 | 找回或新建上传会话，得到已收到的片号 |
+| [`upload`](../../../webapp/src/lib/transfers.js#L333) | 会话 | 只发送缺少的片，然后请求合并，返回文件地址 |
 | [`handlePutPart`](../../../chat/server/hdl_files_chunked.go#L544) | 一片内容 | 核对长度和摘要，写入磁盘并登记 |
 | [`WriteChunk`](../../../chat/server/media/fs/chunked.go#L77) | 数据流 | 临时文件写完后再改名，不会留下半片 |
 | [`ChunkedPutPart`](../../../chat/server/db/mysql/chunked.go#L301) | 片号、摘要 | 同号同内容算成功，同号不同内容拒绝 |
@@ -38,7 +38,7 @@ cd chat && go run github.com/go-delve/delve/cmd/dlv@v1.28.0 test --build-flags="
 
 <details><summary>参考答案</summary>
 
-不够。同名同大小的文件内容可能已经改过。前半部分来自旧文件、后半部分来自新文件，拼出来的就是坏文件。页面会重新计算整个文件的摘要，与断网前保存的比较，不同就拒绝并保留原来的进度。见 [`select`](../../../webapp/src/lib/transfers.js#L180) 和 [`work`](../../../webapp/src/lib/transfers.js#L268)。
+不够。同名同大小的文件内容可能已经改过。前半部分来自旧文件、后半部分来自新文件，拼出来的就是坏文件。页面会重新计算整个文件的摘要，与断网前保存的比较，不同就拒绝并保留原来的进度。见 [`select`](../../../webapp/src/lib/transfers.js#L192) 和 [`work`](../../../webapp/src/lib/transfers.js#L281)。
 
 运行真实浏览器测试，观察只补传缺块：
 

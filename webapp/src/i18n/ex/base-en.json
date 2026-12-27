@@ -1264,5 +1264,29 @@
   "wallpapers": {
     "defaultMessage": "Wallpapers",
     "description": "Link or title for working with wallpapers."
+  },
+  "chat_pending": {
+    "defaultMessage": "Original chat deleted or unavailable · {count} pending"
+  },
+  "chat_unsent": {
+    "defaultMessage": "Not sent"
+  },
+  "chat_uncertain": {
+    "defaultMessage": "May have been delivered"
+  },
+  "chat_resend": {
+    "defaultMessage": "Resend"
+  },
+  "chat_discard": {
+    "defaultMessage": "Discard"
+  },
+  "chat_attachment": {
+    "defaultMessage": "Attachment"
+  },
+  "chat_confirm_unsent": {
+    "defaultMessage": "This message was not sent. Send it to the current chat?"
+  },
+  "chat_confirm_uncertain": {
+    "defaultMessage": "This message may have been delivered. Resend it to the current chat?"
   }
 }

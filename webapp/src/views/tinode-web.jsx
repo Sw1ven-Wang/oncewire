@@ -39,6 +39,14 @@ import { defaultWallpaper, updateFavicon } from '../lib/utils.js';
 const POP_SOUND = new Audio('audio/msg.m4a');
 
 const messages = defineMessages({
+  chat_pending: {id: 'chat_pending', defaultMessage: 'Original chat deleted or unavailable · {count} pending'},
+  chat_unsent: {id: 'chat_unsent', defaultMessage: 'Not sent'},
+  chat_uncertain: {id: 'chat_uncertain', defaultMessage: 'May have been delivered'},
+  chat_resend: {id: 'chat_resend', defaultMessage: 'Resend'},
+  chat_discard: {id: 'chat_discard', defaultMessage: 'Discard'},
+  chat_attachment: {id: 'chat_attachment', defaultMessage: 'Attachment'},
+  chat_confirm_unsent: {id: 'chat_confirm_unsent', defaultMessage: 'This message was not sent. Send it to the current chat?'},
+  chat_confirm_uncertain: {id: 'chat_confirm_uncertain', defaultMessage: 'This message may have been delivered. Resend it to the current chat?'},
   storage_error: {
     id: 'outbox_storage_error',
     defaultMessage: 'Could not save the outbox. Check browser storage and try again.'
@@ -913,7 +921,8 @@ class TinodeWeb extends React.Component {
         this.handleError(this.props.intl.formatMessage(messages.storage_error), 'err'),
         {selectedTopic: () => this.state.topicSelected});
       this.outbox.onPending = pendingChats => this.setState({pendingChats});
-      this.outbox.confirmResend = () => window.confirm('原会话已删除或无法确认，消息可能已送达。确定重新发送到当前私聊？');
+      this.outbox.confirmResend = ({row}) => window.confirm(this.props.intl.formatMessage(
+        row.published === false ? messages.chat_confirm_unsent : messages.chat_confirm_uncertain));
     }
     const outbox = this.outbox, transfers = this.transfers;
     const restore = () => outbox.restore(reconnected).catch(outbox.report).then(() => transfers.restore());
@@ -1341,7 +1350,7 @@ class TinodeWeb extends React.Component {
     const pub = topic.createMessage(msg, false);
     if (reply) pub.head = {...pub.head, reply: '' + reply.seq};
     try {
-      await this.outbox.enqueue(topic, pub, cmid, instance || null);
+      await this.outbox.enqueue(topic, pub, cmid, instance === undefined ? null : instance || topic.instance);
     } catch (err) {
       // It is there already: the page was closed before the upload was forgotten.
       if (err.name !== 'ConstraintError') throw err;
@@ -2365,13 +2374,14 @@ class TinodeWeb extends React.Component {
         }
         {this.state.pendingChats.length > 0 && this.outbox?.active() &&
           <details className="pending-chats">
-            <summary>原私聊已删除或无法确认，{this.state.pendingChats.length} 条消息可能已送达</summary>
+            <summary>{this.props.intl.formatMessage(messages.chat_pending, {count: this.state.pendingChats.length})}</summary>
             {this.state.pendingChats.map(({draft, topic, row}) =>
               <div key={row.id}>
                 <p>{topic.public?.fn || row.topic} · {typeof draft.content === 'string' ? draft.content :
-                  draft.content?.txt?.trim() || '附件'}</p>
-                <button onClick={draft._retry}>重新发送</button>
-                <button onClick={draft._discard}>丢弃</button>
+                  draft.content?.txt?.trim() || this.props.intl.formatMessage(messages.chat_attachment)} · {
+                  this.props.intl.formatMessage(row.published === false ? messages.chat_unsent : messages.chat_uncertain)}</p>
+                <button onClick={draft._retry}>{this.props.intl.formatMessage(messages.chat_resend)}</button>
+                <button onClick={draft._discard}>{this.props.intl.formatMessage(messages.chat_discard)}</button>
               </div>)}
           </details>}
         {this.state.alertVisible ?

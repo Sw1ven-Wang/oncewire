@@ -1901,6 +1901,7 @@ export default class Topic {
     if (this._retired?.has(instance)) return false;
     const old = this.instance;
     this.instance = instance;
+    this._tinode.onChatBound?.(this);
     if (old) {
       (this._retired ||= new Set()).add(old);
       const flight = this._subscribePromise;

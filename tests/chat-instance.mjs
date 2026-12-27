@@ -49,6 +49,9 @@ try {
   await input.fill('uncertain-send');
   await input.press('Enter');
   await until(() => ack && b.data.some(d => d.head?.[CMID] === id));
+  await input.fill('queued-before-delete');
+  await input.press('Enter');
+  await messages.filter({hasText: 'queued-before-delete'}).first().waitFor();
   await input.fill('draft-kept');
   offline = true;
   await connection.ws.close({code: 1011});
@@ -64,9 +67,40 @@ try {
   await sleep(2500);
   check(publishes === 1 && (await b.history(a.uid)).length === 1, '旧待发不自动投递');
   check((await input.inputValue()) === 'draft-kept', '输入框内容保留');
-  await page.locator('.pending-chats button').last().click();
+  const pending = page.locator('.pending-chats > div');
+  const queued = pending.filter({hasText: 'queued-before-delete'});
+  const uncertain = pending.filter({hasText: 'uncertain-send'});
+  check(await pending.count() === 2 && /Not sent|未发送/.test(await queued.innerText()) &&
+    /May have been delivered|可能已送达/.test(await uncertain.innerText()), '区分尚未发出与可能已送达');
+  await queued.locator('button').last().click();
+  await uncertain.locator('button').last().click();
   await page.locator('.pending-chats').waitFor({state: 'detached'});
   check(publishes === 1, '可丢弃旧待发');
+
+  const peer = await signup(nodes.at(-1));
+  try {
+    await peer.sub('me');
+    await page.evaluate(() => { location.hash = ''; });
+    await input.waitFor({state: 'detached'});
+    await page.evaluate(uid => { location.hash = '#/' + uid; }, peer.uid);
+    await input.waitFor();
+    await page.locator('input[type=file]:not([accept]):not([data-testid])').last().setInputFiles({
+      name: 'first.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(5 << 20)
+    });
+    await page.locator('#image-preview .doc-card').waitFor();
+    await page.locator('#image-preview [aria-label="发送消息"], #image-preview [aria-label="Send message"]').first().click();
+    const found = await until(async () => {
+      const list = await peer.req('get', {topic: 'me', what: 'sub'});
+      return list.sub?.find(s => s.topic === a.uid && s.seq === 1);
+    }, 20000, 'first attachment');
+    await peer.sub(a.uid, {instance: found.instance});
+    const history = await peer.history(a.uid);
+    check(!!found.instance && history.length === 1 &&
+      history[0].content?.ent?.some(e => e.tp === 'EX' && e.data.size === 5 << 20),
+      '新联系人第一条大文件自动建聊并只发送一次');
+  } finally {
+    await peer.remove(); peer.close();
+  }
 } finally {
   await browser.close();
   await a.remove();

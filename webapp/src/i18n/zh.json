@@ -2268,5 +2268,53 @@
     "defaultMessage": "Uploading",
     "missing": false,
     "obsolete": false
+  },
+  "chat_pending": {
+    "translation": "原私聊已删除或无法确认，{count} 条消息待处理",
+    "defaultMessage": "Original chat deleted or unavailable · {count} pending",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_unsent": {
+    "translation": "未发送",
+    "defaultMessage": "Not sent",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_uncertain": {
+    "translation": "可能已送达",
+    "defaultMessage": "May have been delivered",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_resend": {
+    "translation": "重新发送",
+    "defaultMessage": "Resend",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_discard": {
+    "translation": "丢弃",
+    "defaultMessage": "Discard",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_attachment": {
+    "translation": "附件",
+    "defaultMessage": "Attachment",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_confirm_unsent": {
+    "translation": "这条消息尚未发送。确定发送到当前私聊？",
+    "defaultMessage": "This message was not sent. Send it to the current chat?",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_confirm_uncertain": {
+    "translation": "这条消息可能已送达。确定重新发送到当前私聊？",
+    "defaultMessage": "This message may have been delivered. Resend it to the current chat?",
+    "missing": false,
+    "obsolete": false
   }
 }

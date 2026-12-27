@@ -1114,12 +1114,27 @@ func (c *Cluster) userGone(name string, uid types.Uid, change types.ChatDeletion
 		return
 	}
 	go func() {
-		node := c.nodes[c.ring.Load().Get(name)]
-		if node == nil {
-			done(errors.New("cluster: no master"))
-			return
+		req := &ClusterUserGone{Topic: name, User: uid.UserId(), Instance: change.Instance, Final: change.Final}
+		// A failed notification cannot undo the commit. Complete the client request
+		// once, then retry in the background to evict any still-attached devices.
+		for attempt := 0; attempt < 3; attempt++ {
+			if attempt != 0 {
+				time.Sleep(time.Duration(attempt) * clusterRPCDeadline / 2)
+			}
+			node := c.nodes[c.ring.Load().Get(name)]
+			var err error
+			if node == nil {
+				err = errors.New("cluster: no master")
+			} else {
+				err = node.call("Cluster.UserGone", req, new(bool))
+			}
+			if attempt == 0 {
+				done(err)
+			}
+			if err == nil {
+				return
+			}
 		}
-		done(node.call("Cluster.UserGone", &ClusterUserGone{Topic: name, User: uid.UserId(), Instance: change.Instance, Final: change.Final}, new(bool)))
 	}()
 }
 

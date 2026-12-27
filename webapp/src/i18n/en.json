@@ -2268,5 +2268,53 @@
     "defaultMessage": "Uploading",
     "missing": false,
     "obsolete": false
+  },
+  "chat_pending": {
+    "translation": "Original chat deleted or unavailable · {count} pending",
+    "defaultMessage": "Original chat deleted or unavailable · {count} pending",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_unsent": {
+    "translation": "Not sent",
+    "defaultMessage": "Not sent",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_uncertain": {
+    "translation": "May have been delivered",
+    "defaultMessage": "May have been delivered",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_resend": {
+    "translation": "Resend",
+    "defaultMessage": "Resend",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_discard": {
+    "translation": "Discard",
+    "defaultMessage": "Discard",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_attachment": {
+    "translation": "Attachment",
+    "defaultMessage": "Attachment",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_confirm_unsent": {
+    "translation": "This message was not sent. Send it to the current chat?",
+    "defaultMessage": "This message was not sent. Send it to the current chat?",
+    "missing": false,
+    "obsolete": false
+  },
+  "chat_confirm_uncertain": {
+    "translation": "This message may have been delivered. Resend it to the current chat?",
+    "defaultMessage": "This message may have been delivered. Resend it to the current chat?",
+    "missing": false,
+    "obsolete": false
   }
 }
