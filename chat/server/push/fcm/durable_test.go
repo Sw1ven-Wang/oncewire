@@ -1,11 +1,20 @@
 package fcm
 
 import (
+	"encoding/json"
 	"errors"
-	"google.golang.org/api/googleapi"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/tinode/chat/server/push"
+	"github.com/tinode/chat/server/push/common"
+	t "github.com/tinode/chat/server/store/types"
+	fcmv1 "google.golang.org/api/fcm/v1"
+	"google.golang.org/api/googleapi"
+	"google.golang.org/api/option"
 )
 
 func TestDurableOutcomes(t *testing.T) {
@@ -28,5 +37,56 @@ func TestDurableOutcomes(t *testing.T) {
 		if e, ok := c.e.(*googleapi.Error); ok && e.Code == 429 && o.After != 90*time.Second {
 			t.Fatal(o)
 		}
+	}
+}
+
+type memoryTransport func(*http.Request) (*http.Response, error)
+
+func (f memoryTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestIndividualDeviceDeliveries(test *testing.T) {
+	var payloads []*fcmv1.Message
+	transport := memoryTransport(func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		var body fcmv1.SendMessageRequest
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		payloads = append(payloads, body.Message)
+		code, response := 200, "{}"
+		if len(payloads) == 1 {
+			code, response = 503, `{"error":{"code":503,"message":"unavailable"}}`
+		}
+		return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
+	})
+	api, err := fcmv1.NewService(test.Context(), option.WithHTTPClient(&http.Client{Transport: transport}))
+	if err != nil {
+		test.Fatal(err)
+	}
+	previous := handler
+	defer func() { handler = previous }()
+	cfg := &common.Config{Enabled: true}
+	handler = Handler{v1: api, projectID: "local", delivery: &configType{Android: cfg, Apns: cfg}}
+	from, to := t.Uid(1), t.Uid(2)
+	badge := 9
+	pl := push.Payload{What: push.ActMsg, From: from.UserId(), Topic: from.P2PName(to), SeqId: 4, Silent: true, Content: "example"}
+	for i, platform := range []string{"android", "ios", "web"} {
+		got := Deliver(test.Context(), "1-2/4", pl, to, t.DeviceDef{Platform: platform, DeviceId: platform}, &badge)
+		if len(payloads) != i+1 || got.Retry != (i == 0) || i > 0 && got.Reason != "" {
+			test.Fatal(i, got)
+		}
+		msg := payloads[i]
+		if msg.Token != platform || msg.Data["topic"] != from.UserId() || msg.Data["event"] != "1-2/4" || msg.Data["unread"] != "9" || msg.Data["silent"] != "true" {
+			test.Fatal("per-device fields", i)
+		}
+	}
+	if a := payloads[0].Android; a == nil || a.Notification != nil {
+		test.Fatal("audible android")
+	}
+	var p struct {
+		Aps common.Aps `json:"aps"`
+	}
+	if err = json.Unmarshal(payloads[1].Apns.Payload, &p); err != nil || p.Aps.Badge == nil || *p.Aps.Badge != 9 || p.Aps.Alert != nil || (p.Aps.Sound != nil && p.Aps.Sound != "") {
+		test.Fatal("audible ios or incorrect badge", err)
 	}
 }
