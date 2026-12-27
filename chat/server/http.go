@@ -111,21 +111,25 @@ Loop:
 	for {
 		select {
 		case <-stop:
-			// Flip the flag that we are terminating and close the Accept-ing socket, so no new connections are possible.
-			globals.shuttingDown.Store(true)
-			// Give server 2 seconds to shut down.
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			if err := server.Shutdown(ctx); err != nil {
-				// failure/timeout shutting down the server gracefully
-				logs.Err.Println("HTTP server failed to terminate gracefully", err)
+			var watchdog *time.Timer
+			if l := globals.lifecycle; l != nil && l.drain {
+				l.drainAccess(server, globals.sessionStore)
+				watchdog = l.drainMaster(globals.sessionStore)
+				globals.shuttingDown.Store(true)
+			} else {
+				globals.shuttingDown.Store(true)
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				if err := server.Shutdown(ctx); err != nil {
+					logs.Err.Println("HTTP server failed to terminate gracefully", err)
+				}
+				cancel()
 			}
 
-			// While the server shuts down, termianate all sessions.
+			// Terminate any remaining sessions.
 			globals.sessionStore.Shutdown()
 
 			// Wait for http server to stop Accept()-ing connections.
 			<-httpdone
-			cancel()
 
 			// Terminate plugin connections.
 			pluginsShutdown()
@@ -142,9 +146,18 @@ Loop:
 
 			// Wait for the hub to finish.
 			<-hubdone
+			if watchdog != nil {
+				globals.hub.stopping.Range(func(t, _ any) bool {
+					<-t.(*Topic).done
+					return true
+				})
+			}
 
 			// Keep the lease machinery and peer links until the topics stop.
 			globals.cluster.shutdown()
+			if watchdog != nil {
+				watchdog.Stop()
+			}
 			statsShutdown()
 
 			// Stop updating users cache

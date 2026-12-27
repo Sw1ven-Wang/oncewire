@@ -363,6 +363,9 @@ func (s *Session) beginHistory(msg *ClientComMessage) bool {
 
 // written updates the accounting after a message was written to the client.
 func (s *Session) written(msg *ServerComMessage) {
+	if s.drain != nil {
+		s.drain.answered("", msg)
+	}
 	msg.acked()
 	if msg.history != nil {
 		historyMemory.free(msg)

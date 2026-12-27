@@ -107,6 +107,9 @@ func (ss *SessionStore) NewSession(conn any, sid string) (*Session, int) {
 	}
 
 	s.subs = make(map[string]*Subscription)
+	if l := globals.lifecycle; l != nil && l.drain && (s.proto == WEBSOCK || s.proto == MULTIPLEX) {
+		s.drain = newSessionDrain()
+	}
 	s.send = make(chan any, sendQueueLimit+32) // buffered
 	if s.proto == MULTIPLEX {
 		// Carries the traffic of all users of the peer node in one topic.

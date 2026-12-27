@@ -640,6 +640,13 @@ type Cluster struct {
 
 // TopicMaster is a gRPC endpoint which receives requests sent by proxy topic to master topic.
 func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
+	if l := globals.lifecycle; l != nil && l.drain {
+		if !l.master.enter() {
+			*rejected = true
+			return nil
+		}
+		defer l.master.leave()
+	}
 	if globals.shuttingDown.Load() || c.stopped.Load() {
 		*rejected = true
 		return nil
@@ -759,6 +766,15 @@ func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
 	if msg.CliMsg != nil {
 		msg.CliMsg.sess = sess
 		msg.CliMsg.init = true
+		if d := msess.drain; d != nil && sess != nil && msg.CliMsg.Id != "" {
+			key := drainKey{sess.sid, msg.CliMsg.Id}
+			d.track(key.sid, msg.CliMsg)
+			defer func() {
+				if *rejected {
+					d.complete(key, true)
+				}
+			}()
+		}
 	}
 
 	switch msg.ReqType {
@@ -920,6 +936,9 @@ func (c *Cluster) UserCacheUpdate(msg *UserCacheReq, rejected *bool) error {
 
 // Ping establishes a new incoming generation and detects process restarts.
 func (c *Cluster) Ping(ping *ClusterPing, match *bool) error {
+	if c.stopped.Load() {
+		return errStaleGeneration
+	}
 	if ring := c.ring.Load(); ring != nil {
 		*match = ping.Signature == ring.Signature()
 	}
@@ -1587,6 +1606,9 @@ func (sess *Session) clusterWriteLoop(forTopic string) {
 				logs.Warn.Printf("cluster: response to proxy failed \"%s\": %s", sess.sid, err.Error())
 				sess.finishMux()
 				return
+			}
+			if sess.drain != nil {
+				sess.drain.answered(sess.unsent[0].OrigSid, sess.unsent[0].SrvMsg)
 			}
 			historyMemory.free(sess.unsent[0].Batch...)
 			sess.unsent[0] = nil

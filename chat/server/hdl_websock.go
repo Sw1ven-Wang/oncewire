@@ -71,7 +71,18 @@ func (sess *Session) readLoop() {
 			return
 		}
 		statsInc("IncomingMessagesWebsockTotal", 1)
+		if sess.drain == nil {
+			sess.dispatchRaw(raw)
+			continue
+		}
+		if !sess.drain.enter() {
+			// A read was blocked when the session was frozen. Leave this
+			// frame unacknowledged for the client's persistent outbox.
+			<-sess.drain.written
+			return
+		}
 		sess.dispatchRaw(raw)
+		sess.drain.leave()
 	}
 }
 
@@ -101,6 +112,9 @@ func (sess *Session) writeLoop() {
 		ticker.Stop()
 		// Break readLoop.
 		sess.closeWS()
+		if sess.drain != nil {
+			close(sess.drain.written)
+		}
 	}()
 
 	for {
@@ -111,6 +125,9 @@ func (sess *Session) writeLoop() {
 				return
 			}
 			switch v := msg.(type) {
+			case shutdownFrame:
+				sess.sendMessage(sess.serializeAndUpdateStats(NoErrShutdown(types.TimeNow())))
+				return
 			case []*ServerComMessage: // batch of unserialized messages
 				for i, msg := range v {
 					w := sess.serializeAndUpdateStats(msg)
@@ -229,4 +246,8 @@ func serveWebSocket(wrt http.ResponseWriter, req *http.Request) {
 	// Otherwise "too many open files" will happen.
 	go sess.writeLoop()
 	go sess.readLoop()
+	if sess.drain != nil && globals.lifecycle.removed.Load() {
+		// A handshake admitted before TERM completed after the snapshot.
+		sess.stopSession(sess.serializeAndUpdateStats(NoErrShutdown(types.TimeNow())))
+	}
 }

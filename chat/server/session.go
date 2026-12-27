@@ -71,7 +71,8 @@ type Session struct {
 	sid string
 
 	// Websocket. Set only for websocket sessions.
-	ws *websocket.Conn
+	ws    *websocket.Conn
+	drain *sessionDrain
 
 	// Pointer to session's record in sessionStore. Set only for Long Poll sessions.
 	lpTracker *list.Element
@@ -332,6 +333,9 @@ func (s *Session) finishMux() {
 	s.subs = make(map[string]*Subscription)
 	s.subsLock.Unlock()
 
+	if s.drain != nil {
+		close(s.drain.written)
+	}
 	s.closeRPC()
 	if n := s.clnode; n != nil {
 		// A successor may have the same ID as soon as the store forgets it.
@@ -757,6 +761,9 @@ func (s *Session) dispatch(msg *ClientComMessage) {
 		return
 	}
 
+	if s.drain != nil {
+		s.drain.track("", msg)
+	}
 	if globals.cluster.isPartitioned() {
 		// The cluster is partitioned due to network or other failure and this node is a part of the smaller partition.
 		// In order to avoid data inconsistency across the cluster we must reject all requests.

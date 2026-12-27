@@ -14,6 +14,7 @@ import (
 // Probes and connection draining can be enabled independently. The main
 // listener starts after the internal metrics listener and the RPC server.
 type nodeLifecycle struct {
+	master                     drainQueue
 	probes, drain              bool
 	started, draining, removed atomic.Bool
 	lastGood                   atomic.Pointer[time.Time]
