@@ -1,0 +1,13 @@
+# im-525f319 2026-12-27 02:01:01 bash tests/backup.sh
+校验通过 .run/backup-mod-20261227-020115-qzSmjL
+已备份 .run/backup-mod-20261227-020124-Teh1K7
+已恢复 .run/backup-mod-20261227-020115-qzSmjL。请启动与该备份相同版本的程序。
+PASS 空卷恢复数据库、附件和分片
+PASS 校验失败不覆盖现有数据
+已备份 .run/backup-mod-20261227-020146-KZHZ6H
+已恢复 .run/backup-mod-20261227-020139-Xe1TIJ。请启动与该备份相同版本的程序。
+PASS 恢复前的配套备份可回读
+已备份 .run/backup-mod-20261227-020155-cuB07P
+已恢复 .run/backup-mod-20261227-020115-qzSmjL/../legacy-im-backup-test.sql。请启动与该备份相同版本的程序。
+PASS 旧 SQL 只恢复数据库
+exit 0

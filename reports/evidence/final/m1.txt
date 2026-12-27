@@ -1,28 +1,29 @@
+# im-525f319 2026-12-27 02:10:32 node tests/run-m1.mjs
 ====================================================================
-M1 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-1f59a93
+M1 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-525f319
 ====================================================================
 
 >>> 运行套件: m1-protocol.mjs ...
-  [PASS] P1_T02_lost_ack_concurrent_20 (1851ms) T02 丢首次确认后同编号并发重试 20 次 — topic=grppujp1e5J2Eo seq=1 retries=20/20(dup=true) coldRace=1+19dup dbRows=+1/+1 bobCopies=1/1 unread=+1
-  [PASS] P2_T03_same_content_two_cmids (489ms) T03 同文两编号保留两条 — topic=grpf2NvGOmwtHo seqs=1,2 dbRows=+2 bobCopies=2 unread=+2
-  [PASS] P3_T03_same_cmid_diff_content (659ms) T03 同编号不同内容 409 冲突与规范 JSON 判等 — topic=grp6--WYU11V_0 conflict=409(what=cmid) canonDup=202(dup=true) headConflict=409 dbRows unchanged
-  [PASS] P4_cmid_format_bounds (755ms) 编号格式边界校验（非法 400 / 16 与 64 合法） — topic=grpyoalrlJedP8 invalid=9/9(400) valid16/64=202+dup dbRows=+2 bobCopies=2 unread=+2
-  [PASS] P5_T05_legacy_no_cmid (426ms) T05 旧客户端无编号兼容发送 — topic=grpopLTLcYPNzQ seqs=1,2,3 dbRows=+3 bobCopies=3 unread=+3
-  [PASS] P6_lost_write_perm_retry (779ms) 失去写权限后同编号重试被 403 拒绝 — topic=grpDIYSKfGALQI afterRevokeW=403 dbRows unchanged bobCopies=0 unread unchanged
-  [PASS] P7_hard_delete_late_retry (933ms) 硬删除后迟到重试返回 deleted:true 且不复活 — topic=grpB7bXmVflzgY seq=1 lateRetry=202(dup=true,deleted=true) lateConflict=409 resurrected=false dbRows unchanged bobCopies=0
-  [PASS] P8_p2p_canonical_dedup (1256ms) 私聊规范会话名 p2pXXX 去重验证 — p2p=p2pQDGKqBez4B_xdlSm16dFbA seq=5 dup=true dbRows=+1 bobCopies=1 unread=+1
-  [PASS] P9_r2_missing_attachment_422 (793ms) r2/r3 附件缺失：无编号照常 202，有编号 422 且无部分写入 — topic=grpySQE4X5zWRY noCmid=202 withCmid=422(what=attachment) noPartialWrite
+  [PASS] P1_T02_lost_ack_concurrent_20 (1879ms) T02 丢首次确认后同编号并发重试 20 次 — topic=grp6Ype3aukZqo seq=1 retries=20/20(dup=true) coldRace=1+19dup dbRows=+1/+1 bobCopies=1/1 unread=+1
+  [PASS] P2_T03_same_content_two_cmids (485ms) T03 同文两编号保留两条 — topic=grp7QY-Y2YPK1s seqs=1,2 dbRows=+2 bobCopies=2 unread=+2
+  [PASS] P3_T03_same_cmid_diff_content (680ms) T03 同编号不同内容 409 冲突与规范 JSON 判等 — topic=grp8hiNUv_wtIo conflict=409(what=cmid) canonDup=202(dup=true) headConflict=409 dbRows unchanged
+  [PASS] P4_cmid_format_bounds (767ms) 编号格式边界校验（非法 400 / 16 与 64 合法） — topic=grpLv_zvNkp3UQ invalid=9/9(400) valid16/64=202+dup dbRows=+2 bobCopies=2 unread=+2
+  [PASS] P5_T05_legacy_no_cmid (449ms) T05 旧客户端无编号兼容发送 — topic=grp9s1XLIG71QM seqs=1,2,3 dbRows=+3 bobCopies=3 unread=+3
+  [PASS] P6_lost_write_perm_retry (813ms) 失去写权限后同编号重试被 403 拒绝 — topic=grp3Wv1zOErxTc afterRevokeW=403 dbRows unchanged bobCopies=0 unread unchanged
+  [PASS] P7_hard_delete_late_retry (968ms) 硬删除后迟到重试返回 deleted:true 且不复活 — topic=grp0uEOr4tw0BQ seq=1 lateRetry=202(dup=true,deleted=true) lateConflict=409 resurrected=false dbRows unchanged bobCopies=0
+  [PASS] P8_p2p_canonical_dedup (1323ms) 私聊规范会话名 p2pXXX 去重验证 — p2p=p2plJ-2kgbzvC_0hheDyJCcaQ seq=7 dup=true dbRows=+1 bobCopies=1 unread=+1
+  [PASS] P9_r2_missing_attachment_422 (713ms) r2/r3 附件缺失：无编号照常 202，有编号 422 且无部分写入 — topic=grpemnYa9bhPF8 noCmid=202 withCmid=422(what=attachment) noPartialWrite
 
 >>> 运行套件: m1-browser.mjs ...
-  [PASS] B1_T01_login_group_p2p (7314ms) T01 三账号登录、改造版标识、建群与私聊 — group=QA群-06126 build=im-1f59a93 3-user group+p2p verified
-  [PASS] B2_T02_drop_ack_retry_single_bubble (8812ms) T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 — cmid=4009ddb0-f88a-4e76-9ae2-c46a2cb85872 seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
-  [PASS] B3_r2_202_noseq_unconfirmed (109ms) r2 无 params.seq 的 202 判为待确认，重试后单气泡 — 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
-  [PASS] B4_refresh_recovery (1847ms) 刷新恢复：未送达草稿刷新后恢复并可重试送达 — recoveredStatus=unconfirmed -> delivered alice=1 bob=1
-  [PASS] B5_T05_logout_switch_account (4386ms) T05 退出换账号不见他人待发草稿 — carolSeesAliceDraft=false leakedPubs=0 aliceSwitchBackRecovered=true
-  [PASS] B6_offline_external_network (1046ms) 断外网仍可正常加载页面且无外部依赖 — externalRequests=0 pageErrors=0 loadedFonts=Material Icons,Roboto
+  [PASS] B1_T01_login_group_p2p (7499ms) T01 三账号登录、改造版标识、建群与私聊 — group=QA群-44992 build=im-525f319 3-user group+p2p verified
+  [PASS] B2_T02_drop_ack_retry_single_bubble (8810ms) T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 — cmid=71f8d77b-7baf-4a98-b601-6c0ff0275dde seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
+  [PASS] B3_r2_202_noseq_unconfirmed (128ms) r2 无 params.seq 的 202 判为待确认，重试后单气泡 — 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
+  [PASS] B4_refresh_recovery (1913ms) 刷新恢复：未送达草稿刷新后恢复并可重试送达 — recoveredStatus=unconfirmed -> delivered alice=1 bob=1
+  [PASS] B5_T05_logout_switch_account (4581ms) T05 退出换账号不见他人待发草稿 — carolSeesAliceDraft=false leakedPubs=0 aliceSwitchBackRecovered=true
+  [PASS] B6_offline_external_network (1116ms) 断外网仍可正常加载页面且无外部依赖 — externalRequests=0 pageErrors=0 loadedFonts=Material Icons,Roboto
 
 ==================== M1 逐项验收结果汇总 ====================
-目标: http://127.0.0.1:6290 (im-rv, build=im-1f59a93) | 总耗时: 32.3s
+目标: http://127.0.0.1:6290 (im-rv, build=im-525f319) | 总耗时: 32.8s
   PASS | P1_T02_lost_ack_concurrent_20        | T02 丢首次确认后同编号并发重试 20 次
   PASS | P2_T03_same_content_two_cmids        | T03 同文两编号保留两条
   PASS | P3_T03_same_cmid_diff_content        | T03 同编号不同内容 409 冲突与规范 JSON 判等
@@ -41,3 +42,4 @@ M1 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im
 -------------------------------------------------------------
 合计: PASS=15  FAIL=0  总计=15
 =============================================================
+exit 0

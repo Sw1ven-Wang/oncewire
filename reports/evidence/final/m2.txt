@@ -1,27 +1,28 @@
+# im-525f319 2026-12-27 02:11:05 node tests/run-m2.mjs
 ====================================================================
-M2 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-1f59a93
+M2 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-525f319
 ====================================================================
 
 >>> 阶段 1：运行协议套件 + M2 主浏览器套件（并行）...
-  [PASS] P_T06_offline_1000_plus_100_gaps (7826ms) T06 协议：离线积压 1000 条 + 补拉期间 100 条 + 硬/软删 + 丢尾推送对账 + 请求有上限 — topic=grpMHce0WqpToE finalSeq=1106 visibleMatch=1087/1087 unreadCap=1000 getReqs=13
-  [PASS] P_T07_read_monotonic_concurrent_and_unread (2443ms) T07 协议：两设备先90后50、并发上报不回退、自发不推进read、删除扣减未读 — topic=grpNJmW2XahOec 90->50=90 concurrent=110 ownPubRead=110(unread=10) afterDelUnread=8
-  [PASS] P_T08_removed_member_and_attachment_acl (843ms) T08 协议：移出成员全链路拒绝（sub/pub/get/note/附件五种访问）+ 例外 + 重入恢复 — topic=grpVVMfCCIi3FQ kick(sub/pub/get/note/5xAtt)=403/404 softDelRevoke=404 uploader=200 avatar=200 carol=200 rejoin=200
-  [PASS] P_avatar_leak (540ms) T08 头像越权防护（他人附件不得借资料公开） — PASS 仅声明引用、不放入头像：非成员仍 404 set=200 | PASS 把他人文件放入头像字段：非成员仍 404 set=200 | PASS 对照：本人上传的头像所有登录用户可读 set=200
-  [PASS] P_signup_avatar (512ms) T08 注册头像例外（newacc 可读、他人文件仍 404） — PASS 注册成功 201 created | PASS 注册头像对登录用户可读  | PASS 他人已上传的文件不能借注册公开
-  [PASS] B_T06_offline_1000_plus_100_scroll_reconcile (12057ms) T06 浏览器：离线1000+补拉中100+硬软删+乱序+丢尾推送对账+上滚全量核对DB+请求有上限 — topic=grpUOjA6_3ZmbM domMatchDB=1087/1087 outOfOrderSwapped=true lostLastRecovered=seq:1106 getReqs=14(idle+0)
-  [PASS] B_T07_multidevice_bg_blur_partial_scroll (17669ms) T07 浏览器：后台标签页与失焦窗口不清未读、半屏滚动不超报、设备1读完设备2角标更新 — topic=grpSZjujsjJRa4 bgReads=0 blurReads=0 partial1=10 partial2=30 final=40 dev2Unread=40->0
-  [PASS] B_T08_evicted_ui (1628ms) T08 浏览器：被移出群后展示失权提示、清空内存消息、停止同步 — topic=grpodHFYpxvVng banner="你已不在此会话中" msgsCleared=0
-  [PASS] B_R2_search_rejoin_input_enabled (2972ms) R2 回归检查：未打开会话时收到退群通知，再经搜索重入后输入框可用 — topic=grp2USv8YY9VLY searchRejoinInputEnabled=true sent=ok
-  [PASS] B_R3_older_pinned_message_jump (3598ms) R3 回归检查：点击早于当前100条窗口的置顶消息可正常跳转展示 — topic=grpcA9MJKE8b1s pinnedSeq5Visible=true consoleErrors=0
+  [PASS] P_T06_offline_1000_plus_100_gaps (7817ms) T06 协议：离线积压 1000 条 + 补拉期间 100 条 + 硬/软删 + 丢尾推送对账 + 请求有上限 — topic=grpiCUedf3ER_0 finalSeq=1106 visibleMatch=1087/1087 unreadCap=1000 getReqs=13
+  [PASS] P_T07_read_monotonic_concurrent_and_unread (2506ms) T07 协议：两设备先90后50、并发上报不回退、自发不推进read、删除扣减未读 — topic=grp_PldHz8d728 90->50=90 concurrent=110 ownPubRead=110(unread=10) afterDelUnread=8
+  [PASS] P_T08_removed_member_and_attachment_acl (884ms) T08 协议：移出成员全链路拒绝（sub/pub/get/note/附件五种访问）+ 例外 + 重入恢复 — topic=grpu2ACUbtC9XY kick(sub/pub/get/note/5xAtt)=403/404 softDelRevoke=404 uploader=200 avatar=200 carol=200 rejoin=200
+  [PASS] P_avatar_leak (439ms) T08 头像越权防护（他人附件不得借资料公开） — PASS 仅声明引用、不放入头像：非成员仍 404 set=200 | PASS 把他人文件放入头像字段：非成员仍 404 set=200 | PASS 对照：本人上传的头像所有登录用户可读 set=200
+  [PASS] P_signup_avatar (548ms) T08 注册头像例外（newacc 可读、他人文件仍 404） — PASS 注册成功 201 created | PASS 注册头像对登录用户可读  | PASS 他人已上传的文件不能借注册公开
+  [PASS] B_T06_offline_1000_plus_100_scroll_reconcile (12841ms) T06 浏览器：离线1000+补拉中100+硬软删+乱序+丢尾推送对账+上滚全量核对DB+请求有上限 — topic=grpmfqKgQHUyCw domMatchDB=1087/1087 outOfOrderSwapped=true lostLastRecovered=seq:1106 getReqs=14(idle+0)
+  [PASS] B_T07_multidevice_bg_blur_partial_scroll (17884ms) T07 浏览器：后台标签页与失焦窗口不清未读、半屏滚动不超报、设备1读完设备2角标更新 — topic=grppiqyFJ7WlEk bgReads=0 blurReads=0 partial1=10 partial2=30 final=40 dev2Unread=40->0
+  [PASS] B_T08_evicted_ui (1663ms) T08 浏览器：被移出群后展示失权提示、清空内存消息、停止同步 — topic=grpF-t__mauoYw banner="你已不在此会话中" msgsCleared=0
+  [PASS] B_R2_search_rejoin_input_enabled (3035ms) R2 回归检查：未打开会话时收到退群通知，再经搜索重入后输入框可用 — topic=grpRk12bTOnVtg searchRejoinInputEnabled=true sent=ok
+  [PASS] B_R3_older_pinned_message_jump (3274ms) R3 回归检查：点击早于当前100条窗口的置顶消息可正常跳转展示 — topic=grpqWs4REPTjGU pinnedSeq5Visible=true consoleErrors=0
 
 >>> 阶段 2：运行纳入的浏览器专项套件（m2-edit-read + m2-rejoin-read x3，并行）...
-  [PASS] B_edit_read (22761ms) r4 替换消息/跳底屏障/2100条截断窗口/多端重入 — PASS offline edits, jump and scroll preserve unseen gap at 29 | PASS second tab rejoined without reload | PASS 2100 new messages, clipped window, older history and read barrier
-  [PASS] B_rejoin_read_present (27363ms) R1 退群重入已读屏障（present：首包带 unread） — OBSERVE 首行轨迹 29,201,206,211,216,221,226,231,236,241,246,251,256,261 ... 展示过 114 已读范围内从未展示 0 | OBSERVE present read 14 -> 42 rows 29-300 divider 1 | PASS present rejoin must not report undisplayed messages as read
-  [PASS] B_rejoin_read_missing (27203ms) R1 退群重入已读屏障（missing：首包缺 unread） — OBSERVE 首行轨迹 29,201,206,211,216,221,226,231,236,241,246,251,256,261 ... 展示过 114 已读范围内从未展示 0 | OBSERVE missing read 14 -> 42 rows 29-300 divider 1 | PASS missing rejoin must not report undisplayed messages as read
-  [PASS] B_rejoin_read_late (27530ms) R1 退群重入已读屏障（late：计数晚 3s 到达） — OBSERVE 首行轨迹 15,201,206,211,216,221,226,231,236,241,246,251,256,261 ... 展示过 114 已读范围内从未展示 0 | OBSERVE late read 14 -> 28 rows 15-300 divider 1 | PASS late rejoin must not report undisplayed messages as read
+  [PASS] B_edit_read (24463ms) r4 替换消息/跳底屏障/2100条截断窗口/多端重入 — PASS offline edits, jump and scroll preserve unseen gap at 29 | PASS second tab rejoined without reload | PASS 2100 new messages, clipped window, older history and read barrier
+  [PASS] B_rejoin_read_present (27546ms) R1 退群重入已读屏障（present：首包带 unread） — OBSERVE 首行轨迹 15,201,206,211,216,221,226,231,236,241,246,251,256,261 ... 展示过 114 已读范围内从未展示 0 | OBSERVE present read 14 -> 28 rows 15-300 divider 1 | PASS present rejoin must not report undisplayed messages as read
+  [PASS] B_rejoin_read_missing (28846ms) R1 退群重入已读屏障（missing：首包缺 unread） — OBSERVE 首行轨迹 15,201,206,211,216,221,226,231,236,241,246,251,256,261 ... 展示过 114 已读范围内从未展示 0 | OBSERVE missing read 14 -> 28 rows 15-300 divider 1 | PASS missing rejoin must not report undisplayed messages as read
+  [PASS] B_rejoin_read_late (29138ms) R1 退群重入已读屏障（late：计数晚 3s 到达） — OBSERVE 首行轨迹 15,201,206,211,216,221,226,231,236,241,246,251,256,261 ... 展示过 114 已读范围内从未展示 0 | OBSERVE late read 14 -> 28 rows 15-300 divider 1 | PASS late rejoin must not report undisplayed messages as read
 
 ==================== M2 逐项验收结果汇总 ====================
-目标: http://127.0.0.1:6290 (im-rv, build=im-1f59a93) | 总耗时: 66.2s
+目标: http://127.0.0.1:6290 (im-rv, build=im-525f319) | 总耗时: 68.6s
   PASS | P_T06_offline_1000_plus_100_gaps             | T06 协议：离线积压 1000 条 + 补拉期间 100 条 + 硬/软删 + 丢尾推送对账 + 请求有上限
   PASS | P_T07_read_monotonic_concurrent_and_unread   | T07 协议：两设备先90后50、并发上报不回退、自发不推进read、删除扣减未读
   PASS | P_T08_removed_member_and_attachment_acl      | T08 协议：移出成员全链路拒绝（sub/pub/get/note/附件五种访问）+ 例外 + 重入恢复
@@ -39,3 +40,4 @@ M2 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im
 -------------------------------------------------------------
 合计: PASS=14  FAIL=0  总计=14
 =============================================================
+exit 0

@@ -1,80 +1,82 @@
-ok  	github.com/tinode/chat/server	26.095s
-ok  	github.com/tinode/chat/server/db/mysql	(cached)
-ok  	github.com/tinode/chat/server/store	(cached)
+# im-525f319 2026-12-27 01:59:33 env TEST_MYSQL_DSN=root:throwaway@tcp(127.0.0.1:13306)/?parseTime=true go -C chat test -race -p 1 -tags mysql faultinject ./server/ ./server/db/mysql/ ./server/store/... ./server/media/...
+ok  	github.com/tinode/chat/server	31.830s
+ok  	github.com/tinode/chat/server/db/mysql	45.616s
+ok  	github.com/tinode/chat/server/store	1.008s
 ?   	github.com/tinode/chat/server/store/mock_store	[no test files]
 ==================
 WARNING: DATA RACE
-Read at 0x00c00002e4e0 by goroutine 47:
+Read at 0x00c00012a4d0 by goroutine 66:
   github.com/tinode/chat/server/store/types.(*UidGenerator).Init()
-      chat/server/store/types/uidgen.go:25 +0x46
+      <仓库>/chat/server/store/types/uidgen.go:25 +0x46
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent.func1()
-      chat/server/store/types/uidgen_test.go:555 +0x6b
+      <仓库>/chat/server/store/types/uidgen_test.go:555 +0x6b
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent.gowrap1()
-      chat/server/store/types/uidgen_test.go:557 +0x38
+      <仓库>/chat/server/store/types/uidgen_test.go:557 +0x38
 
-Previous write at 0x00c00002e4e0 by goroutine 48:
+Previous write at 0x00c00012a4d0 by goroutine 48:
   github.com/tinode/chat/server/store/types.(*UidGenerator).Init()
-      chat/server/store/types/uidgen.go:26 +0x117
+      <仓库>/chat/server/store/types/uidgen.go:26 +0x117
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent.func1()
-      chat/server/store/types/uidgen_test.go:555 +0x6b
+      <仓库>/chat/server/store/types/uidgen_test.go:555 +0x6b
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent.gowrap1()
-      chat/server/store/types/uidgen_test.go:557 +0x38
+      <仓库>/chat/server/store/types/uidgen_test.go:557 +0x38
 
-Goroutine 47 (running) created at:
+Goroutine 66 (running) created at:
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent()
-      chat/server/store/types/uidgen_test.go:554 +0x113
+      <仓库>/chat/server/store/types/uidgen_test.go:554 +0x113
   testing.tRunner()
-      <本机路径> +0x21c
+      <Go>/go1.26.10/src/testing/testing.go:2036 +0x21c
   testing.(*T).Run.gowrap1()
-      <本机路径> +0x38
+      <Go>/go1.26.10/src/testing/testing.go:2101 +0x38
 
-Goroutine 48 (running) created at:
+Goroutine 48 (finished) created at:
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent()
-      chat/server/store/types/uidgen_test.go:554 +0x113
+      <仓库>/chat/server/store/types/uidgen_test.go:554 +0x113
   testing.tRunner()
-      <本机路径> +0x21c
+      <Go>/go1.26.10/src/testing/testing.go:2036 +0x21c
   testing.(*T).Run.gowrap1()
-      <本机路径> +0x38
+      <Go>/go1.26.10/src/testing/testing.go:2101 +0x38
 ==================
 ==================
 WARNING: DATA RACE
-Read at 0x00c00002e4e8 by goroutine 47:
+Read at 0x00c00012a4d8 by goroutine 49:
   github.com/tinode/chat/server/store/types.(*UidGenerator).Init()
-      chat/server/store/types/uidgen.go:28 +0x174
+      <仓库>/chat/server/store/types/uidgen.go:28 +0x174
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent.func1()
-      chat/server/store/types/uidgen_test.go:555 +0x6b
+      <仓库>/chat/server/store/types/uidgen_test.go:555 +0x6b
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent.gowrap1()
-      chat/server/store/types/uidgen_test.go:557 +0x38
+      <仓库>/chat/server/store/types/uidgen_test.go:557 +0x38
 
-Previous write at 0x00c00002e4e8 by goroutine 48:
+Previous write at 0x00c00012a4d8 by goroutine 48:
   github.com/tinode/chat/server/store/types.(*UidGenerator).Init()
-      chat/server/store/types/uidgen.go:29 +0x1c4
+      <仓库>/chat/server/store/types/uidgen.go:29 +0x1c4
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent.func1()
-      chat/server/store/types/uidgen_test.go:555 +0x6b
+      <仓库>/chat/server/store/types/uidgen_test.go:555 +0x6b
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent.gowrap1()
-      chat/server/store/types/uidgen_test.go:557 +0x38
+      <仓库>/chat/server/store/types/uidgen_test.go:557 +0x38
 
-Goroutine 47 (running) created at:
+Goroutine 49 (running) created at:
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent()
-      chat/server/store/types/uidgen_test.go:554 +0x113
+      <仓库>/chat/server/store/types/uidgen_test.go:554 +0x113
   testing.tRunner()
-      <本机路径> +0x21c
+      <Go>/go1.26.10/src/testing/testing.go:2036 +0x21c
   testing.(*T).Run.gowrap1()
-      <本机路径> +0x38
+      <Go>/go1.26.10/src/testing/testing.go:2101 +0x38
 
-Goroutine 48 (running) created at:
+Goroutine 48 (finished) created at:
   github.com/tinode/chat/server/store/types.TestUidGeneratorInitConcurrent()
-      chat/server/store/types/uidgen_test.go:554 +0x113
+      <仓库>/chat/server/store/types/uidgen_test.go:554 +0x113
   testing.tRunner()
-      <本机路径> +0x21c
+      <Go>/go1.26.10/src/testing/testing.go:2036 +0x21c
   testing.(*T).Run.gowrap1()
-      <本机路径> +0x38
+      <Go>/go1.26.10/src/testing/testing.go:2101 +0x38
 ==================
 --- FAIL: TestUidGeneratorInitConcurrent (0.00s)
     testing.go:1712: race detected during execution of test
 FAIL
-FAIL	github.com/tinode/chat/server/store/types	0.261s
-ok  	github.com/tinode/chat/server/media	(cached)
-ok  	github.com/tinode/chat/server/media/fs	(cached)
+FAIL	github.com/tinode/chat/server/store/types	0.281s
+ok  	github.com/tinode/chat/server/media	1.014s
+ok  	github.com/tinode/chat/server/media/fs	1.035s
 ?   	github.com/tinode/chat/server/media/s3	[no test files]
 FAIL
+exit 1

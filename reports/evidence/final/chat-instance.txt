@@ -1,0 +1,23 @@
+# im-525f319 2026-12-27 02:10:15 node tests/chat-instance.mjs
+PASS 另一设备与对方删除旧段
+PASS 重开后标识变化
+PASS 新段从 1 开始
+PASS 保留页面清除旧正文
+PASS 旧待发不自动投递
+PASS 输入框内容保留
+PASS 区分尚未发出与可能已送达
+PASS 可丢弃旧待发
+PASS 新联系人第一条大文件自动建聊并只发送一次
+exit 0
+
+# im-525f319 2026-12-27 02:03:05 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/chat-instance.mjs
+PASS 另一设备与对方删除旧段
+PASS 重开后标识变化
+PASS 新段从 1 开始
+PASS 保留页面清除旧正文
+PASS 旧待发不自动投递
+PASS 输入框内容保留
+PASS 区分尚未发出与可能已送达
+PASS 可丢弃旧待发
+PASS 新联系人第一条大文件自动建聊并只发送一次
+exit 0
