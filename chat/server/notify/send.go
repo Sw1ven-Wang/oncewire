@@ -222,10 +222,13 @@ func (s *service) complete(ctx context.Context, owner string, rows []result) err
 		ids = append(ids, r.MsgID)
 	}
 	// Lock parent rows first like the expiry sweep and overlapping workers.
-	q, args, _ := sqlx.In("SELECT msgid FROM notify_outbox FORCE INDEX(PRIMARY) WHERE msgid IN (?) ORDER BY msgid FOR UPDATE", ids)
+	q, args, _ := sqlx.In("SELECT msgid FROM notify_outbox FORCE INDEX(PRIMARY) WHERE msgid IN (?) AND purgeat IS NULL ORDER BY msgid FOR UPDATE", ids)
 	var locked []int64
 	if err = tx.SelectContext(ctx, &locked, q, args...); err != nil {
 		return err
+	}
+	if len(locked) == 0 {
+		return nil // all results arrived after expiry, purge or another completion
 	}
 	counts := map[string]int{}
 	for _, set := range groups {

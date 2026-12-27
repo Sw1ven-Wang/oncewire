@@ -225,14 +225,28 @@ func (s *service) cleanup(ctx context.Context) {
 		cancel()
 	}
 }
+
+// Find candidates without locking a secondary index, then recheck them
+// under primary-key locks. No future event can be held by a due-range scan.
+func dueEvents(ctx context.Context, tx *sqlx.Tx, filter, order string) ([]int64, error) {
+	var ids []int64
+	if err := tx.SelectContext(ctx, &ids, "SELECT msgid FROM notify_outbox FORCE INDEX(expires) WHERE "+filter+" ORDER BY "+order+" LIMIT 500"); err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	q, args, _ := sqlx.In("SELECT msgid FROM notify_outbox FORCE INDEX(PRIMARY) WHERE msgid IN (?) AND "+filter+" ORDER BY msgid FOR UPDATE SKIP LOCKED", ids)
+	var locked []int64
+	err := tx.SelectContext(ctx, &locked, q, args...)
+	return locked, err
+}
+
 func (s *service) sweep(ctx context.Context) error {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var ids []int64
-	if err = tx.SelectContext(ctx, &ids, `SELECT msgid FROM notify_outbox FORCE INDEX(expires) WHERE purgeat IS NULL AND expiresat<=UTC_TIMESTAMP(3) ORDER BY expiresat LIMIT 500 FOR UPDATE SKIP LOCKED`); err != nil {
+	ids, err := dueEvents(ctx, tx, "purgeat IS NULL AND expiresat<=UTC_TIMESTAMP(3)", "expiresat")
+	if err != nil {
 		return err
 	}
 	if len(ids) > 0 {
@@ -248,8 +262,8 @@ func (s *service) sweep(ctx context.Context) error {
 	}
 	// Select the oldest due rows using the expiry index, then delete only
 	// those primary keys. A single-table DELETE cannot take an index hint.
-	var purge []int64
-	if err = tx.SelectContext(ctx, &purge, "SELECT msgid FROM notify_outbox FORCE INDEX(expires) WHERE purgeat<=UTC_TIMESTAMP(3) ORDER BY purgeat LIMIT 500 FOR UPDATE SKIP LOCKED"); err != nil {
+	purge, err := dueEvents(ctx, tx, "purgeat<=UTC_TIMESTAMP(3)", "purgeat")
+	if err != nil {
 		return err
 	}
 	if len(purge) > 0 {

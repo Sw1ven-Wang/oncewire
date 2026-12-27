@@ -11,9 +11,11 @@ stamp=$(scripts/lab.sh cluster compose exec -T db bash -c 'MYSQL_PWD=$MYSQL_ROOT
 total=0
 while true; do
   n=$(printf '%s\n' "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;
-    UPDATE notify_outbox FORCE INDEX(unplanned) SET publishedat=NULL
-    WHERE plannedat IS NULL AND canceled=0 AND publishedat < LEAST('$cutoff','$stamp')
-    AND expiresat>UTC_TIMESTAMP(3) ORDER BY publishedat LIMIT 500; SELECT ROW_COUNT();" |
+    UPDATE (SELECT msgid FROM notify_outbox FORCE INDEX(unplanned)
+      WHERE plannedat IS NULL AND canceled=0 AND publishedat < LEAST('$cutoff','$stamp')
+      AND expiresat>UTC_TIMESTAMP(3) ORDER BY publishedat LIMIT 500 FOR UPDATE) due
+    STRAIGHT_JOIN notify_outbox o FORCE INDEX(PRIMARY) USING(msgid)
+    SET o.publishedat=NULL; SELECT ROW_COUNT();" |
     scripts/lab.sh cluster compose exec -T db bash -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot -BN tinode')
   [[ $n =~ ^[0-9]+$ ]]
   total=$((total+n))

@@ -92,7 +92,7 @@ func TestNotificationPlans(t *testing.T) {
 		t.Fatal("lease")
 	}
 	db.MustExec("DELETE FROM notify_outbox")
-	db.MustExec(seedEvents, 500)
+	db.MustExec(seedEvents, 1000)
 	var records []*kgo.Record
 	var ids []int64
 	for i := 1; i <= 128; i++ {
@@ -122,7 +122,7 @@ func TestNotificationPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.MustExec("UPDATE notify_outbox SET expiresat=UTC_TIMESTAMP(3)")
-	db.MustExec("UPDATE notify_outbox SET purgeat=UTC_TIMESTAMP(3) WHERE msgid=500")
+	db.MustExec("UPDATE notify_outbox SET purgeat=UTC_TIMESTAMP(3) WHERE msgid>500")
 	r.step = "sweep"
 	if err = s.sweep(ctx); err != nil {
 		t.Fatal(err)
@@ -131,12 +131,12 @@ func TestNotificationPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, q, ok := strings.Cut(string(script), "UPDATE notify_outbox")
+	_, q, ok := strings.Cut(string(script), "UPDATE (SELECT")
 	if !ok {
 		t.Fatal("missing requeue")
 	}
 	q, _, _ = strings.Cut(q, ";")
-	r.all = append(r.all, capturedSQL{"requeue", "UPDATE notify_outbox" + strings.NewReplacer("$stamp", "2026-01-01", "$cutoff", "2026-01-02").Replace(q), nil})
+	r.all = append(r.all, capturedSQL{"requeue", "UPDATE (SELECT" + strings.NewReplacer("$stamp", "2026-01-01", "$cutoff", "2026-01-02").Replace(q), nil})
 	db.SetMaxOpenConns(1)
 	db.MustExec("SET SESSION cte_max_recursion_depth=100001")
 	db.MustExec("DELETE FROM notify_outbox")
