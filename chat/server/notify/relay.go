@@ -238,7 +238,7 @@ func (s *service) sweep(ctx context.Context) error {
 	if len(ids) > 0 {
 		for _, stmt := range []string{
 			"UPDATE notify_tasks SET state='skipped',reason='expired',finishedat=UTC_TIMESTAMP(3) WHERE msgid IN (?) AND finishedat IS NULL",
-			"UPDATE notify_outbox SET reason='expired',canceled=1,plannedat=COALESCE(plannedat,UTC_TIMESTAMP(3)),purgeat=UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE WHERE msgid IN (?)",
+			"UPDATE notify_outbox o SET reason='expired',canceled=1,plannedat=COALESCE(plannedat,UTC_TIMESTAMP(3)),purgeat=" + purgeTime + " WHERE o.msgid IN (?)",
 		} {
 			q, args, _ := sqlx.In(stmt, ids)
 			if _, err = tx.ExecContext(ctx, q, args...); err != nil {

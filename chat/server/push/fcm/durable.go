@@ -99,7 +99,7 @@ func Deliver(ctx context.Context, event string, pl push.Payload, uid t.Uid, d t.
 			if json.Unmarshal(m.Apns.Payload, &p) != nil {
 				return push.Outcome{Reason: "invalid_payload"}
 			}
-			p.Aps.Sound = ""
+			p.Aps.Sound = nil
 			m.Apns.Payload, _ = json.Marshal(p)
 		}
 	case "web":

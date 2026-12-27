@@ -189,6 +189,11 @@ func (s *service) deliver(ctx context.Context, p *throttle, owner string, r task
 	return result{r, "accepted", "", 0}
 }
 
+// Retain failed tasks for investigation even if other devices expire later.
+const purgeTime = `IF(
+ EXISTS(SELECT 1 FROM notify_tasks q WHERE q.msgid=o.msgid AND q.state='failed'),
+ UTC_TIMESTAMP(3)+INTERVAL 1 DAY,UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE)`
+
 func (s *service) complete(ctx context.Context, owner string, rows []result) error {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
@@ -234,9 +239,7 @@ func (s *service) complete(ctx context.Context, owner string, rows []result) err
 		n, _ := res.RowsAffected()
 		counts[set[0].state] += int(n)
 	}
-	q, args, _ = sqlx.In(`UPDATE notify_outbox o SET purgeat=IF(
- EXISTS(SELECT 1 FROM notify_tasks q WHERE q.msgid=o.msgid AND q.state='failed'),
- UTC_TIMESTAMP(3)+INTERVAL 1 DAY,UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE)
+	q, args, _ = sqlx.In(`UPDATE notify_outbox o SET purgeat=`+purgeTime+`
  WHERE o.msgid IN (?) AND o.purgeat IS NULL
  AND NOT EXISTS(SELECT 1 FROM notify_tasks q WHERE q.msgid=o.msgid AND q.finishedat IS NULL)`, ids)
 	if _, err = tx.ExecContext(ctx, q, args...); err != nil {

@@ -86,7 +86,7 @@ func TestIndividualDeviceDeliveries(test *testing.T) {
 	var p struct {
 		Aps common.Aps `json:"aps"`
 	}
-	if err = json.Unmarshal(payloads[1].Apns.Payload, &p); err != nil || p.Aps.Badge == nil || *p.Aps.Badge != 9 || p.Aps.Alert != nil || (p.Aps.Sound != nil && p.Aps.Sound != "") {
+	if err = json.Unmarshal(payloads[1].Apns.Payload, &p); err != nil || p.Aps.Badge == nil || *p.Aps.Badge != 9 || p.Aps.Alert != nil || p.Aps.Sound != nil {
 		test.Fatal("audible ios or incorrect badge", err)
 	}
 }
