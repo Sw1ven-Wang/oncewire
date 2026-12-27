@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { Tinode } from 'tinode-sdk';
-import Outbox, { clientId, definiteFailure } from './outbox.js';
+import Outbox, { clientId, definiteFailure, throttleReason } from './outbox.js';
 
 const id = 'client-message-id';
 const msg = {content: 'hello', head: {reply: '3'}};
@@ -395,6 +395,44 @@ test('an overload is waited out for a limited time, then a manual retry works', 
   client.publishMessage.mockResolvedValue({code: 202, params: {seq: 4}});
   await entry.draft._retry();
   expect(topic.getClientMessage(id).seq).toBe(4);
+});
+
+test('a limiter outage holds later drafts behind the same ID, transport errors do not', async () => {
+  const {box, client, topic} = setup();
+  const refused = busy(503, 'rate_unavailable', 1800);
+  expect(throttleReason({...refused, transport: true})).toBeNull();
+  client.publishMessage.mockRejectedValue(refused);
+  await box.enqueue(topic, msg, id);
+  await first(box).flight;
+  expect(first(box).draft._throttled).toBe('rate_unavailable');
+  await box.enqueue(topic, {content: 'later'}, 'next');
+  await advance(box, 1700);
+  expect(client.publishMessage).toHaveBeenCalledTimes(1);
+  await advance(box, 30000);
+  expect(client.publishMessage.mock.calls.length).toBeGreaterThan(4);
+  expect(client.publishMessage.mock.calls.every(([pub]) => pub.head['x-im-cmid'] === id)).toBe(true);
+  client.publishMessage.mockResolvedValueOnce({code: 202, params: {seq: 1}})
+    .mockResolvedValueOnce({code: 202, params: {seq: 2}});
+  await advance(box, 2200);
+  expect(topic.getClientMessage(id).seq).toBe(1);
+  expect(topic.getClientMessage('next').seq).toBe(2);
+  expect(box.entries.size).toBe(0);
+});
+
+test('an unrecognized 503 reason leaves the draft available after a reload', async () => {
+  const {box, client, topic} = setup();
+  client.publishMessage.mockRejectedValue(busy(503, 'unknown_service', 1500));
+  await box.enqueue(topic, msg, id);
+  await first(box).flight;
+  await advance(box, 30000);
+  expect(client.publishMessage).toHaveBeenCalledTimes(4);
+  box.close();
+  const next = setup();
+  await next.box.restore();
+  next.client.publishMessage.mockResolvedValue({code: 202, params: {seq: 2}});
+  await first(next.box).draft._retry();
+  expect(next.client.publishMessage.mock.calls[0][0].head['x-im-cmid']).toBe(id);
+  expect(next.topic.getClientMessage(id).seq).toBe(2);
 });
 
 test('a plain 503 is still an unconfirmed attempt', async () => {
