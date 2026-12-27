@@ -1,0 +1,16 @@
+# Only the faultinject build contains the HTTP fixture.
+x-test: &fixture
+  environment:
+    ONCEWIRE_NOTIFY_TEST_URL: http://receiver:6062
+services:
+  tinode-0: *fixture
+  tinode-1: *fixture
+  tinode-2: *fixture
+  notify: *fixture
+  receiver:
+    image: ${IMAGE}
+    networks: [notifications]
+    mem_limit: 128m
+    environment:
+      ONCEWIRE_NOTIFY_ROLE: receiver
+      GOMEMLIMIT: 96MiB

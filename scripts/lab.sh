@@ -21,6 +21,12 @@ files=(-f "$FILE")
 if [[ $MODE == cluster && ${RATE_REDIS:-0} == 1 ]]; then
   files+=(-f deploy/compose.redis.yml)
 fi
+if [[ $MODE == cluster && ${NOTIFY_KAFKA:-0} == 1 ]]; then
+  files+=(-f deploy/compose.notify.yml)
+  if [[ ${NOTIFY_FIXTURE:-0} == 1 ]]; then
+    files+=(-f deploy/compose.notify-test.yml)
+  fi
+fi
 dc() { docker compose -p "${PROJECT:-tinode-lab-$MODE}" "${files[@]}" "$@"; }
 build() {
   if [ "$MODE" = base ]; then

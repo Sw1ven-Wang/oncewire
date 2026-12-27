@@ -1,0 +1,67 @@
+# Optional cluster overlay. The RPC aliases resolve only on the original network.
+x-node-notify: &notify
+  environment:
+    ONCEWIRE_NOTIFY_MODE: ${ONCEWIRE_NOTIFY_MODE:-kafka}
+    ONCEWIRE_NOTIFY_BROKERS: ${ONCEWIRE_NOTIFY_BROKERS:-kafka:9092}
+    ONCEWIRE_NOTIFY_TTL: ${ONCEWIRE_NOTIFY_TTL:-6h}
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      (umask 077 && sed -E 's/"tinode-([012]):12000"/"rpc-\1:12000"/g' /etc/tinode/tinode.conf >/tmp/cluster.conf)
+      exec ./tinode "$$@" --config=/tmp/cluster.conf
+    - --
+services:
+  db:
+    networks: [default, notifications]
+  tinode-0:
+    <<: *notify
+    networks: {default: {aliases: [rpc-0]}, notifications: {}}
+  tinode-1:
+    <<: *notify
+    networks: {default: {aliases: [rpc-1]}, notifications: {}}
+  tinode-2:
+    <<: *notify
+    networks: {default: {aliases: [rpc-2]}, notifications: {}}
+  kafka:
+    image: apache/kafka:4.1.2
+    mem_limit: 768m
+    restart: on-failure
+    networks: [notifications]
+    volumes: ["notify-log:/var/lib/kafka/data"]
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms192m -Xmx256m -XX:ActiveProcessorCount=2"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 6
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 6
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_RETENTION_BYTES: 536870912
+      KAFKA_LOG_SEGMENT_BYTES: 16777216
+  notify:
+    image: ${IMAGE}
+    networks: [notifications]
+    mem_limit: 256m
+    restart: on-failure
+    depends_on: {init: {condition: service_completed_successfully}}
+    volumes: ["${NOTIFY_CONF:-./tinode.conf}:/etc/tinode/tinode.conf:ro"]
+    command: ["--config=/etc/tinode/tinode.conf"]
+    environment:
+      GOMEMLIMIT: 180MiB
+      ONCEWIRE_NOTIFY_ROLE: worker
+      ONCEWIRE_NOTIFY_MODE: kafka
+      ONCEWIRE_NOTIFY_BROKERS: ${ONCEWIRE_NOTIFY_BROKERS:-kafka:9092}
+      ONCEWIRE_NOTIFY_TTL: ${ONCEWIRE_NOTIFY_TTL:-6h}
+networks:
+  notifications: {internal: true}
+volumes:
+  notify-log: {}
