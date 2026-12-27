@@ -18,6 +18,11 @@ import (
 )
 
 func TestDurableOutcomes(t *testing.T) {
+	detail := func(status int, code string) error {
+		return &googleapi.Error{Code: status, Details: []any{map[string]any{
+			"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": code,
+		}}}
+	}
 	for _, c := range []struct {
 		e      error
 		retry  bool
@@ -28,6 +33,14 @@ func TestDurableOutcomes(t *testing.T) {
 		{&googleapi.Error{Code: 429, Header: http.Header{"Retry-After": []string{"90"}}}, true, "transient"},
 		{&googleapi.Error{Code: 503}, true, "transient"},
 		{&googleapi.Error{Code: 400}, false, "permanent"},
+		{&googleapi.Error{Code: 401}, true, "provider_auth"},
+		{&googleapi.Error{Code: 403}, true, "provider_auth"},
+		{detail(401, common.ErrorThirdPartyAuth), true, "provider_auth"},
+		{detail(403, "THIRD_PARTY_PERMISSION_DENIED"), true, "provider_auth"},
+		{detail(403, common.ErrorSenderIDMismatch), false, "permanent"},
+		{detail(400, common.ErrorInvalidArgument), false, "permanent"},
+		{detail(404, "NEW_CODE"), true, "unknown"},
+		{&googleapi.Error{Code: 404}, true, "unknown"},
 		{&googleapi.Error{Code: 404, Details: []any{map[string]any{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED"}}}, false, "unregistered"},
 	} {
 		o := classify(c.e)

@@ -83,7 +83,7 @@ def lock_sample(active):
                 for line in p.stdout:
                     if line.strip() == 'end':
                         break
-                    waiter, blocker, *details = line.strip().split('\\t')
+                    waiter, blocker, *details = line.strip().split('\t')
                     seen.setdefault((waiter, blocker), '/'.join(details))
                 else:
                     return
