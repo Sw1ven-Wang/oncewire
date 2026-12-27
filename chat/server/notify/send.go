@@ -181,7 +181,22 @@ func (s *service) deliver(ctx context.Context, p *throttle, owner string, r task
 	cancel()
 	p.observe(outcome.Retry)
 	if outcome.Retry {
+		if outcome.Reason == "provider_auth" {
+			s.count("provider_auth", 1)
+		}
 		return result{r, "retry", outcome.Reason, retryDelay(r.Attempts+1, outcome.After)}
+	}
+	if outcome.Reason == "unregistered" {
+		// Registration may have changed owners or tokens during the request.
+		// Match the original token byte-for-byte even on case-insensitive tables.
+		call, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if _, err := s.db.ExecContext(call, "DELETE FROM devices WHERE hash=? AND userid=? AND deviceid=CAST(? AS BINARY)",
+			r.Device, r.UserID, d.DeviceId); err != nil {
+			s.count("db_error", 1)
+			return result{r, "retry", "db_error", retryDelay(r.Attempts+1, 0)}
+		}
+		return result{r, "skipped", "unregistered", 0}
 	}
 	if outcome.Reason != "" {
 		return result{r, "failed", outcome.Reason, 0}

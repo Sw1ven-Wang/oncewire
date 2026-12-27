@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
 	"github.com/tinode/chat/server/push"
 	"github.com/tinode/chat/server/push/common"
 	t "github.com/tinode/chat/server/store/types"
 	fcmv1 "google.golang.org/api/fcm/v1"
 	"google.golang.org/api/googleapi"
-	"net/http"
-	"strconv"
-	"time"
 )
 
 func classify(err error) push.Outcome {
@@ -23,20 +24,31 @@ func classify(err error) push.Outcome {
 		return push.Outcome{Retry: true, Reason: "network"}
 	}
 	info, _ := common.DecodeGoogleApiError(api)
-	if info.FcmErrCode == common.ErrorUnregistered {
+	// FCM details distinguish a sender mismatch from a service-wide 403.
+	// Unknown errors keep their opportunity to recover until event expiry.
+	reason := "unknown"
+	switch code := info.FcmErrCode; {
+	case code == common.ErrorUnregistered:
 		return push.Outcome{Reason: "unregistered"}
+	case code == common.ErrorSenderIDMismatch || code == common.ErrorInvalidArgument:
+		return push.Outcome{Reason: "permanent"}
+	case api.Code == 401 || api.Code == 403 || code == common.ErrorThirdPartyAuth || code == "THIRD_PARTY_PERMISSION_DENIED":
+		reason = "provider_auth"
+	case api.Code == 408 || api.Code == 429 || api.Code >= 500 ||
+		code == common.ErrorQuotaExceeded || code == common.ErrorUnavailable || code == common.ErrorInternal:
+		reason = "transient"
+	case api.Code == 400 && code == common.ErrorUnspecified:
+		// A malformed request can carry only google.rpc.BadRequest details.
+		return push.Outcome{Reason: "permanent"}
 	}
-	if api.Code == 408 || api.Code == 429 || api.Code >= 500 || info.FcmErrCode == common.ErrorQuotaExceeded || info.FcmErrCode == common.ErrorUnavailable || info.FcmErrCode == common.ErrorInternal {
-		var after time.Duration
-		h := api.Header.Get("Retry-After")
-		if sec, e := strconv.ParseInt(h, 10, 32); e == nil {
-			after = time.Duration(sec) * time.Second
-		} else if at, e := http.ParseTime(h); e == nil {
-			after = time.Until(at)
-		}
-		return push.Outcome{Reason: "transient", Retry: true, After: after}
+	var after time.Duration
+	h := api.Header.Get("Retry-After")
+	if sec, e := strconv.ParseInt(h, 10, 32); e == nil {
+		after = time.Duration(sec) * time.Second
+	} else if at, e := http.ParseTime(h); e == nil {
+		after = time.Until(at)
 	}
-	return push.Outcome{Reason: "permanent"}
+	return push.Outcome{Reason: reason, Retry: true, After: after}
 }
 
 // StartDelivery configures the worker's synchronous one-device sender.

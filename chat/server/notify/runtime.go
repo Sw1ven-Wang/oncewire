@@ -105,7 +105,7 @@ func Start(parent context.Context, reg *prometheus.Registry, adp any, node strin
 	s.counters = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tinode_notify_total", Help: "Local notification outcomes."}, []string{"result"})
 	s.claimTime = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "tinode_notify_claim_seconds", Help: "Relay head query time.", Buckets: prometheus.ExponentialBuckets(0.0001, 2, 14)})
 	reg.MustRegister(s.gauges, s.counters, s.claimTime)
-	for _, v := range []string{"dropped", "task_capacity", "retry", "failed", "accepted", "expired", "bad_record", "missing", "replayed", "published", "kafka_error", "db_error"} {
+	for _, v := range []string{"dropped", "task_capacity", "retry", "provider_auth", "failed", "accepted", "expired", "bad_record", "missing", "replayed", "published", "kafka_error", "db_error"} {
 		s.count(v, 0)
 	}
 	enabled.Set(1)
