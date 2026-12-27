@@ -1,4 +1,4 @@
-import { CommError } from 'tinode-sdk';
+import { CommError, Drafty } from 'tinode-sdk';
 
 // The JSON snapshot is separate from both the editable input and the SDK's mutable display object.
 export const CMID = 'x-im-cmid';
@@ -52,6 +52,22 @@ function update(row, change) {
     };
     return request;
   });
+}
+
+// Sequence numbers are local to one chat lifetime. Keep quoted text and
+// forwards from other topics, but never apply an old edit to a reused number.
+function rebindPayload(row) {
+  const {head, content} = JSON.parse(row.payload);
+  delete head.replace;
+  delete head.reply;
+  if (head.forwarded?.startsWith(row.topic + ':')) delete head.forwarded;
+  for (const entity of content?.ent || []) {
+    const data = entity.data;
+    if (entity.tp === 'EX' && Drafty.isFormResponseType(data?.mime) && data.val?.resp) {
+      delete data.val.seq;
+    }
+  }
+  return JSON.stringify({content, head});
 }
 
 export default class Outbox {
@@ -332,7 +348,7 @@ export default class Outbox {
         if (this.recoveries.get(name) === task) {
           if (err.params?.what === 'instance') {
             this.recoveries.delete(name);
-            this.instanceLost(topic);
+            this.instanceLost(topic, true);
             this.sync?.unavailable(topic, err);
             return;
           }
@@ -416,9 +432,10 @@ export default class Outbox {
 
   instanceLost(topic, force = false) {
     for (const entry of this.entries.values()) {
-      if (entry.row.topic === topic.name && !entry.removed && (!entry.row.detached || entry.manual) &&
-          (force || ((entry.row.instance || entry.row.published !== false) &&
-          (!topic.instance || entry.row.instance !== topic.instance || !topic.isSubscribed())))) {
+      const {row} = entry;
+      if (row.topic !== topic.name || entry.removed || (row.detached && !(force && entry.manual))) continue;
+      // A subscribe reply sets the instance before it marks the topic attached.
+      if (force || ((row.instance || row.published !== false) && (!topic.instance || row.instance !== topic.instance))) {
         this.detach(entry);
       }
     }
@@ -642,8 +659,19 @@ export default class Outbox {
         return this.detach(entry);
       }
       if (!topic.isSubscribed()) {
-        if (peer) await topic.subscribe(undefined, undefined, rebind ? null : row.instance);
-        else await topic.subscribe();
+        if (peer) {
+          const ctrl = await topic.subscribe(undefined, undefined, rebind ? null : row.instance);
+          // Only our own successful join may advance other confirmations from the same queue.
+          if (rebind && entry.manualInstance !== topic.instance) {
+            if (ctrl.params?.instance !== topic.instance) return this.detach(entry);
+            for (const pending of this.entries.values()) {
+              if (pending.topic === topic && pending.manual && pending.row.detached &&
+                  pending.manualInstance === entry.manualInstance) {
+                pending.manualInstance = topic.instance;
+              }
+            }
+          }
+        } else await topic.subscribe();
         this.sync?.rejoined(topic);
       }
       if (peer) {
@@ -655,6 +683,7 @@ export default class Outbox {
         const saved = await update(row, current => {
           if (current.attempts !== row.attempts || current.until !== row.until ||
               (!rebind && (current.failed || current.revoked || (current.instance && current.instance !== instance)))) return false;
+          if (rebind && current.instance !== instance) current.payload = rebindPayload(current);
           current.instance = instance;
           current.published = true;
           current.detached = current.revoked = false;
@@ -663,6 +692,10 @@ export default class Outbox {
         });
         if (!saved) return this.remove(row);
         if (!bound) return this.detach(entry);
+        if (row.payload !== saved.payload) {
+          Object.assign(draft, JSON.parse(saved.payload));
+          topic.onData?.();
+        }
         Object.assign(row, saved);
         if (rebind) {
           this.revoked.delete(row.topic);

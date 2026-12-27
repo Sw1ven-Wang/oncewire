@@ -419,12 +419,12 @@ func (t *Topic) registerSession(msg *ClientComMessage) {
 				pluginTopic(t, plgActCreate)
 			}
 		} else {
-			if len(t.sessions) == 0 && t.cat != types.TopicCatSys {
-				// Failed to subscribe, the topic is still inactive
-				t.killTimer.Reset(idleMasterTopicTimeout)
-			}
 			logs.Warn.Printf("topic[%s] subscription failed %v, sid=%s", t.name, err, msg.sess.sid)
 		}
+	}
+	// A first join may fail before handleSubscription, with the timer still stopped.
+	if len(t.sessions) == 0 && t.cat != types.TopicCatSys {
+		t.killTimer.Reset(idleMasterTopicTimeout)
 	}
 	if msg.sess.inflightReqs != nil {
 		msg.sess.inflightReqs.Done()

@@ -621,7 +621,7 @@ export default class HistorySync {
       }
       if (err.code === 409 && err.params?.what === 'instance') {
         topic._resetSub();
-        this.outbox.instanceLost(topic);
+        this.outbox.instanceLost(topic, true);
         topic.clearHistory();
         this.revoked.add(topic.name);
         win.state = 'error';

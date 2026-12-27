@@ -14,10 +14,11 @@ const remove = (client, other) => client.req('del', {topic: other.uid, what: 'to
 try {
   const original = (await a.sub(b.uid)).params.instance;
   await b.sub(a.uid);
+  await a.pub(b.uid, 'editable-original');
   await b.pub(a.uid, 'before-recreation');
   const page = await browser.newPage();
   page.setDefaultTimeout(15000);
-  let offline = false, connection, ack, id, publishes = 0;
+  let offline = false, connection, ack, id, publishes = 0, drop = true;
   await page.routeWebSocket(/\/v0\/channels/, ws => {
     if (offline) return ws.close({code: 1011});
     const server = ws.connectToServer();
@@ -32,8 +33,8 @@ try {
     });
     server.onMessage(raw => {
       const pkt = JSON.parse(raw);
-      if (id && pkt.ctrl?.code === 202) { ack = true; return; }
-      if (id && pkt.data?.head?.[CMID] === id) return;
+      if (drop && id && pkt.ctrl?.code === 202) { ack = true; return; }
+      if (drop && id && pkt.data?.head?.[CMID] === id) return;
       ws.send(raw);
     });
   });
@@ -52,6 +53,14 @@ try {
   await input.fill('queued-before-delete');
   await input.press('Enter');
   await messages.filter({hasText: 'queued-before-delete'}).first().waitFor();
+  const editable = messages.filter({hasText: 'editable-original'}).first();
+  await editable.hover();
+  await editable.locator('.menuTrigger a').click();
+  await page.getByRole('menuitem', {name: /^(Edit|编辑)$/}).click();
+  await until(async () => (await input.inputValue()) === 'editable-original');
+  await input.fill('queued-edit');
+  await input.press('Enter');
+  await until(async () => !(await input.inputValue()));
   await input.fill('draft-kept');
   offline = true;
   await connection.ws.close({code: 1011});
@@ -70,12 +79,23 @@ try {
   const pending = page.locator('.pending-chats > div');
   const queued = pending.filter({hasText: 'queued-before-delete'});
   const uncertain = pending.filter({hasText: 'uncertain-send'});
-  check(await pending.count() === 2 && /Not sent|未发送/.test(await queued.innerText()) &&
+  const edit = pending.filter({hasText: 'queued-edit'});
+  check(await pending.count() === 3 && await edit.count() === 1 && /Not sent|未发送/.test(await queued.innerText()) &&
     /May have been delivered|可能已送达/.test(await uncertain.innerText()), '区分尚未发出与可能已送达');
   await queued.locator('button').last().click();
   await uncertain.locator('button').last().click();
-  await page.locator('.pending-chats').waitFor({state: 'detached'});
+  await until(async () => (await pending.count()) === 1);
   check(publishes === 1, '可丢弃旧待发');
+  drop = false;
+  page.once('dialog', dialog => dialog.accept());
+  await edit.locator('button').first().click();
+  await page.locator('.pending-chats').waitFor({state: 'detached'});
+  await until(() => b.data.some(d => d.head?.[CMID] === id && d.content === 'queued-edit'));
+  const resent = (await b.history(a.uid)).find(d => d.head?.[CMID] === id);
+  check(resent?.seq === 2 && !resent.head.replace && !resent.head.reply, '对方收到普通消息，未带旧编辑序号');
+  await messages.filter({hasText: 'queued-edit'}).first().waitFor();
+  check(await messages.filter({hasText: 'after-recreation'}).count() === 1 &&
+    await messages.filter({hasText: 'queued-edit'}).count() === 1, '新段首条和重发的编辑稿分别显示');
 
   const peer = await signup(nodes.at(-1));
   try {

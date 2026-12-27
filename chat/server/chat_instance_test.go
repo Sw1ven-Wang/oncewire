@@ -81,7 +81,7 @@ type chatReviewStore struct {
 }
 
 func (s chatReviewStore) ChatMembership(string, types.Uid) (string, bool, error) {
-	return "current", true, nil
+	return "current", true, s.err
 }
 
 func (s chatReviewStore) DeleteChatSubscription(string, types.Uid, string) (types.ChatDeletion, error) {
@@ -173,5 +173,52 @@ func TestChatUserGoneRetries(t *testing.T) {
 	case <-peer.calls:
 		t.Error("too many retries")
 	case <-time.After(600 * time.Millisecond):
+	}
+}
+
+func TestFailedFirstJoinStartsIdleTimer(t *testing.T) {
+	for _, cause := range []string{"membership", "partition", "sys"} {
+		t.Run(cause, func(t *testing.T) {
+			if cause != "membership" {
+				testCluster(t)
+			}
+			h, _, _ := p2pForDeletion(t)
+			defer h.tearDown()
+			defer store.SetTestAdapter(store.Store.GetAdapter())
+			store.SetTestAdapter(chatReviewStore{err: errors.New("db timeout")})
+			h.topic.instance = "current"
+			if cause == "sys" {
+				h.topic.cat = types.TopicCatSys
+			}
+			clear(h.topic.sessions)
+			h.sessions[0].delSub(h.topic.name)
+			h.topic.killTimer.Stop()
+			h.topic.registerSession(&ClientComMessage{Id: "join", Sub: &MsgClientSub{}, Original: h.uids[1].UserId(),
+				AsUser: h.uids[0].UserId(), sess: h.sessions[0]})
+			active := h.topic.killTimer.Stop()
+			h.finish()
+			if ctrl := h.results[0].messages[0].(*ServerComMessage).Ctrl; ctrl.Code < 500 || len(h.topic.sessions) != 0 {
+				t.Fatalf("expected refused join, got %d", ctrl.Code)
+			}
+			if active != (cause != "sys") {
+				t.Fatalf("idle timer active=%v", active)
+			}
+		})
+	}
+}
+
+func TestChatJoinRetiresStaleMaster(t *testing.T) {
+	h, hub, _ := p2pForDeletion(t)
+	defer h.tearDown()
+	defer store.SetTestAdapter(store.Store.GetAdapter())
+	store.SetTestAdapter(chatReviewStore{})
+	h.topic.instance = "old"
+	hub.unreg = make(chan *topicUnreg, 1)
+	globals.hub = hub
+	accepted := h.topic.checkChatJoin(&ClientComMessage{Id: "join", Sub: &MsgClientSub{Instance: "current"},
+		Original: h.uids[1].UserId(), AsUser: h.uids[0].UserId(), sess: h.sessions[0]})
+	h.finish()
+	if accepted || !h.topic.isInactive() || len(hub.unreg) != 1 || (<-hub.unreg).expected != h.topic {
+		t.Fatal("join did not retire the old master")
 	}
 }

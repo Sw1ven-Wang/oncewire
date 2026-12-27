@@ -198,3 +198,23 @@ func TestMessageUpgrade(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestVerifyCommitRejectsRecreatedTopic(t *testing.T) {
+	a := messageDB(t)
+	sender := store.EncodeUid(1)
+	msg := &types.Message{Topic: sender.P2PName(store.EncodeUid(2)), From: sender.String(), Content: "payload"}
+	a.db.MustExec("INSERT INTO topics(name,createdat,updatedat) VALUES(?,NOW(),NOW())", msg.Topic)
+	if err := a.db.Get(&msg.Instance, "SELECT "+chatInstance+" FROM topics t WHERE name=?", msg.Topic); err != nil || msg.Instance == "" {
+		t.Fatal("missing instance", err)
+	}
+	key := types.MessageDedupKey{ID: "ambiguous-commit", Hash: sha256.Sum256([]byte("payload"))}
+	result, err := a.MessageSaveTransactional(msg, nil, false, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even an exact match of the message and its dedup key cannot prove the instance.
+	a.db.MustExec("UPDATE topics SET createdat = createdat + INTERVAL 1 SECOND WHERE name=?", msg.Topic)
+	if _, err := a.verifyMessageCommit(msg, 1, key, result, errors.New("lost commit reply")); !errors.Is(err, types.ErrChatInstance) {
+		t.Fatalf("verified a commit against a different topic instance: %v", err)
+	}
+}

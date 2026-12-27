@@ -9,7 +9,7 @@
 | 能力 | 上游已有，直接复用 | 本项目的改动 | 证据 |
 | --- | --- | --- | --- |
 | 私聊删除与重开 | 沿用双方固定的私聊名 | 每段有独立标识。MySQL 在同一事务锁话题后核对标识，再保存消息或恢复订阅。整段删除后主节点停用旧副本，网页重置历史和已读，保留草稿 | `tests/cluster_delete.mjs`、`tests/chat-instance.mjs`、`TestRestoreAfterParentDeleted` |
-| 发送与重试 | WebSocket 协议、权限检查、会话序号 | **新增**业务编号、数据库去重表、单事务写入；网页手动与自动重试按会话排队，明确失败或耗尽次数后允许后续消息继续 | T02–T05，[`saveMessageAttempt`](../chat/server/db/mysql/message_save.go#L94)、[`Outbox`](../webapp/src/lib/outbox.js#L57) |
+| 发送与重试 | WebSocket 协议、权限检查、会话序号 | **新增**业务编号、数据库去重表、单事务写入；网页手动与自动重试按会话排队，明确失败或耗尽次数后允许后续消息继续 | T02–T05，[`saveMessageAttempt`](../chat/server/db/mysql/message_save.go#L94)、[`Outbox`](../webapp/src/lib/outbox.js#L73) |
 | 状态提示 | 发送中、已收到、已读 | **新增**待确认、明确失败、发送太快、服务器繁忙，并配重试按钮 | T02、T12 |
 | 离线补拉 | 按序号查询历史与缺口 | **修复**补拉与实时消息交叉时的遗漏；删除编辑后回退到保留版本。MySQL 按完整删除编号分页，连续同步位置与已读位置分开保存 | T06，[`HistorySync`](../webapp/src/lib/history-sync.js#L240) |
 | 多端已读 | `note read` 协议 | **修复**位置回退、后台标签页误清未读；未读数不再包含自己的消息 | T07 |

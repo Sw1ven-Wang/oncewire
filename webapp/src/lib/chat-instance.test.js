@@ -160,3 +160,93 @@ test('bind a first upload when the contact is first learned from the list', () =
   contact('first', 0);
   expect(client.onChatBound).toHaveBeenCalledWith(topic);
 });
+
+test.each([
+  [{replace: ':1'}, {}],
+  [{reply: '1', forwarded: 'usrPeer:1'}, {}],
+  [{reply: '1', forwarded: 'grpOther:2'}, {forwarded: 'grpOther:2'}]
+])('confirmed rebind removes only old chat references %j before publish and reload', async (head, keep) => {
+  contact('new', 0);
+  topic._attached = true;
+  const content = {txt: 'body'};
+  await box.enqueue(topic, {content, head: {mime: 'text/x-drafty', ...head}}, id, 'old');
+  const entry = first();
+  client.publishMessage.mockRejectedValueOnce(new Error('lost reply'));
+  await entry.draft._retry();
+  const expected = {...keep, mime: 'text/x-drafty', 'x-im-cmid': id};
+  const wire = {...expected, 'x-im-instance': 'new'};
+  expect(client.publishMessage.mock.calls[0][0].head).toEqual(wire);
+  expect(entry.draft.head).toEqual(expected);
+  box.close();
+  init();
+  contact('new', 0);
+  topic._attached = true;
+  await box.restore();
+  expect(JSON.parse(first().row.payload)).toEqual({content, head: expected});
+  await jest.advanceTimersByTimeAsync(5000);
+  await first()?.flight;
+  expect(client.publishMessage.mock.calls[0][0].head).toEqual(wire);
+});
+
+test('resending within the original chat keeps the original digest after a lost reply', async () => {
+  contact('old', 0);
+  topic._attached = true;
+  client.publishMessage.mockRejectedValueOnce(new Error('lost'));
+  await box.enqueue(topic, {content: 'edit', head: {replace: ':1'}}, id);
+  const entry = first();
+  await entry.flight;
+  sync.left(topic);
+  client.subscribe.mockResolvedValue({code: 200, topic: topic.name, params: {instance: 'old'}});
+  await entry.draft._retry();
+  expect(client.publishMessage.mock.calls[1][0].head).toEqual({'x-im-cmid': id, 'x-im-instance': 'old', replace: ':1'});
+});
+
+test('a stale topic joining does not detach a draft already on the new instance', async () => {
+  contact('old', 0);
+  client._authenticated = false;
+  await box.enqueue(topic, {content: 'A'}, id);
+  sync.left(topic);
+  const live = client.getTopic(topic.name);
+  live._acceptInstance('new');
+  live._attached = true;
+  client._authenticated = true;
+  let finish;
+  const joining = new Promise(resolve => client.subscribe.mockImplementation(() =>
+    new Promise(done => { finish = done; resolve(); })));
+  const a = first().draft._retry();
+  await joining;
+  await box.enqueue(live, {content: 'B'}, id + 'b');
+  finish({code: 304, topic: topic.name, params: {instance: 'new'}});
+  await a;
+  await first()?.flight;
+  expect(client.publishMessage.mock.calls.map(([msg]) => msg.content)).toEqual(['A', 'B']);
+});
+
+test.each(['left', 'reloaded'])('two confirmed resends share the first join after the chat was %s', async state => {
+  contact('old', 0);
+  client._authenticated = false;
+  for (const content of 'AB') await box.enqueue(topic, {content}, id + content);
+  sync.left(topic);
+  if (state === 'reloaded') {
+    box.close();
+    init();
+    await box.restore();
+  }
+  client._authenticated = true;
+  let seq = 0;
+  client.publishMessage.mockImplementation(async () => ({code: 202, params: {seq: ++seq}}));
+  const [a, b] = box.entries.values();
+  await Promise.all([a.draft._retry(), b.draft._retry()]);
+  await b.flight;
+  expect(client.publishMessage.mock.calls.map(([msg]) => msg.content)).toEqual(['A', 'B']);
+  expect(client.subscribe).toHaveBeenCalledTimes(1);
+});
+
+test.each(['text/x-drafty-fr', 'application/json'])('a rebound %s form response drops its old sequence only', async mime => {
+  contact('new', 0);
+  topic._attached = true;
+  const content = {txt: 'yes', ent: [{tp: 'EX', data: {mime, val: {seq: 1, resp: {answer: 'yes'}}}}]};
+  await box.enqueue(topic, {content}, id, 'old');
+  await first().draft._retry();
+  expect(client.publishMessage.mock.calls[0][0].content.ent[0].data.val).toEqual({resp: {answer: 'yes'}});
+});

@@ -709,3 +709,24 @@ test('an oversized complete deletion must not hide the next deletion', async () 
   expect(topic.deletionsSince()).toBe(4);
   sync.close();
 });
+
+test('an old deletion walk cannot request the next page in the replacement chat', async () => {
+  topic = client.getTopic('usrPeer');
+  topic._acceptInstance('old');
+  const sync = manager();
+  sync.current = topic;
+  const pages = [];
+  topic.getMeta = jest.fn(async ({del}) => {
+    if (!del) return;
+    pages.push(del.since);
+    if (pages.length === 1) {
+      topic.instance = 'new';
+      // The new chat has already received its own first deletion page.
+      topic._routeMeta({del: {clear: 5, complete: true, delseq: [{low: 1}]}});
+    }
+  });
+  await sync.metadata(topic);
+  expect(topic.deletionsSince()).toBe(6);
+  expect(pages).toEqual([1]);
+  sync.close();
+});
