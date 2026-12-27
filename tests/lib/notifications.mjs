@@ -31,7 +31,7 @@ export function account(c){
  return id;
 }
 export function device(id,count=1){
- for(let i=0;i<count;i++)sql("INSERT INTO devices(userid,hash,deviceid,platform,lastseen) VALUES("+id+",LEFT(REPLACE(UUID(),'-',''),16),UUID(),'web',UTC_TIMESTAMP())");
+ for(let i=0;i<count;i++)sql("INSERT INTO devices(userid,hash,deviceid,platform,lastseen,lang) VALUES("+id+",LEFT(REPLACE(UUID(),'-',''),16),UUID(),'web',UTC_TIMESTAMP(),'zh')");
 }
 export async function pair({index=0,online=false,sender=0,recipient=1}={}){
  const [a,b]=await Promise.all([signup(base(index)),signup(base(index+1))]);
