@@ -84,6 +84,9 @@ func (c *Cluster) leaseExpiry(peer *ClusterNode, ack *peerAck) time.Time {
 // leaseHeld reports that no other node could have taken over the topics loaded
 // here. Unlike isPartitioned it stays true while a new map is being adopted.
 func (c *Cluster) leaseHeld() bool {
+	if c != nil && c.stopped.Load() {
+		return false
+	}
 	if c == nil || c.fo == nil {
 		return true
 	}

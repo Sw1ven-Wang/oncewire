@@ -1057,7 +1057,7 @@ func userUpdater() {
 				push.Push(rcpt)
 			}
 		case upd := <-globals.usersUpdate:
-			if globals.shuttingDown {
+			if globals.shuttingDown.Load() {
 				// If shutdown is in progress we don't care to process anything.
 				// ignore all calls.
 				continue

@@ -29,7 +29,7 @@ import (
 )
 
 func listenAndServe(addr string, mux *http.ServeMux, tlfConf *tls.Config, stop <-chan bool) error {
-	globals.shuttingDown = false
+	globals.shuttingDown.Store(false)
 
 	httpdone := make(chan bool)
 
@@ -95,7 +95,7 @@ func listenAndServe(addr string, mux *http.ServeMux, tlfConf *tls.Config, stop <
 		}
 
 		if err != nil {
-			if globals.shuttingDown {
+			if globals.shuttingDown.Load() {
 				logs.Info.Println("HTTP server: stopped")
 			} else {
 				logs.Err.Println("HTTP server: failed", err)
@@ -110,7 +110,7 @@ Loop:
 		select {
 		case <-stop:
 			// Flip the flag that we are terminating and close the Accept-ing socket, so no new connections are possible.
-			globals.shuttingDown = true
+			globals.shuttingDown.Store(true)
 			// Give server 2 seconds to shut down.
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			if err := server.Shutdown(ctx); err != nil {
@@ -125,9 +125,6 @@ Loop:
 			<-httpdone
 			cancel()
 
-			// Shutdown local cluster node, if it's a part of a cluster.
-			globals.cluster.shutdown()
-
 			// Terminate plugin connections.
 			pluginsShutdown()
 
@@ -137,15 +134,16 @@ Loop:
 				globals.grpcServer.Stop()
 			}
 
-			// Stop publishing statistics.
-			statsShutdown()
-
 			// Shutdown the hub. The hub will shutdown topics.
 			hubdone := make(chan bool)
 			globals.hub.shutdown <- hubdone
 
 			// Wait for the hub to finish.
 			<-hubdone
+
+			// Keep the lease machinery and peer links until the topics stop.
+			globals.cluster.shutdown()
+			statsShutdown()
 
 			// Stop updating users cache
 			usersShutdown()

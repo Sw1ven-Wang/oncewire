@@ -372,20 +372,24 @@ func (h *Hub) run() {
 			h.unloadMasters()
 
 		case hubdone := <-h.shutdown:
-			// start cleanup process
-			topicsdone := make(chan bool)
-			topicCount := 0
-			h.topics.Range(func(_, topic any) bool {
-				topic.(*Topic).exit <- &shutDown{done: topicsdone, reason: StopShutdown}
-				topicCount++
+			// Initialization may finish during shutdown and close done
+			// without starting the topic loop or reading the exit request.
+			var pending []*Topic
+			h.topics.Range(func(_, v any) bool {
+				t := v.(*Topic)
+				select {
+				case t.exit <- &shutDown{reason: StopShutdown}:
+					pending = append(pending, t)
+				case <-t.done:
+				}
 				return true
 			})
 
-			for range topicCount {
-				<-topicsdone
+			for _, t := range pending {
+				<-t.done
 			}
 
-			logs.Info.Printf("Hub shutdown completed with %d topics", topicCount)
+			logs.Info.Printf("Hub shutdown completed with %d topics", len(pending))
 
 			// let the main goroutine know we are done with the cleanup
 			hubdone <- true

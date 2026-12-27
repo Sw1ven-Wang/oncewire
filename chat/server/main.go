@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	gh "github.com/gorilla/handlers"
@@ -140,7 +141,7 @@ var globals struct {
 	// Topics cache and processing.
 	hub *Hub
 	// Indicator that shutdown is in progress
-	shuttingDown bool
+	shuttingDown atomic.Bool
 	// Sessions cache.
 	sessionStore *SessionStore
 	// Cluster data.

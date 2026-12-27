@@ -110,7 +110,7 @@ func topicInit(t *Topic, join *ClientComMessage, h *Hub) {
 	t.computePerUserAcsUnion()
 
 	// prevent newly initialized topics to go live while shutdown in progress
-	if globals.shuttingDown {
+	if globals.shuttingDown.Load() {
 		h.topicDel(join.RcptTo, t)
 		close(t.done)
 		return

@@ -626,6 +626,9 @@ type Cluster struct {
 
 	// Socket for inbound connections
 	inbound *net.TCPListener
+	// The object stays installed for outstanding requests. A nil cluster
+	// means standalone mode, where no ownership checks are needed.
+	stopped atomic.Bool
 	// Ring hash for mapping topic names to nodes
 	ring atomic.Pointer[rh.Ring]
 
@@ -637,6 +640,10 @@ type Cluster struct {
 
 // TopicMaster is a gRPC endpoint which receives requests sent by proxy topic to master topic.
 func (c *Cluster) TopicMaster(msg *ClusterReq, rejected *bool) error {
+	if globals.shuttingDown.Load() || c.stopped.Load() {
+		*rejected = true
+		return nil
+	}
 	*rejected = false
 
 	node := c.nodes[msg.Node]
@@ -1177,6 +1184,9 @@ func (c *Cluster) genLocalTopicName() string {
 // isPartitioned checks if the cluster is partitioned due to network or other failure and if the
 // current node is a part of the smaller partition.
 func (c *Cluster) isPartitioned() bool {
+	if c != nil && c.stopped.Load() {
+		return true
+	}
 	if c == nil || c.fo == nil {
 		// Cluster not initialized or failover disabled therefore not partitioned.
 		return false
@@ -1466,14 +1476,12 @@ func (c *Cluster) start() {
 }
 
 func (c *Cluster) shutdown() {
-	if globals.cluster == nil {
+	if c == nil || c.stopped.Swap(true) {
 		return
 	}
 	for _, n := range c.nodes {
 		close(n.done)
 	}
-
-	globals.cluster = nil
 
 	c.inbound.Close()
 
