@@ -215,6 +215,11 @@ func (a *adapter) IsOpen() bool {
 	return a.db != nil
 }
 
+// PingContext checks a real connection with the caller's deadline.
+func (a *adapter) PingContext(ctx context.Context) error {
+	return a.db.PingContext(ctx)
+}
+
 // GetDbVersion returns current database version.
 func (a *adapter) GetDbVersion() (int, error) {
 	if a.version > 0 {

@@ -142,6 +142,7 @@ var globals struct {
 	hub *Hub
 	// Indicator that shutdown is in progress
 	shuttingDown atomic.Bool
+	lifecycle    *nodeLifecycle
 	// Sessions cache.
 	sessionStore *SessionStore
 	// Cluster data.
@@ -775,6 +776,12 @@ func main() {
 		logs.Err.Fatal(err)
 	}
 	defer stopNotifications()
+	globals.lifecycle = &nodeLifecycle{}
+	stopProbes, err := globals.lifecycle.start(globals.cluster, store.Store.GetAdapter(), config.MetricsListen)
+	if err != nil {
+		logs.Err.Fatal(err)
+	}
+	defer stopProbes()
 	// Keep inactive LP sessions for 15 seconds
 	globals.sessionStore = NewSessionStore(idleSessionTimeout + 15*time.Second)
 	// The hub (the main message router)

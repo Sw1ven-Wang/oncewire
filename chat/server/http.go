@@ -34,7 +34,7 @@ func listenAndServe(addr string, mux *http.ServeMux, tlfConf *tls.Config, stop <
 	httpdone := make(chan bool)
 
 	server := &http.Server{
-		Handler:           mux,
+		Handler:           globals.lifecycle.guard(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		WriteTimeout:      90 * time.Second,
@@ -82,6 +82,7 @@ func listenAndServe(addr string, mux *http.ServeMux, tlfConf *tls.Config, stop <
 				var lis net.Listener
 				lis, err = netListener(addr)
 				if err == nil {
+					globals.lifecycle.started.Store(true)
 					err = server.ServeTLS(lis, "", "")
 				}
 			}
@@ -90,12 +91,13 @@ func listenAndServe(addr string, mux *http.ServeMux, tlfConf *tls.Config, stop <
 			var lis net.Listener
 			lis, err = netListener(addr)
 			if err == nil {
+				globals.lifecycle.started.Store(true)
 				err = server.Serve(lis)
 			}
 		}
 
 		if err != nil {
-			if globals.shuttingDown.Load() {
+			if errors.Is(err, http.ErrServerClosed) {
 				logs.Info.Println("HTTP server: stopped")
 			} else {
 				logs.Err.Println("HTTP server: failed", err)
