@@ -13,7 +13,7 @@
 | [`saveMessageAttempt`](../../../chat/server/db/mysql/message_save.go#L176) | 同上 | 一次事务，返回序号和是否重复 |
 | [`duplicate`](../../../chat/server/db/mysql/message_save.go#L39) | 已有记录 | 内容相同返回原序号，不同则报冲突 |
 
-默认一次事务只处理一条消息。开启[同群小批提交](../../../deploy/README.md#同群小批提交)后，多条共用一次加锁和提交，仍逐条查重、分配序号和答复。下面用默认配置跟一次发送。
+单机和集群样例都开启了[同群小批提交](../../../deploy/README.md#同群小批提交)，最多 8 条共用一次加锁和提交，仍逐条查重、分配序号和答复。下面把 `group_batch_size` 设为 1 或省略，跟一次逐条提交。
 
 1. [锁住会话行](../../../chat/server/db/mysql/message_save.go#L200 "SELECT seqid,state,")，同一会话的保存排队进行。私聊会在锁内核对会话标识，防止旧消息发到重开的会话。
 2. 查去重表。已有记录就直接返回。
