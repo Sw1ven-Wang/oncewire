@@ -76,7 +76,7 @@ MySQL 删除日志按 `delid` 整组返回，最后一组可能超过分页行�
 
 ## 限速与过载保护
 
-配置在 `limits` 中。不写则用默认值，写 0 关闭。都由各节点独立计算，节点之间不同步。
+账号额度和数据库过载保护分开计算。`limits` 中的数值省略时用默认值，写 0 关闭相应限制。账号速率或突发量为 0 时不创建连接池，也不访问 Redis。
 
 | 配置 | 默认 | 含义 |
 | --- | --- | --- |
@@ -84,8 +84,35 @@ MySQL 删除日志按 `delid` 整组返回，最后一组可能超过分页行�
 | `user_msg_burst` | 30 | 允许的突发条数 |
 | `max_inflight_saves` | 24 | 同时写库的事务数上限 |
 | `save_latency_high_ms` | 500 | 最近 3 秒每次写库平均耗时的上限（毫秒） |
+| 环境变量 `ONCEWIRE_RATE_MODE` | `local` | `local` 按接入节点计算，`redis` 严格共享额度 |
+| 环境变量 `ONCEWIRE_RATE_REDIS_ADDR` | 空 | 共享模式必填 `主机:端口`，叠加配置为 `redis:6379`，禁止包含凭据 |
+| 环境变量 `ONCEWIRE_RATE_REDIS_PASSWORD` | 空 | 可选 Redis 口令，由部署环境提供，三节点和 Redis 一致 |
 
-**账号限速在客户端所连的节点执行**，早于转发和写库。账号同时连接 N 个节点时，总上限最多是单节点的 N 倍：三节点集群为 3 倍，即每秒 30 条、突发 90 条。超限返回 429，消息未保存、不占序号、不广播。每个节点最多记录约 13 万个正在使用额度的账号，超出后新账号暂不限速，由过载保护兜底。
+**接入节点在转发和入队前检查发送账号。** 使用服务端验证的发送身份，代发计入被代发账号。每次发送请求都检查，包括编辑、发起通话和同一业务编号重试。一次放行消耗一份额度，随后排队或写库失败也不退还。MySQL 仍按业务编号查重。
+
+| 模式 | 同一账号同时连三个节点，使用默认额度 | 额度服务故障时 |
+| --- | --- | --- |
+| 本地（默认） | 各节点每秒 10 条、突发 30 条，合计每秒 30 条、突发 90 条 | 无需 Redis。每节点最多记录约 13 万个活跃账号，分片满时新账号暂不限速 |
+| Redis | 三节点合计每秒 10 条、突发 30 条 | 无法核实就拒绝发送，返回 503，不自动切本地。已建立连接、历史和已读不依赖 Redis |
+
+额度不足返回 429 和 `what=rate`。无法核实返回 503 和 `what=rate_unavailable`，随机等待 1000–3000 毫秒。两者都带毫秒数 `retry_after`，未入队、未保存、不占序号。Redis 应答丢失时可能已扣过一次，服务器不会为该请求再次扣减。网页保持原业务编号，按顺序逐条重试，等待两分钟后留给用户手动重发。连接中断时消息是否保存仍然未知，按原有的退避和查重流程处理。
+
+**开启共享额度**。以下命令在仓库根目录用 Bash 运行。先由部署环境注入可选的 `ONCEWIRE_RATE_REDIS_PASSWORD`。口令会出现在容器环境里，限制 Docker 管理权限，不要公开完整的 Compose 展开配置。保留项目名和数据卷，三个节点一同停止再启动。
+
+```sh
+scripts/lab.sh cluster down
+export RATE_REDIS=1
+scripts/lab.sh cluster up
+scripts/check-rate.sh
+```
+
+`RATE_REDIS=1` 为集群叠加 [compose.redis.yml](compose.redis.yml)，单机和默认集群保持原配置。三个聊天节点与 Redis 共用独立内部网络，Redis 不映射宿主机端口。节点在两张网都有地址，叠加文件用临时配置把样例中的 `tinode-0:12000` 等 RPC 地址改为只在原网络解析的 `rpc-0:12000` 等别名。自定义配置也须让 RPC 地址唯一。
+
+`scripts/check-rate.sh` 读取三个运行中节点的模式、速率、突发和目标地址摘要。输出不一致时退出码为 1，无法读取时也会失败。相同地址仍须指向同一实例。混用本地与共享模式时各本地桶叠加共享桶，设置不同速率或不同 Redis 也不能保证全局上限。
+
+镜像固定为 `redis:7.4.12-alpine`（[RSALv2 或 SSPLv1](https://redis.io/legal/licenses/)），容器上限 192 MiB，Redis 上限 64 MiB。使用 `noeviction`，满时拒绝写入，避免淘汰桶后重新发放整桶额度。独立卷保存 AOF，每秒刷盘，正常停启保留未过期的桶。崩溃可能丢失最近写入，丢桶或时钟前跳每次每账号最多额外放行一个突发量。额度数据不用于恢复聊天记录。
+
+**回退**时先运行 `RATE_REDIS=1 scripts/lab.sh cluster down`，再 `unset RATE_REDIS` 并运行 `scripts/lab.sh cluster up`、`scripts/check-rate.sh`。切回后全局上限不再适用。故障边界和实测见[共享额度报告](../reports/global-rate-limit.md)。
 
 批量导入或压测时，单个账号会受此限制，可用 `MSG_RATE=0 scripts/lab.sh mod up` 临时关闭，再次执行不带变量的命令即恢复。
 
@@ -112,8 +139,10 @@ MySQL 删除日志按 `delid` 整组返回，最后一组可能超过分页行�
 
 排查发送拥堵时，在配置顶层加 `"publish_metrics": true` 并重启。默认关闭，删掉该项再重启即可回退。两组指标的标签取值固定。
 
-- `tinode_publish_503_total{reason}` 只数发送请求的 503 回复。群入口排满为 `queue_full`，写库保护主动拒绝为 `overload`，其余为 `other`。账号限流的 429 另见 `tinode_throttled_total{kind="rate"}`。
+- `tinode_publish_503_total{reason}` 只数发送请求的 503 回复。群入口排满为 `queue_full`，写库保护主动拒绝为 `overload`，无法核实额度为 `rate_unavailable`，其余为 `other`。
 - `tinode_publish_stage_seconds{stage}` 是直方图。会话主节点从投递到开始处理为 `topic_queue`（每条一次），开始处理到返回为 `service`（每批或每条单独处理的消息一次）。各节点向连接队列分发一条消息为 `broadcast`，不含随后写网络的时间。MySQL 每次尝试单独计时，`db_conn` 是取连接（含可能的新建连接），`db_begin` 是开启事务，`db_lock` 是整条 `SELECT … FOR UPDATE` 到读完结果的时间，含执行、往返和可能的锁等待。`db_write` 从锁定读取完成到准备提交，含查重。`db_commit` 是提交调用。提前退出的尝试只记已走完的段。
+
+账号指标始终采集。准入和首次入队分别看 `tinode_rate_admitted_total` 和 `tinode_publish_enqueued_total`，写入成功看 `tinode_messages_saved_total{result="success"}`，查重另计。429 看 `tinode_throttled_total{kind="rate"}`。`tinode_rate_unavailable_total{reason}` 分为池等待超时 `pool_wait`、后端超时 `timeout`、其余后端错误 `backend` 和熔断快拒 `circuit`。其合计与发送 503 中的 `rate_unavailable` 是同一批请求。`tinode_rate_redis_seconds` 记录 Redis 往返耗时，含建连、认证和脚本缓存未命中时的额外往返，排除池等待与熔断快拒。
 
 直接查看：
 
