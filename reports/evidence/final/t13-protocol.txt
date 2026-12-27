@@ -1,4 +1,4 @@
-# im-0729321 2026-12-27 06:44:08 node tests/m6-chunked.mjs
+# im-ad43a1e 2026-12-27 06:44:08 node tests/m6-chunked.mjs
 [M6] mode=single base=http://127.0.0.1:6290
 [M6 0.2s] {hi} maxChunkedFileSize=67108864 OK
 [M6 0.2s] created group grpdRD1DfuA3Yg
@@ -11,7 +11,7 @@
 [M6 1.2s] ALL CHECKS PASSED!
 exit 0
 
-# im-0729321 2026-12-27 06:35:00 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/m6-chunked.mjs
+# im-ad43a1e 2026-12-27 06:35:00 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/m6-chunked.mjs
 [M6] mode=cluster(3 nodes) base=http://127.0.0.1:6380
 [M6 0.2s] {hi} maxChunkedFileSize=67108864 OK
 [M6 0.2s] created group grp_RxNtB_w0S8

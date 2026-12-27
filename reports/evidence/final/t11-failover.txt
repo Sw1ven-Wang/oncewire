@@ -1,4 +1,4 @@
-# im-0729321 2026-12-27 06:39:10 node tests/cluster_failover.mjs restart
+# im-ad43a1e 2026-12-27 06:39:10 node tests/cluster_failover.mjs restart
 restart node 2 ; clients on 0 1
 codes { '202': 24, '409': 18 } slowest send ms 1428 stuck topics 0 elapsed 2949
 OBSERVE 客户端收到的重新加入通知 { term: 7 }
@@ -7,7 +7,7 @@ PASS 重新接入后历史与已确认集合一致，不一致会话 0
 OBSERVE 未重连的 bob 实时漏收条数 0 （需靠补拉修复）
 PASS 每条在时限内得到确认 10000ms
 exit 0
-# im-0729321 2026-12-27 06:39:17 node tests/cluster_failover.mjs kill
+# im-ad43a1e 2026-12-27 06:39:17 node tests/cluster_failover.mjs kill
 kill node 2 ; clients on 0 1
 codes { '202': 24, '409': 24 } slowest send ms 3021 stuck topics 0 elapsed 4546
 OBSERVE 客户端收到的重新加入通知 { term: 7 }

@@ -1,5 +1,5 @@
 # 断开两个节点之间的链路 8 秒，脚本修正后 12 轮
-# im-0729321 2026-12-27 06:57:04 node tests/cluster_pair_cut.mjs 8 0 1
+# im-ad43a1e 2026-12-27 06:57:04 node tests/cluster_pair_cut.mjs 8 0 1
 OBSERVE 节点0 确认 1008 拒绝或超时后重试 177 最长间隔 591ms
 OBSERVE 节点1 确认 1009 拒绝或超时后重试 177 最长间隔 580ms
 OBSERVE 节点2 确认 1247 拒绝或超时后重试 0 最长间隔 591ms
@@ -9,7 +9,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 3273 条 
 exit 0
 
-# im-0729321 2026-12-27 06:57:23 node tests/cluster_pair_cut.mjs 8 1 2
+# im-ad43a1e 2026-12-27 06:57:23 node tests/cluster_pair_cut.mjs 8 1 2
 OBSERVE 节点0 确认 1117 拒绝或超时后重试 117 最长间隔 999ms
 OBSERVE 节点1 确认 1080 拒绝或超时后重试 138 最长间隔 1147ms
 OBSERVE 节点2 确认 495 拒绝或超时后重试 563 最长间隔 9322ms
@@ -19,7 +19,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 2701 条 
 exit 0
 
-# im-0729321 2026-12-27 06:57:41 node tests/cluster_pair_cut.mjs 8 0 1
+# im-ad43a1e 2026-12-27 06:57:41 node tests/cluster_pair_cut.mjs 8 0 1
 OBSERVE 节点0 确认 1074 拒绝或超时后重试 144 最长间隔 1089ms
 OBSERVE 节点1 确认 597 拒绝或超时后重试 487 最长间隔 8035ms
 OBSERVE 节点2 确认 1118 拒绝或超时后重试 120 最长间隔 1159ms
@@ -29,7 +29,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 2798 条 
 exit 0
 
-# im-0729321 2026-12-27 06:58:00 node tests/cluster_pair_cut.mjs 8 1 2
+# im-ad43a1e 2026-12-27 06:58:00 node tests/cluster_pair_cut.mjs 8 1 2
 OBSERVE 节点0 确认 1279 拒绝或超时后重试 0 最长间隔 388ms
 OBSERVE 节点1 确认 1052 拒绝或超时后重试 156 最长间隔 382ms
 OBSERVE 节点2 确认 1055 拒绝或超时后重试 156 最长间隔 381ms
@@ -39,7 +39,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 3395 条 
 exit 0
 
-# im-0729321 2026-12-27 06:58:18 node tests/cluster_pair_cut.mjs 8 0 1
+# im-ad43a1e 2026-12-27 06:58:18 node tests/cluster_pair_cut.mjs 8 0 1
 OBSERVE 节点0 确认 611 拒绝或超时后重试 480 最长间隔 8004ms
 OBSERVE 节点1 确认 1083 拒绝或超时后重试 141 最长间隔 1298ms
 OBSERVE 节点2 确认 1117 拒绝或超时后重试 119 最长间隔 1079ms
@@ -49,7 +49,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 2820 条 
 exit 0
 
-# im-0729321 2026-12-27 06:58:36 node tests/cluster_pair_cut.mjs 8 1 2
+# im-ad43a1e 2026-12-27 06:58:36 node tests/cluster_pair_cut.mjs 8 1 2
 OBSERVE 节点0 确认 1142 拒绝或超时后重试 112 最长间隔 926ms
 OBSERVE 节点1 确认 571 拒绝或超时后重试 511 最长间隔 8580ms
 OBSERVE 节点2 确认 1088 拒绝或超时后重试 141 最长间隔 1132ms
@@ -59,7 +59,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 2810 条 
 exit 0
 
-# im-0729321 2026-12-27 06:58:55 node tests/cluster_pair_cut.mjs 8 0 1
+# im-ad43a1e 2026-12-27 06:58:55 node tests/cluster_pair_cut.mjs 8 0 1
 OBSERVE 节点0 确认 1052 拒绝或超时后重试 156 最长间隔 387ms
 OBSERVE 节点1 确认 1050 拒绝或超时后重试 156 最长间隔 394ms
 OBSERVE 节点2 确认 1272 拒绝或超时后重试 0 最长间隔 379ms
@@ -69,7 +69,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 3383 条 
 exit 0
 
-# im-0729321 2026-12-27 06:59:13 node tests/cluster_pair_cut.mjs 8 1 2
+# im-ad43a1e 2026-12-27 06:59:13 node tests/cluster_pair_cut.mjs 8 1 2
 OBSERVE 节点0 确认 1057 拒绝或超时后重试 111 最长间隔 1009ms
 OBSERVE 节点1 确认 1014 拒绝或超时后重试 146 最长间隔 1151ms
 OBSERVE 节点2 确认 569 拒绝或超时后重试 488 最长间隔 8195ms
@@ -79,7 +79,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 2649 条 
 exit 0
 
-# im-0729321 2026-12-27 06:59:32 node tests/cluster_pair_cut.mjs 8 0 1
+# im-ad43a1e 2026-12-27 06:59:32 node tests/cluster_pair_cut.mjs 8 0 1
 OBSERVE 节点0 确认 1025 拒绝或超时后重试 142 最长间隔 1093ms
 OBSERVE 节点1 确认 582 拒绝或超时后重试 482 最长间隔 8013ms
 OBSERVE 节点2 确认 1065 拒绝或超时后重试 107 最长间隔 934ms
@@ -89,7 +89,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 2681 条 
 exit 0
 
-# im-0729321 2026-12-27 06:59:51 node tests/cluster_pair_cut.mjs 8 1 2
+# im-ad43a1e 2026-12-27 06:59:51 node tests/cluster_pair_cut.mjs 8 1 2
 OBSERVE 节点0 确认 1234 拒绝或超时后重试 0 最长间隔 509ms
 OBSERVE 节点1 确认 1012 拒绝或超时后重试 158 最长间隔 529ms
 OBSERVE 节点2 确认 1013 拒绝或超时后重试 156 最长间隔 510ms
@@ -99,7 +99,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 3268 条 
 exit 0
 
-# im-0729321 2026-12-27 07:00:10 node tests/cluster_pair_cut.mjs 8 0 1
+# im-ad43a1e 2026-12-27 07:00:10 node tests/cluster_pair_cut.mjs 8 0 1
 OBSERVE 节点0 确认 566 拒绝或超时后重试 516 最长间隔 8506ms
 OBSERVE 节点1 确认 1074 拒绝或超时后重试 143 最长间隔 1089ms
 OBSERVE 节点2 确认 1109 拒绝或超时后重试 115 最长间隔 1069ms
@@ -109,7 +109,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的完整历史与数据库逐条一致 2758 条 
 exit 0
 
-# im-0729321 2026-12-27 07:00:29 node tests/cluster_pair_cut.mjs 8 1 2
+# im-ad43a1e 2026-12-27 07:00:29 node tests/cluster_pair_cut.mjs 8 1 2
 OBSERVE 节点0 确认 1139 拒绝或超时后重试 113 最长间隔 1006ms
 OBSERVE 节点1 确认 605 拒绝或超时后重试 486 最长间隔 8250ms
 OBSERVE 节点2 确认 1090 拒绝或超时后重试 138 最长间隔 1344ms

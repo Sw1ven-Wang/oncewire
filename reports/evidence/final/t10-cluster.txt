@@ -1,4 +1,4 @@
-# im-0729321 2026-12-27 06:39:46 node tests/m4-slow-client.mjs cluster
+# im-ad43a1e 2026-12-27 06:39:46 node tests/m4-slow-client.mjs cluster
 OBSERVE 小消息对照，未接入慢端，填充 20 字节（毫秒） {"确认P95":7.8,"接收P95":8,"接收最大":27.7}
 OBSERVE 大消息对照，未接入慢端，填充 125000 字节（毫秒） {"确认P95":210,"接收P95":211.9,"接收最大":246.4}
 PASS 前提：慢客户端已订阅

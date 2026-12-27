@@ -1,4 +1,4 @@
-# im-0729321 2026-12-27 06:35:01 node tests/m6-upload.mjs
+# im-ad43a1e 2026-12-27 06:35:01 node tests/m6-upload.mjs
 PASS 别的会话中看不到这个上传
 PASS 刷新后提示重新选择同一文件
 PASS 取消后卡片消失，通知服务器清理，没有发出消息

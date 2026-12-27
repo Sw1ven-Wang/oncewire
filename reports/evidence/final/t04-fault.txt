@@ -1,7 +1,7 @@
-# im-0729321 2026-12-27 06:51:21 env BASE=http://127.0.0.1:6265 PROJECT=im-rvf node tests/m1-t04-fault.mjs
-=== M1 T04 Fault Injection (r3) | BASE=http://127.0.0.1:6265 PROJECT=im-rvf BUILD=im-0729321fce044d39d98b2ee5cbf905b5a2ef799c-fault ===
+# im-ad43a1e 2026-12-27 06:51:21 env BASE=http://127.0.0.1:6265 PROJECT=im-rvf node tests/m1-t04-fault.mjs
+=== M1 T04 Fault Injection (r3) | BASE=http://127.0.0.1:6265 PROJECT=im-rvf BUILD=im-ad43a1e542b9b4f98131739c66b5c04386558d70-fault ===
 [PASS] T04a_precommit_fail T04 提交前失败无部分写入，重试后序号连续无空洞 (934ms) topic=grpceNrrp7Yb0k precommit=500(noPartialWrite) retry=202(seq=1,noGap)
-[PASS] T04b_postcommit_exit T04 提交后进程退出重启，重试找回原序号且后续序号连续 (2022ms) topic=grpR6hrMop3qgM exitErr="closed 1006  未完成 http://127.0.0.1:6265 alice-5 pub  grpR6hrMop3qgM" restarted=im-0729321fce044d39d98b2ee5cbf905b5a2ef799c-fault retry=202(seq=1,dup=true) nextSeq=2
+[PASS] T04b_postcommit_exit T04 提交后进程退出重启，重试找回原序号且后续序号连续 (2022ms) topic=grpR6hrMop3qgM exitErr="closed 1006  未完成 http://127.0.0.1:6265 alice-5 pub  grpR6hrMop3qgM" restarted=im-ad43a1e542b9b4f98131739c66b5c04386558d70-fault retry=202(seq=1,dup=true) nextSeq=2
 [PASS] T04d_r3_exit_history_recovery T04d (r3) FAULTexit 后 Bob 重连拉历史恰得 1 份，Alice 重试得 dup 且库中仅 1 行 (1617ms) topic=grpxyphYi9M4n8 bobHistory=1(seq=1) aliceRetry=202(dup=true) dbRows=1
 [PASS] T04c_postcommit_commiterr T04 提交结果不明（commiterr）：持久化核实恢复、无重复写入、后续序号连续 (1298ms) topic=grp1BXEnbKWvK8 firstCode=202(inlineRecover=true) retry=202(seq=1,dup=true) nextSeq=2 bobTotal=1
 [PASS] T04e_lost_interleaved_carol T04e (变体1) FAULTlost 首次500后 Carol 插话，Bob 顺序收齐两条各1份，Alice重试得dup不重广 (1356ms) topic=grpTTjJLhUA8oU first=500 carolSeq=2 bobReceivedOrder=1,2 aliceRetry=202(seq=1,dup=true,extraBroadcast=0) dbRows=2 unread=+2

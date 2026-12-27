@@ -1,7 +1,7 @@
 {
   "project": "tinode-lab-mod",
   "base": "http://127.0.0.1:6060",
-  "buildId": "im-c5ed03f",
+  "buildId": "im-2dec531",
   "seededMessages": 1500,
   "loginHeading": "登录\nperson_add settings",
   "hasChineseLogin": true,

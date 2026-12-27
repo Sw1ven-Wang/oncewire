@@ -25,7 +25,7 @@ start() {
   local mode=mod
   case "$part" in
     base) mode=base; IMAGE=${BASE_IMAGE:-tinode-lab:base} ;;
-    before) IMAGE=${BEFORE_IMAGE:-tinode-lab:im-47ec8d8} ;;
+    before) IMAGE=${BEFORE_IMAGE:-tinode-lab:im-e42d331} ;;
     cluster)
       mode=cluster
       PROJECT=${BENCH_CLUSTER_PROJECT:-im-bench-$$-cluster}
@@ -43,7 +43,7 @@ start() {
   test -n "$EXPECTED_BUILD"
   case "$part" in
     base) test "$EXPECTED_BUILD" = 0.25.5-upstream ;;
-    before) [[ $EXPECTED_BUILD = im-47ec8d8* ]] ;;
+    before) [[ $EXPECTED_BUILD = im-e42d331* ]] ;;
     *) [[ $EXPECTED_BUILD = im-* && $EXPECTED_BUILD != *-fault ]]
        if [ -n "${MOD_BUILD:-}" ]; then test "$EXPECTED_BUILD" = "$MOD_BUILD"; fi ;;
   esac
@@ -87,7 +87,7 @@ for part in "$@"; do
       for backoff in old new; do BACKOFF=$backoff LEGACY=0 measure mod storm; done
       for backoff in none old new; do USERS=400 MEMBERS=5 REPEAT=2 BACKOFF=$backoff LEGACY=0 measure storm400 storm; done ;;
     before)
-      if ! docker image inspect "${BEFORE_IMAGE:-tinode-lab:im-47ec8d8}" >/dev/null 2>&1; then
+      if ! docker image inspect "${BEFORE_IMAGE:-tinode-lab:im-e42d331}" >/dev/null 2>&1; then
         echo '跳过可选的 before 镜像，未安装'; continue
       fi
       start before

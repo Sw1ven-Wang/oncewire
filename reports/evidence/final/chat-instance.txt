@@ -1,4 +1,4 @@
-# im-0729321 2026-12-27 06:41:16 node tests/chat-instance.mjs
+# im-ad43a1e 2026-12-27 06:41:16 node tests/chat-instance.mjs
 PASS 另一设备与对方删除旧段
 PASS 重开后标识变化
 PASS 新段从 1 开始
@@ -12,7 +12,7 @@ PASS 新段首条和重发的编辑稿分别显示
 PASS 新联系人第一条大文件自动建聊并只发送一次
 exit 0
 
-# im-0729321 2026-12-27 06:33:50 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/chat-instance.mjs
+# im-ad43a1e 2026-12-27 06:33:50 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/chat-instance.mjs
 PASS 另一设备与对方删除旧段
 PASS 重开后标识变化
 PASS 新段从 1 开始

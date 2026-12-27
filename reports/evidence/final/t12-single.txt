@@ -1,4 +1,4 @@
-# im-0729321 2026-12-27 06:44:42 node tests/m5-limits.mjs
+# im-ad43a1e 2026-12-27 06:44:42 node tests/m5-limits.mjs
 PASS 一次发 80 条，只接受突发额度内的 {"202":30,"429":50}
 PASS 429 带 what=rate 与 retry_after {"retry_after":97,"what":"rate"}
 PASS 超限期间读历史、订阅照常 208 304

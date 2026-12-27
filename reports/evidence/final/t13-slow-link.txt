@@ -1,4 +1,4 @@
-# im-72cd5a3，tests/m6-slow-link.mjs，RATE 单位 KB/s
+# im-049a746，tests/m6-slow-link.mjs，RATE 单位 KB/s
 == RATE=100
 PASS 慢速上行上传完成，内容一致 {"200":3} 276s
 exit 0

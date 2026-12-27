@@ -1,5 +1,5 @@
 ====================================================================
-M2 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-02e9966
+M2 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-cb8b395
 ====================================================================
 
 >>> 阶段 1：运行协议套件 + M2 主浏览器套件（并行）...
@@ -21,7 +21,7 @@ M2 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im
   [FAIL] B_rejoin_read_late (25684ms) R1 退群重入已读屏障（late：计数晚 3s 到达） —   name: 'TimeoutError' | } | Node.js v24.23.0
 
 ==================== M2 逐项验收结果汇总 ====================
-目标: http://127.0.0.1:6290 (im-rv, build=im-02e9966) | 总耗时: 73.6s
+目标: http://127.0.0.1:6290 (im-rv, build=im-cb8b395) | 总耗时: 73.6s
   PASS | P_T06_offline_1000_plus_100_gaps             | T06 协议：离线积压 1000 条 + 补拉期间 100 条 + 硬/软删 + 丢尾推送对账 + 请求有上限
   PASS | P_T07_read_monotonic_concurrent_and_unread   | T07 协议：两设备先90后50、并发上报不回退、自发不推进read、删除扣减未读
   PASS | P_T08_removed_member_and_attachment_acl      | T08 协议：移出成员全链路拒绝（sub/pub/get/note/附件五种访问）+ 例外 + 重入恢复

@@ -1,4 +1,4 @@
-# im-0729321 2026-12-27 06:41:23 node tests/p2p-delete.mjs
+# im-ad43a1e 2026-12-27 06:41:23 node tests/p2p-delete.mjs
 PASS 入口0：重复删除后对方仍有全部历史 应答 200,304,304，剩 5/5 条
 PASS 入口0：同一人重复删除无副作用 
 PASS 入口0：后台重试不恢复已删订阅 

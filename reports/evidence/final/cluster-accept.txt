@@ -1,6 +1,6 @@
-# 集群验收 im-0729321，空数据卷，MSG_RATE=0，2026-12-27。c-cut01 失败一次，原因和重跑见 cluster-link-cut.txt
+# 集群验收 im-ad43a1e，空数据卷，MSG_RATE=0，2026-12-27。c-cut01 失败一次，原因和重跑见 cluster-link-cut.txt
 == c-instance
-# im-0729321 2026-12-27 06:33:50 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/chat-instance.mjs
+# im-ad43a1e 2026-12-27 06:33:50 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/chat-instance.mjs
 PASS 另一设备与对方删除旧段
 PASS 重开后标识变化
 PASS 新段从 1 开始
@@ -14,7 +14,7 @@ PASS 新段首条和重发的编辑稿分别显示
 PASS 新联系人第一条大文件自动建聊并只发送一次
 exit 0
 == c-delete
-# im-0729321 2026-12-27 06:33:57 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/cluster_delete.mjs
+# im-ad43a1e 2026-12-27 06:33:57 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/cluster_delete.mjs
 PASS 入口0：为所有人删除一条 200 {"del":1,"delseq":[{"low":2}]} 2ms
 PASS 入口0：重复删除 200 {"del":2,"delseq":[]}
 PASS 入口0：清空只报告其余消息 200 {"del":3,"delseq":[{"low":1},{"low":3,"hi":5}]}
@@ -89,7 +89,7 @@ PASS 入口1：删除账号 200 该账号的会话已断开 true,true,true 未�
 PASS 入口2：删除账号 200 该账号的会话已断开 true,true,true 未登录的连接被误断 false,false,false
 exit 0
 == c-p2p-delete
-# im-0729321 2026-12-27 06:34:13 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/p2p-delete.mjs
+# im-ad43a1e 2026-12-27 06:34:13 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/p2p-delete.mjs
 PASS 入口0：重复删除后对方仍有全部历史 应答 200,304,304，剩 5/5 条
 PASS 入口0：同一人重复删除无副作用 
 PASS 入口0：后台重试不恢复已删订阅 
@@ -112,7 +112,7 @@ PASS 单方删除后，另一方带标识冷加入并发消息，删除方列表
 PASS 删除方在原段收到新消息 
 exit 0
 == c-cut01
-# im-0729321 2026-12-27 06:34:25 node tests/cluster_pair_cut.mjs 8 0 1
+# im-ad43a1e 2026-12-27 06:34:25 node tests/cluster_pair_cut.mjs 8 0 1
 OBSERVE 节点0 确认 1062 拒绝或超时后重试 162 最长间隔 357ms
 OBSERVE 节点1 确认 1061 拒绝或超时后重试 162 最长间隔 363ms
 OBSERVE 节点2 确认 1293 拒绝或超时后重试 0 最长间隔 337ms
@@ -122,7 +122,7 @@ PASS 恢复后三个节点都实时收到新消息
 FAIL 三个节点读到的历史一致
 exit 1
 == c-cut12
-# im-0729321 2026-12-27 06:34:42 node tests/cluster_pair_cut.mjs 8 1 2
+# im-ad43a1e 2026-12-27 06:34:42 node tests/cluster_pair_cut.mjs 8 1 2
 OBSERVE 节点0 确认 1150 拒绝或超时后重试 113 最长间隔 958ms
 OBSERVE 节点1 确认 1092 拒绝或超时后重试 135 最长间隔 1007ms
 OBSERVE 节点2 确认 633 拒绝或超时后重试 477 最长间隔 7811ms
@@ -132,7 +132,7 @@ PASS 恢复后三个节点都实时收到新消息
 PASS 三个节点读到的历史一致
 exit 0
 == c-chunked
-# im-0729321 2026-12-27 06:35:00 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/m6-chunked.mjs
+# im-ad43a1e 2026-12-27 06:35:00 env NODES=http://127.0.0.1:6381,http://127.0.0.1:6382,http://127.0.0.1:6383 node tests/m6-chunked.mjs
 [M6] mode=cluster(3 nodes) base=http://127.0.0.1:6380
 [M6 0.2s] {hi} maxChunkedFileSize=67108864 OK
 [M6 0.2s] created group grp_RxNtB_w0S8
@@ -145,7 +145,7 @@ exit 0
 [M6 1.3s] ALL CHECKS PASSED!
 exit 0
 == c-m6browser
-# im-0729321 2026-12-27 06:35:01 node tests/m6-upload.mjs
+# im-ad43a1e 2026-12-27 06:35:01 node tests/m6-upload.mjs
 PASS 别的会话中看不到这个上传
 PASS 刷新后提示重新选择同一文件
 PASS 取消后卡片消失，通知服务器清理，没有发出消息
@@ -168,7 +168,7 @@ PASS 下一个账号看不到上一账号的上传
 PASS 退出后未完成的文件没有发出
 exit 0
 == c-iso-stall
-# im-0729321 2026-12-27 06:35:11 node tests/cluster_isolated_master.mjs stall
+# im-ad43a1e 2026-12-27 06:35:11 node tests/cluster_isolated_master.mjs stall
 PASS 前提：隔离期间存活节点已移除 dave 并发出新消息 [[true,2],[true,2],[true,2],[true,2]]
 PASS 恢复后合法成员 bob 收到新消息或 term term,term,term,term
 PASS 恢复后被移除的 dave 不能发送 409,409,409,409
@@ -176,7 +176,7 @@ PASS 恢复后被移除的 dave 不能拉历史 403,403,403,403
 PASS 被移除的 dave 没有得到隔离期间的消息
 exit 0
 == c-iso-drop
-# im-0729321 2026-12-27 06:35:21 node tests/cluster_isolated_master.mjs drop
+# im-ad43a1e 2026-12-27 06:35:21 node tests/cluster_isolated_master.mjs drop
 PASS 前提：隔离期间存活节点已移除 dave 并发出新消息 [[true,2],[true,2],[true,2],[true,2]]
 PASS 恢复后合法成员 bob 收到新消息或 term term,term,term,term
 PASS 恢复后被移除的 dave 不能发送 409,409,409,409
@@ -184,7 +184,7 @@ PASS 恢复后被移除的 dave 不能拉历史 403,403,403,403
 PASS 被移除的 dave 没有得到隔离期间的消息
 exit 0
 == c-part1
-# im-0729321 2026-12-27 06:35:31 node tests/cluster_partition.mjs none
+# im-ad43a1e 2026-12-27 06:35:31 node tests/cluster_partition.mjs none
 PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 20ms
 PASS 故障期间健康节点 bob 实时收到 漏 0
 PASS 故障期间健康节点 5 秒内可登录并加入会话 200 55ms
@@ -195,7 +195,7 @@ PASS 恢复后 carol 可发送 失败 0
 OBSERVE carol 收到 term 0
 exit 0
 == c-part2
-# im-0729321 2026-12-27 06:35:48 node tests/cluster_partition.mjs stall
+# im-ad43a1e 2026-12-27 06:35:48 node tests/cluster_partition.mjs stall
 PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 19ms
 PASS 故障期间健康节点 bob 实时收到 漏 0
 PASS 故障期间健康节点 5 秒内可登录并加入会话 200 2880ms
@@ -206,7 +206,7 @@ PASS 恢复后 carol 可发送 失败 0
 OBSERVE carol 收到 term 20
 exit 0
 == c-part3
-# im-0729321 2026-12-27 06:36:05 node tests/cluster_partition.mjs drop 5
+# im-ad43a1e 2026-12-27 06:36:05 node tests/cluster_partition.mjs drop 5
 PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 17ms
 PASS 故障期间健康节点 bob 实时收到 漏 0
 PASS 故障期间健康节点 5 秒内可登录并加入会话 200 2271ms
@@ -217,7 +217,7 @@ PASS 恢复后 carol 可发送 失败 0
 OBSERVE carol 收到 term 20
 exit 0
 == c-part4
-# im-0729321 2026-12-27 06:36:20 node tests/cluster_partition.mjs cut 1
+# im-ad43a1e 2026-12-27 06:36:20 node tests/cluster_partition.mjs cut 1
 PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 19ms
 PASS 故障期间健康节点 bob 实时收到 漏 0
 PASS 故障期间健康节点 5 秒内可登录并加入会话 200 2460ms
@@ -228,7 +228,7 @@ PASS 恢复后 carol 可发送 失败 0
 OBSERVE carol 收到 term 20
 exit 0
 == c-part5
-# im-0729321 2026-12-27 06:36:33 node tests/cluster_partition.mjs cut 5
+# im-ad43a1e 2026-12-27 06:36:33 node tests/cluster_partition.mjs cut 5
 PASS 故障期间健康节点发送全部确认 失败 0/60 最慢 18ms
 PASS 故障期间健康节点 bob 实时收到 漏 0
 PASS 故障期间健康节点 5 秒内可登录并加入会话 200 2259ms
@@ -239,9 +239,9 @@ PASS 恢复后 carol 可发送 失败 0
 OBSERVE carol 收到 term 20
 exit 0
 == c-m1
-# im-0729321 2026-12-27 06:36:47 node tests/m1-cluster.mjs
+# im-ad43a1e 2026-12-27 06:36:47 node tests/m1-cluster.mjs
 ====================================================================
-M1 集群独立验收 | PROJECT=im-rvc | PORT0=6381 | BUILD=im-0729321
+M1 集群独立验收 | PROJECT=im-rvc | PORT0=6381 | BUILD=im-ad43a1e
 ====================================================================
 >>> 运行 C1_cluster_probe: node tests/cluster_probe.mjs
 master 1 client 0: ok
@@ -271,7 +271,7 @@ PASS 每条在时限内得到确认 10000ms
 [PASS] C3_cluster_failover_kill (8127ms, exit=0)
 
 ==================== M1 集群验收汇总 ====================
-目标: PROJECT=im-rvc PORT0=6381 (build=im-0729321) | 总耗时: 15.0s
+目标: PROJECT=im-rvc PORT0=6381 (build=im-ad43a1e) | 总耗时: 15.0s
   PASS | C1_cluster_probe               | 跨节点双向探针（3节点两两建群+收消息） (354ms)
   PASS | C2_cluster_failover_restart    | 集群节点快速重启故障切换（同编号重试+历史一致） (6467ms)
   PASS | C3_cluster_failover_kill       | 集群节点强制杀死故障切换（同编号重试+历史一致） (8127ms)
@@ -280,9 +280,9 @@ PASS 每条在时限内得到确认 10000ms
 =========================================================
 exit 0
 == c-m2
-# im-0729321 2026-12-27 06:37:02 node tests/run-m2.mjs --cluster-only
+# im-ad43a1e 2026-12-27 06:37:02 node tests/run-m2.mjs --cluster-only
 ====================================================================
-M2 独立验收总入口 | BASE=http://127.0.0.1:6381 | PROJECT=im-rvc | PORT0=6381 | BUILD=im-0729321
+M2 独立验收总入口 | BASE=http://127.0.0.1:6381 | PROJECT=im-rvc | PORT0=6381 | BUILD=im-ad43a1e
 ====================================================================
 
 >>> 阶段 3：运行跨节点集群套件（T08 跨节点权限 + T07 节点重启持久化）...
@@ -290,7 +290,7 @@ M2 独立验收总入口 | BASE=http://127.0.0.1:6381 | PROJECT=im-rvc | PORT0=6
   [PASS] C_T07_read_monotonic_across_node_restart (3182ms) T07 重启验证：集群承载节点重启后已读 90 不丢失且上报 50 不回退 — topic=grpzciCddjm3s4 restarted=im-rvc-tinode-2-1 postRestartRead=90 afterStale50=90
 
 ==================== M2 逐项验收结果汇总 ====================
-目标: http://127.0.0.1:6381 (im-rvc, PORT0=6381, build=im-0729321) | 总耗时: 4.6s
+目标: http://127.0.0.1:6381 (im-rvc, PORT0=6381, build=im-ad43a1e) | 总耗时: 4.6s
   PASS | C_T08_cross_node_eviction_and_attachments    | T08 跨节点：节点0移出节点1成员，跨节点0/1/2全拒绝（sub/pub/get/note/附件五种访问）+ 例外 + 重入恢复
   PASS | C_T07_read_monotonic_across_node_restart     | T07 重启验证：集群承载节点重启后已读 90 不丢失且上报 50 不回退
 -------------------------------------------------------------
@@ -298,7 +298,7 @@ M2 独立验收总入口 | BASE=http://127.0.0.1:6381 | PROJECT=im-rvc | PORT0=6
 =============================================================
 exit 0
 == c-rejoin-remote
-# im-0729321 2026-12-27 06:37:07 node tests/cluster_rejoin300.mjs remote
+# im-ad43a1e 2026-12-27 06:37:07 node tests/cluster_rejoin300.mjs remote
 OBSERVE remote term 300 最后一个 term 16ms 全部重新加入 2105ms 重复 term 0 加入应答 {"200":300,"502":2362,"503":98}
 PASS 300 个会话都收到 term 并重新加入 300/300
 PASS 恢复后每个会话实时收到新消息
@@ -309,7 +309,7 @@ PASS 每个方向最多重连一次，没有反复断链 {"0: tinode-2":1,"1: ti
 PASS 没有会话重复收到 term 0
 exit 0
 == c-rejoin-local
-# im-0729321 2026-12-27 06:37:27 node tests/cluster_rejoin300.mjs local
+# im-ad43a1e 2026-12-27 06:37:27 node tests/cluster_rejoin300.mjs local
 OBSERVE local term 300 最后一个 term 1399ms 全部重新加入 2413ms 重复 term 0 加入应答 {"200":300,"502":1149}
 PASS 300 个会话都收到 term 并重新加入 300/300
 PASS 恢复后每个会话实时收到新消息
@@ -320,40 +320,40 @@ PASS 每个方向最多重连一次，没有反复断链 {"0: tinode-2":1,"1: ti
 PASS 没有会话重复收到 term 0
 exit 0
 == c-burst10
-# im-0729321 2026-12-27 06:37:48 env REQ=10 node tests/cluster_history_burst.mjs
+# im-ad43a1e 2026-12-27 06:37:48 env REQ=10 node tests/cluster_history_burst.mjs
 OBSERVE 并发历史请求 10 应答 208,208,208,208,208,208,208,208,503,503
 PASS 无关会话没有被断开 term 0/5
 PASS 无关会话实时消息不中断 202,202,202,202,202
 exit 0
 == c-burst30
-# im-0729321 2026-12-27 06:37:52 env REQ=30 node tests/cluster_history_burst.mjs
+# im-ad43a1e 2026-12-27 06:37:52 env REQ=30 node tests/cluster_history_burst.mjs
 OBSERVE 并发历史请求 30 应答 208,208,208,208,208,208,208,208,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503,503
 PASS 无关会话没有被断开 term 0/5
 PASS 无关会话实时消息不中断 202,202,202,202,202
 exit 0
 == c-mem10
-# im-0729321 2026-12-27 06:37:56 node tests/cluster_history_memory.mjs 10
+# im-ad43a1e 2026-12-27 06:37:56 node tests/cluster_history_memory.mjs 10
 OBSERVE 订阅成功 true 并发 10 内存峰值 MB 主节点 111 接入节点 98
 PASS 前提：慢客户端已订阅
 PASS 没有节点退出或被内存上限杀死 ["true false 2026-12-27T11:33:46.084207794Z","true false 2026-12-27T11:33:46.560618947Z","true false 2026-12-27T11:37:05.127636967Z"]
 PASS 无关会话仍实时收到消息 202
 exit 0
 == c-mem40
-# im-0729321 2026-12-27 06:38:21 node tests/cluster_history_memory.mjs 40
+# im-ad43a1e 2026-12-27 06:38:21 node tests/cluster_history_memory.mjs 40
 OBSERVE 订阅成功 true 并发 40 内存峰值 MB 主节点 127 接入节点 87
 PASS 前提：慢客户端已订阅
 PASS 没有节点退出或被内存上限杀死 ["true false 2026-12-27T11:33:46.084207794Z","true false 2026-12-27T11:33:46.560618947Z","true false 2026-12-27T11:37:05.127636967Z"]
 PASS 无关会话仍实时收到消息 202
 exit 0
 == c-mem150
-# im-0729321 2026-12-27 06:38:45 node tests/cluster_history_memory.mjs 150
+# im-ad43a1e 2026-12-27 06:38:45 node tests/cluster_history_memory.mjs 150
 OBSERVE 订阅成功 true 并发 150 内存峰值 MB 主节点 98 接入节点 95
 PASS 前提：慢客户端已订阅
 PASS 没有节点退出或被内存上限杀死 ["true false 2026-12-27T11:33:46.084207794Z","true false 2026-12-27T11:33:46.560618947Z","true false 2026-12-27T11:37:05.127636967Z"]
 PASS 无关会话仍实时收到消息 202
 exit 0
 == c-limits
-# im-0729321 2026-12-27 06:39:25 node tests/history_limits.mjs
+# im-ad43a1e 2026-12-27 06:39:25 node tests/history_limits.mjs
 PASS 正常客户端同时拉两个会话，各 100 条约 128KB 208,208 153ms
 PASS 正常客户端同时拉两个会话，各 100 条约 128KB 208,208 146ms
 PASS 正常客户端同时拉两个会话，各 100 条约 128KB 208,208 138ms

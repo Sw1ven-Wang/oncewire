@@ -1,6 +1,6 @@
-# im-0729321 2026-12-27 06:43:12 node tests/run-m3.mjs
+# im-ad43a1e 2026-12-27 06:43:12 node tests/run-m3.mjs
 ====================================================================
-M3 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-0729321
+M3 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-ad43a1e
 ====================================================================
 
 >>> 并行运行：m3-longlist.mjs（10,000条 T09）+ m3-product.mjs（3上下文产品流）+ m3-qa-extra.mjs（外部补充E1-E6）...
@@ -16,7 +16,7 @@ M3 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im
   [PASS] E6_owner_delete_group_info_security (3312ms) 群主通过 信息→安全→删除聊天 删除群组应成功且无运行时异常 — ownerDeleteGroupViaSecurity=PASS
 
 ==================== M3 逐项验收结果汇总 ====================
-目标: http://127.0.0.1:6290 (im-rv, build=im-0729321) | 总耗时: 46.7s
+目标: http://127.0.0.1:6290 (im-rv, build=im-ad43a1e) | 总耗时: 46.7s
   PASS | M3_T09_longlist_10k                          | T09 万条混合高度虚拟化长列表、锚定、搜索、多选与跟底
   PASS | M3_product_3ctx                              | M3 三独立上下文产品流、断线重连、上传重试、390×844 与退出再登录
   PASS | M3_scroll_race                               | 滚动瞬间恰好重绘，阅读位置不被拉回

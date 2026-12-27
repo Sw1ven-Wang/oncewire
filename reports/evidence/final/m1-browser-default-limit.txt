@@ -1,6 +1,6 @@
-# im-0729321 2026-12-27 06:46:30 node tests/m1-browser.mjs
-=== M1 Browser Acceptance | BASE=http://127.0.0.1:6290 BUILD=im-0729321 ===
-[PASS] B1_T01_login_group_p2p T01 三账号登录、改造版标识、建群与私聊 (7484ms) group=QA群-94409 build=im-0729321 3-user group+p2p verified
+# im-ad43a1e 2026-12-27 06:46:30 node tests/m1-browser.mjs
+=== M1 Browser Acceptance | BASE=http://127.0.0.1:6290 BUILD=im-ad43a1e ===
+[PASS] B1_T01_login_group_p2p T01 三账号登录、改造版标识、建群与私聊 (7484ms) group=QA群-94409 build=im-ad43a1e 3-user group+p2p verified
 [PASS] B2_T02_drop_ack_retry_single_bubble T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 (8793ms) cmid=5acf0673-1f77-4ffd-a9bd-d2106b6fba3f seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
 [PASS] B3_r2_202_noseq_unconfirmed r2 无 params.seq 的 202 判为待确认，重试后单气泡 (133ms) 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
 [PASS] B4_refresh_recovery 刷新恢复：未送达草稿刷新后恢复并可重试送达 (2041ms) recoveredStatus=unconfirmed -> delivered alice=1 bob=1

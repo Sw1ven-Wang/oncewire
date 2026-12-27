@@ -1,6 +1,6 @@
-# im-0729321 2026-12-27 06:41:32 node tests/run-m1.mjs
+# im-ad43a1e 2026-12-27 06:41:32 node tests/run-m1.mjs
 ====================================================================
-M1 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-0729321
+M1 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im-ad43a1e
 ====================================================================
 
 >>> 运行套件: m1-protocol.mjs ...
@@ -15,7 +15,7 @@ M1 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im
   [PASS] P9_r2_missing_attachment_422 (680ms) r2/r3 附件缺失：无编号照常 202，有编号 422 且无部分写入 — topic=grpV5Kinj2NNIw noCmid=202 withCmid=422(what=attachment) noPartialWrite
 
 >>> 运行套件: m1-browser.mjs ...
-  [PASS] B1_T01_login_group_p2p (7322ms) T01 三账号登录、改造版标识、建群与私聊 — group=QA群-05042 build=im-0729321 3-user group+p2p verified
+  [PASS] B1_T01_login_group_p2p (7322ms) T01 三账号登录、改造版标识、建群与私聊 — group=QA群-05042 build=im-ad43a1e 3-user group+p2p verified
   [PASS] B2_T02_drop_ack_retry_single_bubble (8764ms) T02 丢弃一次确认→unconfirmed→点击 msg-retry→双方单气泡 — cmid=df5c18eb-f3a7-4b5c-8e98-05902d909100 seq=4 droppedAcks=1 finalStatus=read aliceBubbles=1 bobBubbles=1
   [PASS] B3_r2_202_noseq_unconfirmed (115ms) r2 无 params.seq 的 202 判为待确认，重试后单气泡 — 202-without-seq->unconfirmed->retry->confirmed alice=1 bob=1
   [PASS] B4_refresh_recovery (1832ms) 刷新恢复：未送达草稿刷新后恢复并可重试送达 — recoveredStatus=unconfirmed -> delivered alice=1 bob=1
@@ -23,7 +23,7 @@ M1 独立验收总入口 | BASE=http://127.0.0.1:6290 | PROJECT=im-rv | BUILD=im
   [PASS] B6_offline_external_network (1034ms) 断外网仍可正常加载页面且无外部依赖 — externalRequests=0 pageErrors=0 loadedFonts=Material Icons,Roboto
 
 ==================== M1 逐项验收结果汇总 ====================
-目标: http://127.0.0.1:6290 (im-rv, build=im-0729321) | 总耗时: 31.9s
+目标: http://127.0.0.1:6290 (im-rv, build=im-ad43a1e) | 总耗时: 31.9s
   PASS | P1_T02_lost_ack_concurrent_20        | T02 丢首次确认后同编号并发重试 20 次
   PASS | P2_T03_same_content_two_cmids        | T03 同文两编号保留两条
   PASS | P3_T03_same_cmid_diff_content        | T03 同编号不同内容 409 冲突与规范 JSON 判等

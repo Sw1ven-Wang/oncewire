@@ -1,4 +1,4 @@
-# im-0729321 2026-12-27 06:31:33 bash tests/backup.sh
+# im-ad43a1e 2026-12-27 06:31:33 bash tests/backup.sh
 校验通过 .run/backup-mod-20261227-063147-D181uc
 已备份 .run/backup-mod-20261227-063157-5yztj6
 已恢复 .run/backup-mod-20261227-063147-D181uc。请启动与该备份相同版本的程序。
