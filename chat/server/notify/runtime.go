@@ -113,7 +113,7 @@ func Start(parent context.Context, reg *prometheus.Registry, adp any, node strin
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	launch := func(f func(context.Context)) { wg.Go(func() { f(ctx) }) }
-	s.refresh(ctx)
+	s.refreshBudget(ctx, true)
 	launch(func(ctx context.Context) {
 		for sleep(ctx, time.Second) {
 			s.refresh(ctx)

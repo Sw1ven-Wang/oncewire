@@ -117,6 +117,10 @@ func (s *service) sample(ctx context.Context) (int64, map[string]int64, time.Dur
 }
 
 func (s *service) refresh(parent context.Context) {
+	s.refreshBudget(parent, false)
+}
+
+func (s *service) refreshBudget(parent context.Context, boot bool) {
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
 	epoch, counts, ttl, err := s.sample(ctx)
@@ -148,5 +152,11 @@ func (s *service) refresh(parent context.Context) {
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
 		b.replace(epoch, limit, ttl)
+	} else if boot {
+		// A restarted slot must not reuse credit from its previous process. Invalidate
+		// that sample once for all nodes, then acquire a fresh grant before serving.
+		if _, err = s.db.ExecContext(ctx, "UPDATE kvmeta SET createdat=\x271970-01-01\x27 WHERE `key`=\x27notify:v1:stats\x27 AND TIMESTAMPDIFF(MICROSECOND,\x271970-01-01\x27,createdat)=?", epoch); err == nil {
+			s.refreshBudget(parent, false)
+		}
 	}
 }
