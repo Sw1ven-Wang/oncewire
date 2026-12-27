@@ -36,7 +36,7 @@ export class Client {
   async connect() {
     this.ws = new WebSocket(this.base.replace(/^http/, 'ws') + '/v0/channels?apikey=' + API_KEY);
     this.ws.onmessage = e => this.#recv(JSON.parse(e.data));
-    this.ws.onclose = () => { this.closed = true; for (const p of this.pending.values()) p.rej(new Error('closed')); this.pending.clear(); };
+    this.ws.onclose = e => { this.closed = true; for (const p of this.pending.values()) p.rej(new Error(`closed ${e.code} ${e.reason} 未完成 ${p.what}`)); this.pending.clear(); };
     await new Promise((ok, no) => { this.ws.onopen = ok; this.ws.onerror = () => no(new Error('ws connect failed ' + this.base)); });
     return this.req('hi', { ver: '0.25', ua: 'lab-test/1.0', lang: 'zh' });
   }
@@ -55,7 +55,7 @@ export class Client {
     const id = `${this.name}-${++this.n}`;
     return new Promise((ok, no) => {
       const t = setTimeout(() => { this.pending.delete(id); no(new Error('ack timeout ' + id)); }, timeout);
-      this.pending.set(id, { ok: v => { clearTimeout(t); ok(v); }, rej: e => { clearTimeout(t); no(e); } });
+      this.pending.set(id, { what: `${this.base} ${id} ${kind} ${body.what || ''} ${body.topic || ''}`, ok: v => { clearTimeout(t); ok(v); }, rej: e => { clearTimeout(t); no(e); } });
       this.ws.send(JSON.stringify({ [kind]: { id, ...body }, ...(extra && { extra }) }));
     });
   }

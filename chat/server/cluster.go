@@ -1002,7 +1002,7 @@ func (c *Cluster) routeUserReq(req *UserCacheReq) error {
 		}
 	} else if req.Gone {
 		// Message that the user is deleted is sent to all nodes.
-		r := &UserCacheReq{Node: c.thisNodeName, UserIdList: req.UserIdList, Gone: true}
+		r := &UserCacheReq{Node: c.thisNodeName, UserId: req.UserId, Gone: true}
 		for _, n := range c.nodes {
 			reqByNode[n.name] = r
 		}

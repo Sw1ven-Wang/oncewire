@@ -60,5 +60,13 @@ const restart = async (n, twoDevices) => {
   await a.remove(); await b.remove(); for (const c of [a, a2, b]) c.close();
 };
 await Promise.all(nodes.flatMap((_, n) => [0, 1, 2].flatMap(() => [restart(n, false), restart(n, true)])));
+// 删除账号：该账号在每个节点上的会话都断开，其他人尚未登录的连接不受影响。
+for (let n = 0; n < N; n++) {
+  const a = await signup(nodes[n]), others = await Promise.all(nodes.map(base => login(base, a)));
+  const guests = await Promise.all(nodes.map(async base => { const c = new Client(base, 'guest'); await c.connect(); return c; }));
+  const code = (await a.remove()).code; await sleep(1000);
+  ok(code === 200 && others.every(c => c.closed) && !guests.some(c => c.closed), `入口${n}：删除账号`, code, '该账号的会话已断开', others.map(c => c.closed).join(), '未登录的连接被误断', guests.map(c => c.closed).join());
+  for (const c of [...others, ...guests]) c.close();
+}
 for (const c of [owner, ...peers]) await c.remove();
 process.exit(bad ? 1 : 0);

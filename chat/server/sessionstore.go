@@ -243,6 +243,10 @@ func (ss *SessionStore) Shutdown() {
 
 // EvictUser terminates all sessions of a given user.
 func (ss *SessionStore) EvictUser(uid types.Uid, skipSid string) {
+	if uid.IsZero() {
+		// Those are sessions which have not logged in yet, not sessions of a user.
+		return
+	}
 	ss.lock.Lock()
 	defer ss.lock.Unlock()
 
