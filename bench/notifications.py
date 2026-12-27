@@ -22,8 +22,9 @@ SERVICES = ['db', 'gateway', 'kafka', 'receiver', 'notify', *NODES]
 def experiments(opt):
     if opt.mode == 'perf':
         # Rotate both the configuration order and rate order.
+        rates = opt.rate or (200, 600)
         for n in range(4):
-            for rate in ((200, 600) if n % 2 == 0 else (600, 200)):
+            for rate in (rates if n % 2 == 0 else reversed(rates)):
                 for version in (('off', 'on', 'empty'), ('on', 'off', 'empty'),
                                 ('empty', 'on', 'off'), ('empty', 'off', 'on'))[n]:
                     yield version, rate, n + 1
@@ -41,7 +42,10 @@ def main():
     cli.add_argument('mode', nargs='?', default='quick', choices=['quick', 'perf', 'backlog', 'faults'])
     cli.add_argument('--only', action='append', choices=FAULTS)
     cli.add_argument('--port', type=int, default=6530)
+    cli.add_argument('--rate', type=int, action='append', help='仅 perf，按每秒消息数选择补测档位')
     opt = cli.parse_args()
+    if opt.rate and (opt.mode != 'perf' or any(r < 1 or r > 1000 for r in opt.rate)):
+        cli.error('--rate 仅支持 perf，范围 1–1000')
     if opt.only and opt.mode != 'faults':
         cli.error('--only 只用于 faults')
     if not 6500 <= opt.port <= 6596:
