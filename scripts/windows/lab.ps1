@@ -56,6 +56,7 @@ function Up {
   foreach ($n in 1..60) {
     try { $got = "$((Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/build-id.txt").Content)".Trim(); break } catch { Start-Sleep 1 }
   }
+  if ($Mode -eq 'cluster') { Start-Sleep 2 } # 各节点互相确认满一个租约期后才开始服务
   if (-not $got) { & docker @compose logs --tail 40; Fail '启动失败，日志见上。' }
   if ($got -ne $id) { Fail "版本不符：期望 $id，实际 $got" }
   Write-Host "已就绪 http://localhost:$port  版本 $got" -ForegroundColor Green

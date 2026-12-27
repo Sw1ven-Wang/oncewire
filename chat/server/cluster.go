@@ -1043,6 +1043,35 @@ func (c *Cluster) nodeForTopic(topic string) *ClusterNode {
 	return node
 }
 
+// TopicGone is called at the master of a topic which another node has deleted from the database.
+func (c *Cluster) TopicGone(name string, unused *bool) error {
+	if globals.hub.topicGet(name) == nil {
+		return nil
+	}
+	select {
+	case globals.hub.unreg <- &topicUnreg{rcptTo: name}:
+		return nil
+	default:
+		return errors.New("cluster: hub is busy")
+	}
+}
+
+// topicGone tells the master to unload the topic. It must not wait: called by the hub.
+func (c *Cluster) topicGone(name string) {
+	if !c.isRemoteTopic(name) {
+		return
+	}
+	node := c.nodes[c.ring.Load().Get(name)]
+	if node == nil {
+		return
+	}
+	go func() {
+		if err := node.call("Cluster.TopicGone", name, new(bool)); err != nil {
+			logs.Warn.Println("cluster: master is not told about a deleted topic", name, err)
+		}
+	}()
+}
+
 // registerGobTypes lists everything a packet may have in a field of type any. A packet
 // with any other type cannot be sent to another node: encoding fails and cuts the link.
 func registerGobTypes() {

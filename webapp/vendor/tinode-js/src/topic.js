@@ -890,7 +890,8 @@ export default class Topic {
       }
 
       // Messages which are too old are not deleted for everybody.
-      ranges = ctrl.params.delseq || ranges;
+      // An empty list may come as null.
+      ranges = 'delseq' in ctrl.params ? ctrl.params.delseq || [] : ranges;
       ranges.forEach(rec => {
         if (rec.hi) {
           this.flushMessageRange(rec.low, rec.hi);

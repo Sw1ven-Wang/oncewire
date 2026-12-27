@@ -580,7 +580,8 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 			// Members belong to the topic's goroutine. A request of a P2P user is always
 			// passed to the topic, which asks for deletion (msg == nil) after both users
 			// have left: a repeated request must not count for the other user.
-			if (!asUid.IsZero() && t.owner == asUid) || (t.cat == types.TopicCatP2P && msg == nil && t.isInactive()) {
+			// In a cluster only the master may delete a topic: it would go on serving its copy.
+			if !t.isProxy && ((!asUid.IsZero() && t.owner == asUid) || (t.cat == types.TopicCatP2P && msg == nil && t.isInactive())) {
 				// Case 1.1.1: requester is the owner or both users of a p2p topic are gone.
 				t.markPaused(true)
 				hard := true
@@ -720,6 +721,9 @@ func (h *Hub) topicUnreg(sess *Session, topic string, msg *ClientComMessage, rea
 					sess.queueOut(ErrUnknownReply(msg, now))
 					return err
 				}
+
+				// The master of the topic may have it loaded.
+				globals.cluster.topicGone(topic)
 
 				// Notify subscribers that the group topic is gone.
 				presSubsOfflineOffline(topic, tcat, subs, "gone", &presParams{}, sess.sid)

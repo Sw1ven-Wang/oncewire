@@ -21,3 +21,10 @@ func TestNormalizeRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestSliceToRanges(t *testing.T) {
+	got := SliceToRanges([]int{1, 3, 4, 5, 9, 11, 12})
+	if want := []Range{{1, 0}, {3, 6}, {9, 0}, {11, 13}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

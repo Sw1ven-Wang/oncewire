@@ -45,6 +45,7 @@ case $ACTION in
     dc up -d --remove-orphans || { dc logs --tail 5 init; echo "若提示 Wrong DB version，请运行：$0 $MODE upgrade"; exit 1; }
     for _ in $(seq 60); do got=$(curl -fsS "http://127.0.0.1:$HTTP_PORT/build-id.txt" 2>/dev/null) && break; sleep 1; done
     want=$(cat ".run/$TAG.build" 2>/dev/null || true)
+    [ "$MODE" != cluster ] || sleep 2 # 各节点互相确认满一个租约期后才开始服务
     [ -n "${got:-}" ] || { echo "启动失败，日志如下："; dc logs --tail 40; exit 1; }
     [ "$got" = "$want" ] || { echo "版本不符：期望 $want，实际 $got"; exit 1; }
     echo "已就绪 http://localhost:$HTTP_PORT  版本 $got  演示账号 alice/alice123 bob/bob123 carol/carol123" ;;

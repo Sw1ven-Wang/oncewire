@@ -1310,12 +1310,12 @@ func SliceToRanges(in []int) []Range {
 		}
 
 		prev := &out[size-1]
-		if (prev.Hi == 0 && (id != prev.Low+1)) || (id > prev.Hi) {
+		if id > max(prev.Hi, prev.Low+1) {
 			// New range.
 			out = append(out, Range{Low: id})
 		} else {
 			// Expand existing range.
-			prev.Hi = id + 1
+			prev.Hi = max(prev.Hi, id+1)
 		}
 	}
 	return out

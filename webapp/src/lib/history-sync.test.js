@@ -626,6 +626,9 @@ test('clearing for everybody removes only what the server has deleted', async ()
   await topic.delMessagesAll(true);
   expect(topic.findMessage(1).content).toBe('1');
   expect(topic.findMessage(3)?.content).toBeUndefined();
+  client.delMessages.mockResolvedValue({code: 200, params: {del: 2, delseq: null}});
+  await topic.delMessagesAll(true);
+  expect(topic.findMessage(1).content).toBe('1');
 });
 
 test('a long log of deletions is read to the end at once', async () => {
