@@ -162,7 +162,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("mode", choices=("quick", "faults", "perf"), nargs="?", default="quick")
     cli.add_argument("--port", type=int, default=6540)
-    cli.add_argument("--only", choices=("quota", "pause", "restart", "mixed", "browser", "memory", "errors"))
+    cli.add_argument("--only", action="append", choices=("quota", "pause", "restart", "mixed", "browser", "memory", "errors"))
     args = cli.parse_args()
     if args.only and args.mode != "faults":
         cli.error("--only 只用于故障复测")
@@ -194,11 +194,11 @@ def main():
         work = Path(temp).resolve()
         if args.mode == "perf":
             run("go", "-C", "bench", "build", "-o", work / "bench", ".")
-        if args.mode == "faults" and args.only in (None, "browser"):
+        if args.mode == "faults" and (not args.only or "browser" in args.only):
             run("npm", "--prefix", "tests", "ci", "--no-audit", "--no-fund")
         run(*LAB, "build")
         try:
-            selected = [item for item in cases(args.mode) if not args.only or args.only == item[-1]]
+            selected = [item for item in cases(args.mode) if not args.only or item[-1] in args.only]
             for index, (shared, n, groups, rate, case) in enumerate(selected):
                 capacity()
                 if index:

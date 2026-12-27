@@ -413,12 +413,14 @@ function browserMemory() {
 
 async function browser() {
   const {chromium} = await import('playwright');
-  const owner = await client(0), title = cmid(), topic = await group(owner, [], title);
+  // Contact titles are truncated at 30 characters in the web client.
+  const owner = await client(0), title = cmid().slice(0, 12), topic = await group(owner, [], title);
   const before = snapshot(topic);
   const browser = await chromium.launch({headless:true});
   let paused = false;
   try {
     const page = await browser.newPage({viewport:{width:1280, height:800}, locale:'zh-CN'});
+    page.setDefaultTimeout(12000);
     const drafts = range(4).map(() => message(owner, topic)), ids = new Map(), attempts = [], replies = [];
     let closes = 0;
     page.on('websocket', ws => {
@@ -447,7 +449,7 @@ async function browser() {
     await page.fill('#inputLogin', name);
     await page.fill('input[type="password"]', password);
     await page.click('button[type="submit"]');
-    await page.locator('#sidepanel ul.contact-box li', {hasText:title}).first().click();
+    await page.locator('#sidepanel [data-testid="contact"]', {hasText:title}).first().click();
     const input = page.locator('#send-message-input');
     const type = async i => { await input.fill(drafts[i].body); await input.press('Enter'); };
     await type(0);
