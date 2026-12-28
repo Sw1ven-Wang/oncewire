@@ -6,6 +6,7 @@ import {CMID, cmid, sleep, until} from './lib/tn.mjs';
 import {base, build, profile, requireOK, browserUser, connect, fixture, send, fault, reconcile,
   now, verifyDOM} from './lib/k8s.mjs';
 import {pagination,transfers} from './lib/k8s-transfer.mjs';
+import {combined} from './lib/k8s-optional.mjs';
 
 const path = process.env.EVIDENCE || '.run/k8s/recovery.jsonl';
 const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {encoding:'utf8'}).trim();
@@ -251,6 +252,7 @@ async function experiment(browser, kind, round, shared, target) {
       requireOK(checks.some(e => e.ready === (mode==='db'?'000':'011')), 'readiness');
       requireOK(!r.channels.closed,'lost-connection');
     }
+    if (profile==='all') await combined(r.optional={});
     r.ok = true;
   } catch (e) {
     r.error = e.message.match(/^[a-zA-Z0-9-]+$/)?.[0] ||

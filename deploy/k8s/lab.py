@@ -206,7 +206,21 @@ def deploy(mode):
     kube("wait", "--for=condition=complete", "job/init-db", "--timeout=100s")
     switches = {"ONCEWIRE_DRAIN": "0" if mode in ("off", "base") else "1",
                 "ONCEWIRE_PROBES": "1" if mode in ("normal", "all") else "0"}
+    optional = ["pod/notify", "pod/receiver", "pod/redis", "pod/kafka"]
+    if mode == "all":
+        if room() < 3000:
+            raise SystemExit("need 3000 MiB for Redis and Kafka smoke test")
+        for item in ("redis:7.4.12-alpine", "apache/kafka:4.1.2"):
+            load(item)
+        switches.update(ONCEWIRE_RATE_MODE="redis", ONCEWIRE_RATE_REDIS_ADDR="redis:6379",
+                        ONCEWIRE_NOTIFY_MODE="kafka", ONCEWIRE_NOTIFY_BROKERS="kafka:9092",
+                        ONCEWIRE_NOTIFY_TEST_URL="http://receiver:6062")
     config("switches", switches)
+    if mode == "all":
+        apply("optional", image)
+        kube("wait", "--for=condition=ready", *optional, "--timeout=90s")
+    elif kube("get", "pod/kafka", "--ignore-not-found", "-o", "name"):
+        kube("delete", *optional, "--ignore-not-found")
     config("gateway", {"nginx.conf": (HERE / "nginx.conf").read_text()})
     apply("chat", image, switches["ONCEWIRE_PROBES"] == "0")
     apply("gateway", image)
