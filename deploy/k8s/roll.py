@@ -380,17 +380,20 @@ def observe(i,before,specs,version=120):
     raise Stop("recovery timeout")
 
 
-def notify(stamp):
+def notify(stamp, verify_only=False):
     if not stamp.endswith("-fault"):
         return
     pod=json.loads(kube("get","pod/notify","-o","json"))
     if pod["spec"]["containers"][0]["image"]!=image(stamp):
+        need(not verify_only,"unexpected notification worker")
         kube("set","image","pod/notify","notify="+image(stamp))
     for _ in range(50):
         current=json.loads(kube("get","pod/notify","-o","json"))
-        s=current["status"]["containerStatuses"][0]
-        if s["ready"] and s["image"].endswith(image(stamp)):
-            emit("notify",build=stamp)
+        s=(current["status"].get("containerStatuses") or [{}])[0]
+        if s.get("ready") and s["image"].split("/")[-1]==image(stamp):
+            worker=dict(uid=current["metadata"]["uid"],cid=s["containerID"])
+            need(actual_digest(worker)==digest(stamp),"unexpected notification image")
+            emit("notify",build=stamp,preflight=verify_only)
             return
         time.sleep(.5)
     raise Stop("notify worker not ready")
@@ -411,6 +414,7 @@ def begin(command):
     expected=digest(source)
     need(all(actual_digest(r)==expected for r in rows),"unexpected running image")
     need(schema()==120 or allowed(source)==1,"unexpected source schema")
+    notify(source,verify_only=True)
     backup()
     if schema()==119:
         migrate(target)

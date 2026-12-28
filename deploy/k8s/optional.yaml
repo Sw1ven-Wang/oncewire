@@ -98,6 +98,10 @@ spec:
     env:
     - {name: ONCEWIRE_NOTIFY_ROLE, value: worker}
     - {name: GOMEMLIMIT, value: 180MiB}
+    readinessProbe:
+      httpGet: {path: /metrics, port: 6061}
+      periodSeconds: 1
+      failureThreshold: 1
     envFrom: [{configMapRef: {name: switches}}]
     volumeMounts: [{name: conf, mountPath: /etc/tinode, readOnly: true}]
     resources:
