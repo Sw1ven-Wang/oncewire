@@ -58,12 +58,15 @@ def configure(layout,expected="111",floors="111",bench=False):
             nodes=[json.loads(read(i,"cluster") or "{}") for i in range(3)]
             wanted=expected.count("1")-1
             if all(key=="L" or (node["Writable"]==(expected[i]=="1") and
+                   (expected[i]=="0" or node["Members"]==wanted+1) and
                    sum(p["Stable"] for p in node["Peers"].values())==(wanted if expected[i]=="1" else 0))
                    for i,(key,node) in enumerate(zip(layout,nodes))):
                 break
         time.sleep(.3)
     else:
         raise RuntimeError("lease or readiness mismatch: "+layout+" "+mask)
+    if layout.count("L")==2:
+        time.sleep(4)  # Legacy nodes do not export ring status.
     builds=[lab.run("curl","-sf","http://127.0.0.1:"+str(6571+i)+"/build-id.txt") for i in range(3)]
     assert all("im-"+images[k].split("recovery-")[-1]==v for k,v in zip(layout,builds))
     record(layout=layout,builds=builds,ready=mask,links=nodes)

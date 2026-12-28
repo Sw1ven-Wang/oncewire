@@ -42,6 +42,7 @@ try {
   const body='x'.repeat(16500);
   for(let i=0;i<11;i++) await pub(a,body+i);
   const history=(await b.history(topic,{limit:80})).sort((x,y)=>x.seq-y.seq);
+  output.history=history.map(x=>[x.seq,x.content?.length]);
   requireOK(history.length===13 && history.every((x,i)=>x.seq===i+1 && (i<2||x.content===body+(i-2))),'batch');
   output.batchBytes=body.length*11;
   const edit=await pub(a,'edited',{replace:':1'});
@@ -61,7 +62,11 @@ try {
   const upload=await fetch(url(proxy)+'/v0/file/u/',{method:'POST',headers:headers(b,proxy),body:form});
   const link=(await upload.json()).ctrl?.params?.url;
   requireOK(link&&(!lab||lab.backend(upload.headers.get('x-im-backend'))===+proxy),'upload');
+  const attached=await b.req('pub',{topic,head:{[CMID]:cmid()},content:{txt:' ',fmt:[{at:-1,len:0,key:0}],
+    ent:[{tp:'EX',data:{mime:'application/octet-stream',name:'matrix.bin',ref:link,size:file.length}}]}},5000,{attachments:[link]});
+  requireOK(attached.code===202,'link-file');
   const download=await fetch(url(owner)+link,{headers:headers(a,owner)});
+  output.attachmentStatus=download.status;
   requireOK(file.equals(Buffer.from(await download.arrayBuffer()))&&(!lab||lab.backend(download.headers.get('x-im-backend'))===+owner),'attachment');
   output.fileBytes=file.length;
   output.count=query("SELECT COUNT(*),COUNT(DISTINCT seqid) FROM msgdedup WHERE topic='"+topic+"' AND cmid='"+id+"'").split('\t').map(Number);
