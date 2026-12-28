@@ -169,7 +169,7 @@ def backup():
                 raise
 
 
-def migrate(stamp):
+def start_migration(stamp):
     need(allowed(stamp)==2,"wrong migration image")
     digest(stamp)
     need(schema()==119,"migration requires schema 119")
@@ -184,6 +184,11 @@ def migrate(stamp):
     spec = spec.replace('"--data=sample/data.json", "--reset=false"', '"--upgrade", "--no_init"')
     kube("create","-f","-",data=spec)
     emit("migration-start")
+    return name
+
+
+def migrate(stamp):
+    name=start_migration(stamp)
     kube("wait","--for=condition=complete",name,"--timeout=95s",timeout=100)
     need(schema()==120, "migration did not publish schema 120")
     emit("migration-complete")
@@ -313,7 +318,7 @@ def delete(i,uid):
          data=json.dumps(options))
 
 
-def observe(i,before,specs,skip=None):
+def observe(i,before,specs,version=120):
     deadline=time.monotonic()+WAIT
     stable=None
     identities=None
@@ -333,7 +338,7 @@ def observe(i,before,specs,skip=None):
         current=[r["cid"] for r in rows]
         if identities:
             need(current==identities,"replacement changed during observation")
-        ok=healthy(rows,specs,skip)
+        ok=healthy(rows,specs)
         if ok and stable is None:
             identities=current
             stable=time.monotonic()
@@ -341,7 +346,7 @@ def observe(i,before,specs,skip=None):
         if stable is not None:
             need(ok,"lost health during observation")
             if time.monotonic()-stable>=WATCH:
-                need(schema()==120,"schema changed")
+                need(schema()==version,"schema changed")
                 return
         time.sleep(.5)
     raise Stop("recovery timeout")

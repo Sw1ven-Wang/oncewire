@@ -1,0 +1,108 @@
+"""Faults are available only to this test, never to the release command."""
+import json
+from pathlib import Path
+import sys
+import time
+import subprocess as sp
+
+sys.path.insert(0, str(Path("deploy/k8s")))
+import lab
+import roll
+from roll import need, inventory, emit, view, sql, schema, PODS, SLOTS, live, kube
+
+lab.verify()
+mode=sys.argv[1]
+
+
+def wrong_image(i, tag, floor):
+    old=inventory()[i]
+    patch=[
+        dict(op="replace",path="/spec/template/spec/containers/0/image",value=tag),
+        dict(op="replace",path="/spec/template/spec/containers/0/env/1/value",value=str(floor))]
+    kube("patch","statefulset",SLOTS[i],"--type=json","-p",json.dumps(patch))
+    roll.delete(i,old["uid"])
+    emit("replace",slot=i,image=tag,floor=floor)
+
+
+def excluded(i, reason):
+    # The excluded server stays live. Both other nodes must converge before
+    # the test can continue or request a rollback.
+    for _ in range(70):
+        rows=inventory()
+        if rows[i]["cid"] and not rows[i]["ready"] and all(live(row) for j,row in enumerate(rows) if j!=i):
+            try:
+                checks=[view(j) for j in range(3) if j!=i]
+                if all(x["Writable"] and x["Members"]==2 and x["Peers"][SLOTS[i]]["Refusal"]==reason
+                       for x in checks) and checks[0]["Ring"]==checks[1]["Ring"]:
+                    break
+            except sp.CalledProcessError:
+                pass
+        time.sleep(.5)
+    else:
+        raise roll.Stop("no healthy majority during exclusion")
+    for _ in range(3):
+        target=inventory()[i]
+        need(target["cid"]==rows[i]["cid"] and target["restarts"]==0 and not target["ready"],
+             "excluded process restarted or ready")
+        kube("exec",PODS[i],"--","wget","-qO-","http://127.0.0.1:6061/live")
+        time.sleep(1)
+    if reason!="legacy":
+        node=view(i)
+        need(not node["Writable"] and not any(p["Wire"] for p in node["Peers"].values()),"rejected peer joined")
+        stats=kube("exec",PODS[i],"--","wget","-qO-","http://127.0.0.1:6061/metrics")
+        metric='tinode_cluster_handshake_rejections_total{reason="'+reason+'"}'
+        need(any(x.startswith(metric) and float(x.split()[-1])>0 for x in stats.splitlines()),"no rejection metric")
+    emit("excluded",slot=i,reason=reason,live=True,ready=False,restarts=0,survivors=checks)
+
+
+def replace_fault(i, row, spec):
+    need(i==(1 if mode=="unready" else 0),"wrong injection step")
+    if mode=="incompatible":
+        wrong_image(i,"im-dev:recovery-"+roll.NEXT+"-bad",1)
+    elif mode=="unready":
+        kube("patch","statefulset",SLOTS[i],"--type=json","-p",json.dumps([
+             dict(op="replace",path="/spec/template/spec/containers/0/readinessProbe/httpGet/path",value="/no-ready")]))
+        real_replace(i,inventory()[i],spec)
+    else:
+        raise ValueError("unknown fault")
+
+
+def manual_swap(target,tag,floor,reason):
+    before=inventory()
+    spec=[(view(j)["Release"]["Build"],r["floor"]) for j,r in enumerate(before)]
+    need(roll.healthy(before,spec),"initial cluster unhealthy")
+    wrong_image(target,tag,floor)
+    excluded(target,reason)
+    prior=inventory()
+    roll.replace(target,prior[target],spec[target])
+    roll.observe(target,prior,spec,version=schema())
+    emit("recovered",slot=target)
+
+
+if mode in ("legacy","window"):
+    legacy=mode=="legacy"
+    need(schema()==(119 if legacy else 120),"wrong schema for exclusion")
+    manual_swap(0,"im-dev:recovery-"+(lab.LEGACY if legacy else lab.BRIDGE),1,
+                "legacy" if legacy else "window")
+elif mode=="excluded":
+    excluded(0,"minimum")
+elif mode=="unready-repair":
+    # Undo the test-only probe fault. OnDelete keeps the faulty Pod in place.
+    need(roll.journal()["phase"]=="install" and roll.journal()["step"]==1,"unexpected journal")
+    need(not inventory()[1]["ready"],"fault not active")
+    kube("patch","statefulset",SLOTS[1],"--type=json","-p",json.dumps([
+        dict(op="replace",path="/spec/template/spec/containers/0/readinessProbe/httpGet/path",value="/ready")]))
+    emit("probe-restored")
+elif mode in ("unready","incompatible"):
+    real_replace=roll.replace
+    roll.replace=replace_fault
+    try:
+        roll.main(["resume" if mode=="unready" else "up","--step"])
+    except roll.Stop as exc:
+        expected="recovery timeout" if mode=="unready" else "unexpected template or image"
+        need(str(exc)==expected and roll.journal()["phase"]=="install","unexpected stop")
+        emit("auto-stop",reason=str(exc))
+    else:
+        raise roll.Stop("fault failed to stop rollout")
+else:
+    raise ValueError("unknown experiment")
