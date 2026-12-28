@@ -41,8 +41,8 @@ function admission(run,rows) {
   equal(run.redisEnd.sets-run.redisStart.sets,admitted,'redis-debits');
   const limit=30+Math.floor((run.redisEnd.us-run.redisStart.us)/100000);
   assert(admitted<=limit,'quota-bound');
-  // Also bound every interval of known successful operations, including
-  // successful retries. A request cannot debit before send or after its ack.
+  // Bound every interval of known debits, including retries and the 503s
+  // above. A request cannot debit before send or after its response.
   const charged=attempts.filter(a=>a.code===202||a.code===503);
   for(const first of charged) {
     let last=0,count=0;
@@ -146,7 +146,24 @@ export function audit(run,rows) {
   equal(dom,{shown:bob.length,missing:0,bad:0,duplicates:0,outOfOrder:false},'dom');
   equal(browser.frames,sum(bob,m=>m.frames.length),'extra-browser-frame');
   assert(bob.every((m,i)=>m.paint.order===i+1),'render-order');
-  assert(bob.every((m,i)=>m.frames.length===1 && (!i||m.frames[0]>=bob[i-1].frames[0])),'frame-order-or-repeat');
+  assert(bob.every(m=>m.frames.length===1),'frame-repeat');
+  // MessageGetAll returns history newest first. Check the wire order of
+  // live messages separately and require ascending DOM order for both.
+  const resub=browser.subscriptions.find(([t,k])=>t>=browser.closes[0] && k<300);
+  const duringGap=m=>resub && m.written>=browser.closes[0] && m.written<=resub[0];
+  if(browser.sequence) {
+    equal(browser.sequence.toSorted((a,b)=>a-b),bob.map(m=>m.seq),'frame-sequences');
+    const history=new Set(browser.history.flat());
+    for(const page of browser.history) {
+      equal(browser.sequence.filter(seq=>page.includes(seq)),page,'history-response');
+    }
+    const live=browser.sequence.filter(seq=>!history.has(seq));
+    assert(live.every((s,i)=>!i || s>live[i-1]),'live-frame-order');
+  } else {
+    // Early captures have millisecond times only, without history replies.
+    const live=bob.filter(m=>!duringGap(m));
+    assert(live.every((m,i)=>!i || m.frames[0]>=live[i-1].frames[0]),'live-frame-order');
+  }
   const offline=bob.filter(m=>m.deliveries.some(d=>!d.silent));
   const replacing=['replace','joint'].includes(run.scenario);
   const pausing=['pause','joint'].includes(run.scenario);
@@ -161,9 +178,8 @@ export function audit(run,rows) {
     assert(start.target===target && start.mode==='delete' && done.uidChanged && done.drainSeen && done.signalSeen,'graceful');
     assert(browser.routes[0]===run.target && browser.routes.length>=2 && browser.closes.length>=1,'browser-reconnect');
     assert(start.at<run.senderClosed && run.senderClosed<run.senderRejoined && run.caughtUp.through>0,'sender-reconnect');
-    const resub=browser.subscriptions.find(([t,k])=>t>=browser.closes[0] && k<300);
     assert(resub && resub[0]<=run.caughtUp.at,'missing-browser-subscription');
-    assert(offline.every(m=>!m.online && m.written>=browser.closes[0] && m.written<=resub[0]),'unexpected-bob-alert');
+    assert(offline.every(m=>!m.online && duringGap(m)),'unexpected-bob-alert');
     if(pausing)assert(run.worker[0].at<start.at && run.worker[1].at>=run.caughtUp.at && run.worker[1].at>done.at,'fault-order');
   } else {
     assert(!run.changed.length && !browser.closes.length && !offline.length && !rate.stopMs,'interrupted-control');

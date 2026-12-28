@@ -133,6 +133,9 @@ export async function browserUser(browser, name, edge, f, ledger, password = nam
       if (payload[0] !== '{') return;
       const {ctrl, pres, data} = JSON.parse(payload);
       if (f.trace && ctrl && joins.delete(ctrl.id)) f.trace.subscriptions.push([now(),ctrl.code]);
+      if (f.trace && ctrl?.topic === f.topic && ctrl.params?.what === 'data' && ctrl.params.seqs) {
+        f.trace.history.push(ctrl.params.seqs);
+      }
       if (f.trace && data?.topic === f.topic) f.trace.frames.push([now(),data.seq,data.head?.[CMID]]);
       if (ctrl && !ctrl.topic && ctrl.code >= 400) u.hi.push(ctrl.code);
       if (data?.topic === f.topic && !u.seen.has(data.seq)) u.seen.set(data.seq, now());

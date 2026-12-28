@@ -14,7 +14,7 @@ const bursting=['quota','joint'].includes(scenario);
 const run={scenario,build,started:now(),command:'python3 -B tests/joint-drill.py '+scenario,
   rev:execFileSync('git',['rev-parse','--short','HEAD'],{encoding:'utf8'}).trim(),
   worker:[],fault:[],samples:[],rejoins:[],normalMs:180,retryMs:330};
-const clients=[], ledger=new Map(), trace={frames:[],subscriptions:[]};
+const clients=[], ledger=new Map(), trace={frames:[],subscriptions:[],history:[]};
 const queue=[], pending=new Set();
 let f,browser,active=edges,serial=0,retired,resume,error,stop=false,traffic,sampling;
 const deadline=run.started+115000;
@@ -229,7 +229,7 @@ async function main() {
   run.dom=await verifyDOM(f.page,ledger,n,15000);
   run.dom.outOfOrder=await f.page.page.evaluate(()=>window.lab.outOfOrder);
   run.browser={routes:f.page.routes,closes:f.page.closes.map(x=>x[0]),subscriptions:trace.subscriptions,
-    frames:trace.frames.length,terms:f.page.terms};
+    frames:trace.frames.length,sequence:trace.frames.map(x=>x[1]),history:trace.history,terms:f.page.terms};
   const final=await health();
   run.changed=Object.keys(initial).filter(k=>initial[k]!==final[k]);
   const {records:events,...status}=await kafka(run.kafkaStart.end);

@@ -16,5 +16,8 @@ for (const path of paths) {
   target.accepted.pop();
   target.deliveries.push(target.deliveries.find(d=>d.result==='accepted'));
   assert.throws(() => audit(run,copy), /duplicate-acceptance/);
-  console.log(JSON.stringify({scenario:run.scenario,started:run.started,...summary,negativeChecks:3}));
+  target.deliveries.pop();
+  copy.find(x=>x.to==='Bob' && x.seq===1).paint.order=2;
+  assert.throws(() => audit(run,copy), /render-order/);
+  console.log(JSON.stringify({scenario:run.scenario,started:run.started,...summary,negativeChecks:4}));
 }
