@@ -41,11 +41,11 @@ sequenceDiagram
 | --- | --- |
 | 写入待发箱 | [`enqueue`](../../webapp/src/lib/outbox.js#L110) |
 | 发送并等待确认 | [`attempt`](../../webapp/src/lib/outbox.js#L604) |
-| 服务端收包 | [`readLoop`](../../chat/server/hdl_websock.go#L46) → [`dispatchRaw`](../../chat/server/session.go#L595) → [`publish`](../../chat/server/session.go#L872) |
-| 会话协程处理 | [`handlePubBroadcast`](../../chat/server/topic.go#L1636) → [`saveAndBroadcastMessage`](../../chat/server/topic.go#L1359) |
+| 服务端收包 | [`readLoop`](../../chat/server/hdl_websock.go#L46) → [`dispatchRaw`](../../chat/server/session.go#L599) → [`publish`](../../chat/server/session.go#L879) |
+| 会话协程处理 | [`handlePubBroadcast`](../../chat/server/topic.go#L1639) → [`saveAndBroadcastMessage`](../../chat/server/topic.go#L1359) |
 | 事务与去重 | [`saveMessageAttempt`](../../chat/server/db/mysql/message_save.go#L176) |
 | 事务提交点 | [提交](../../chat/server/db/mysql/message_save.go#L268 "err = tx.Commit()") |
-| 推送给在线的人 | [`broadcastToSessions`](../../chat/server/topic.go#L1853) |
+| 推送给在线的人 | [`broadcastToSessions`](../../chat/server/topic.go#L1856) |
 | 确认后移出待发箱 | [`remove`](../../webapp/src/lib/outbox.js#L520) |
 
 ## 确认丢失时

@@ -8,10 +8,10 @@
 
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
-| [`nodeForTopic`](../../../chat/server/cluster.go#L1031) | 会话名 | 负责它的节点。每个节点算出的结果相同 |
-| [`routeToTopicMaster`](../../../chat/server/cluster.go#L1251) | 请求 | 转发给主节点 |
-| [`TopicMaster`](../../../chat/server/cluster.go#L639) | 转来的请求 | 主节点上的入口，交给会话协程 |
-| [`TopicProxy`](../../../chat/server/cluster.go#L831) | 主节点的答复 | 送回客户端所连的节点 |
+| [`nodeForTopic`](../../../chat/server/cluster.go#L1060) | 会话名 | 负责它的节点。每个节点算出的结果相同 |
+| [`routeToTopicMaster`](../../../chat/server/cluster.go#L1283) | 请求 | 转发给主节点 |
+| [`TopicMaster`](../../../chat/server/cluster.go#L645) | 转来的请求 | 主节点上的入口，交给会话协程 |
+| [`TopicProxy`](../../../chat/server/cluster.go#L857) | 主节点的答复 | 送回客户端所连的节点 |
 | [`leaseHeld`](../../../chat/server/cluster_lease.go#L86) | 无 | 本节点此刻是否还有资格当主节点 |
 
 **要点**：节点之间断网时，被隔开的节点可能以为自己还是主节点。为此引入**租约**：主节点必须在限期内得到多数节点确认，否则停止受理写入。三个节点里最多一边能凑够两个，所以不会出现两个主节点各发各的序号。

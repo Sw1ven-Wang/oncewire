@@ -76,6 +76,42 @@ SELECT COUNT(*) FROM messages WHERE notifyroute=2;
 
 确认未结为零后停全部进程，设置 `ONCEWIRE_NOTIFY_MODE=off` 并重建聊天节点，或移除叠加文件，重新核对后恢复入口。119 的表可保留。若要运行严格检查 118 的旧程序，先做完整备份，确认没有混合版本或在途任务，在停机库执行 ``UPDATE kvmeta SET value='118' WHERE `key`='version' AND value='119'``。旧程序忽略新表和默认列。再次启用前重新升级。[通知实验报告](../reports/notification-recovery.md)列出失败窗口、容量与告警。
 
+## Kubernetes 同版本替换
+
+这是单台 Linux amd64 主机的实验环境。需要 rootless Docker、cgroup v2、Git、curl、Python 3.11、Node 24 和 Playwright 1.56.1 的 Chromium。kind 节点会用特权容器。首次运行从官方发布页下载 kind 与 kubectl，核对预置 SHA-256，放进 `~/.local/toolchains/`。需要已提交的源码和镜像构建依赖。不要在有未提交产品改动时用它判断修改效果。
+
+在仓库根目录运行 `deploy/k8s/lab.sh run`，创建一次性集群，部署，核实入口的构建号，运行浏览器及协议对账，最后删除集群和本次创建的镜像。**删除集群会删除实验数据。** 要保留数据或分步观察，使用下列命令。全过程只在 127.0.0.1 开放 6550（API）和 6551（入口），kubeconfig、缓存和结果写入 `.run/k8s/`。
+
+```sh
+deploy/k8s/lab.sh create
+deploy/k8s/lab.sh deploy
+deploy/k8s/lab.sh check
+deploy/k8s/lab.sh quick
+deploy/k8s/lab.sh kubectl get pods
+```
+
+- 本地按提交构建，直接导入 kind。每次 `deploy` 先将入口和三个副本缩到零，全部退出后才改模板。固定身份为 `tinode-0` 至 `tinode-2`。三副本并行启动，RPC 只监听 Pod 内的 12000，通过 Headless Service 解析对端，未就绪也发布地址。普通 Service 只发布就绪后端。PDB 允许驱逐一个，直接删除 Pod 时仍须自行逐步验证。OnDelete 不能防止更新模板后意外混跑。
+- 单个 MySQL 8.4 实例用独立卷。初始化 Job 只在初次部署执行，不重置数据库。配置从现有样例生成，随机库口令只进 Secret，开关和 Nginx 配置进 ConfigMap。三个副本挂载同一 RWO 上传卷，只能验证同一主机上的跨 Pod 访问。入口的首选节点 Cookie 和上游地址响应头仅供实验定位。
+- `ONCEWIRE_PROBES=1` 在内部 6061 提供 `/startup`、`/live`、`/ready`。启动等业务监听成功，存活只要求本进程响应。就绪每秒检查一次多数、租约与限时 450 毫秒的数据库探测，最近一次成功距今不足 4 秒才接流量，排空立即摘流。写请求仍实时校验租约。数据库整体暂停会让所有后端摘流，此时没有可用的替代节点，入口会报错。Redis 和 Kafka 不参与探针。
+- `ONCEWIRE_DRAIN=1` 开启分段退出。收到 TERM 先摘流，2 秒内仍接普通 HTTP。新握手在排空或隔离时返回 503，入口仅对 GET 和握手重选，写请求不重放。接下来 HTTP 最多等 28 秒，分片超时按原上传编号查缺补传，合并仍受原租约保护。各 WebSocket 独立停止接收，等待自己的回复写完后按序发 205，单条连接最多等 10 秒，开始时间错开至多 1.5 秒。此时仍为其它节点服务。最后才停止接受归属请求，最多等 2.2 秒让在途回复到达代理，停话题、RPC 和心跳的总上限为 3 秒。Pod 宽限期为 45 秒。
+- 两个开关默认均关闭。关闭后仍保留集群停机期间的所有权保护。恢复默认退出可运行 `deploy/k8s/lab.sh deploy off`，这会整组停机重建并切到 TCP 对照探针。只想关闭排空时，可将 `switches` 的 `ONCEWIRE_DRAIN` 改为 `"0"`，保持镜像版本不变，确认其余两节点就绪后逐个重建并等业务恢复。诊断用 `deploy trace` 另开 `ONCEWIRE_RECOVERY_TRACE=1`，只在隔离环境记录成员变化、可写状态和保存序号。
+
+### 带数据退回 Compose
+
+1. 若开了可选的通知组件，先按[补投与回退](#补投与回退)处理未完成通知。运行 `deploy/k8s/lab.sh backup` 停写并导出库版本、SQL、上传卷和校验清单。另存输出目录，限制访问。集群仍保留，聊天已停止。
+2. 选用同一版本、相同密钥与配置的独立 Compose 项目。确认目标项目与端口空闲，设置下列变量，将 `SNAP` 换成上一步的目录。恢复会另存并替换目标项目数据。
+
+   ```sh
+   export PROJECT=im-dev-restore IMAGE=im-dev:restore
+   export HTTP_PORT=6560 PORT0=6561 PORT1=6562 PORT2=6563
+   scripts/lab.sh cluster verify "$SNAP"
+   scripts/lab.sh cluster restore "$SNAP"
+   scripts/lab.sh cluster up
+   ```
+
+3. 核对消息、附件和构建号后再运行 `deploy/k8s/lab.sh clean`。清理只针对当前工作树登记的实验集群和镜像，保留导出目录及测量结果。实验场景、失败样本与边界见[长连接恢复报告](../reports/k8s-recovery.md)。
+
+
 ## 节点主动退出
 
 节点失去多数派后恢复时，会先卸载本节点承载的全部话题。若 30 秒内仍有话题无法停止（通常是数据库无响应），进程以非零状态退出，由其他节点接管。因此集群节点必须配置自动重启（`restart: on-failure`）。退出前会先查询数据库：数据库不可用时重启也无法启动，节点继续拒绝服务，每 30 秒再判断一次。

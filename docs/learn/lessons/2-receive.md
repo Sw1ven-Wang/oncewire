@@ -9,11 +9,11 @@
 | 函数 | 输入 | 输出 / 作用 |
 | --- | --- | --- |
 | [`readLoop`](../../../chat/server/hdl_websock.go#L46) | 网络字节 | 逐条读出，交给 `dispatchRaw`；连接断开时清理 |
-| [`dispatchRaw`](../../../chat/server/session.go#L595) | 一条 JSON | 解析成结构体，日志只记长度，不记内容 |
-| [`dispatch`](../../../chat/server/session.go#L624) | 结构体 | 检查身份，按类型分派 |
-| [`publish`](../../../chat/server/session.go#L872) | 发送请求 | 放入所属会话的队列；队列满则答复 503 |
-| [`queueOut`](../../../chat/server/session.go#L439) | 一条答复 | 放入本连接的发送队列，从不等待 |
-| [`writeLoop`](../../../chat/server/hdl_websock.go#L97) | 发送队列 | 写到网络，定时发心跳 |
+| [`dispatchRaw`](../../../chat/server/session.go#L599) | 一条 JSON | 解析成结构体，日志只记长度，不记内容 |
+| [`dispatch`](../../../chat/server/session.go#L628) | 结构体 | 检查身份，按类型分派 |
+| [`publish`](../../../chat/server/session.go#L879) | 发送请求 | 放入所属会话的队列；队列满则答复 503 |
+| [`queueOut`](../../../chat/server/session.go#L443) | 一条答复 | 放入本连接的发送队列，从不等待 |
+| [`writeLoop`](../../../chat/server/hdl_websock.go#L108) | 发送队列 | 写到网络，定时发心跳 |
 
 **要点**：`queueOut` 里的 `select … default` 表示“放得下就放，放不下马上返回失败”。如果在这里等待，一个慢连接就会卡住整个群。
 
