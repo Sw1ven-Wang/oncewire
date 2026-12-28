@@ -1,0 +1,69 @@
+2026-12-28 UTC  Linux amd64, 3 CPUs, GOMAXPROCS=2 for Go
+Initial server regression tests with unchanged 39f4d28 production code
+00:49:24.912 - 00:49:32.364  go -C chat test -race -count=1 -timeout 45s -tags mysql ./server -run "Test(Upgrade|DefaultShutdown|ShutdownNever|DrainHTTPAdmission)"
+--- FAIL: TestUpgradeDuringRingChange (0.00s)
+    lifecycle_test.go:124: upgrade did not wait for ring stability
+--- FAIL: TestDefaultShutdownWithSlowHTTP (0.01s)
+    shutdown_test.go:53: forwarded publish rejected while HTTP was still draining <nil>
+FAIL
+FAIL	github.com/tinode/chat/server	0.100s
+FAIL
+00:51:16 - 00:51:22  first fake clock test left the drain goroutine sleeping after the test returned
+--- FAIL: TestUpgradeWaitLimitAndCancellation (0.01s)
+panic: deadlock: main bubble goroutine has exited but blocked goroutines remain [recovered, repanicked]
+00:51:38 - 00:51:45  5ca6fcd change, joined the drain goroutine and let the fake clock reach ring stability
+ok  	github.com/tinode/chat/server	1.840s
+
+Commits 5146b35 (trace before), 52f54e9 (normal before), 5ca6fcd (after), tests with Chromium and protocol clients
+
+00:55:23.163 - 00:55:45.563  EVIDENCE=.run/data/quick.jsonl deploy/k8s/lab.sh quick
+delete-access 1 ok 9153 1793 [ 6762, 6762, 7030 ] 50
+delete-owner 1 ok 12182 3597 [ 10395, 10395, 10575 ] 64
+real	0m22.403s
+
+Compose from 1f94983, existing 39f4d28 and 5ca6fcd images built by deploy/k8s/lab.sh and retagged for isolated use
+
+PROJECT=im-dev-3a-check, HTTP_PORT=6560, PORT0..2=6561..6563, MSG_RATE=0, SKIP_BUILD=1, IMAGE=im-dev:slow-before then im-dev:slow-after
+
+scripts/lab.sh cluster up, node tests/cluster-slow-shutdown.mjs, scripts/lab.sh cluster down, repeat up and test on fixed build
+
+First test expected to fail with 503, second expected to pass with 202, final three lines are exit code and OOMKilled after compose stop tinode-0 tinode-1 tinode-2
+Mon Dec 28 00:59:57 UTC 2026
+Mon Dec 28 01:00:17 UTC 2026
+{'started': 1798419617914, 'build': 'im-39f4d28', 'writes': [[37, 503, 38], [118, 503, 119], [199, 503, 200]], 'stoppedAccepting': 37, 'release': 280, 'upload': 200, 'exit': 0, 'stopped': 542, 'rows': [0, 0], 'ok': False, 'duration': 981}
+Mon Dec 28 01:00:18 UTC 2026
+Mon Dec 28 01:00:21 UTC 2026
+Mon Dec 28 01:00:30 UTC 2026
+{'started': 1798419630161, 'build': 'im-5ca6fcd', 'writes': [[34, 202, 43], [124, 202, 129], [210, 202, 216]], 'stoppedAccepting': 34, 'release': 297, 'upload': 200, 'exit': 0, 'stopped': 819, 'rows': [3, 3], 'ok': True, 'duration': 1219}
+Mon Dec 28 01:00:31 UTC 2026
+Mon Dec 28 01:00:34 UTC 2026
+node tests/cluster_failover.mjs kill 2
+codes { '202': 24, '409': 18, '502': 6 } slowest send ms 3026 stuck topics 0 elapsed 4557
+PASS 已确认消息每编号恰一行 24 异常 0
+PASS 重新接入后历史与已确认集合一致，不一致会话 0
+PASS 每条在时限内得到确认 10000ms
+Mon Dec 28 01:00:42 UTC 2026
+Mon Dec 28 01:00:45 UTC 2026
+node tests/cluster_failover.mjs restart 2
+codes { '202': 24, '409': 18 } slowest send ms 1419 stuck topics 0 elapsed 2941
+PASS 已确认消息每编号恰一行 24 异常 0
+PASS 重新接入后历史与已确认集合一致，不一致会话 0
+PASS 每条在时限内得到确认 10000ms
+Mon Dec 28 01:00:51 UTC 2026
+0 false
+0 false
+0 false
+Mon Dec 28 01:00:52 UTC 2026
+
+Go race regression, 1f94983, disposable MySQL (6590) and Redis 7.4.12 (6598)
+
+go -C chat test -p=1 -count=1 -race -tags mysql ./server
+
+go -C chat test -count=5 -race -tags mysql ./server -run "Test(Upgrade|DefaultShutdown|ShutdownNever|DrainHTTPAdmission)"
+8.4.13
+go version go1.26.10 linux/amd64
+Mon Dec 28 01:01:14 UTC 2026
+ok  	github.com/tinode/chat/server	30.315s
+Mon Dec 28 01:01:47 UTC 2026
+ok  	github.com/tinode/chat/server	4.909s
+Mon Dec 28 01:01:53 UTC 2026

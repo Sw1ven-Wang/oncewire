@@ -1,0 +1,18 @@
+file,line,build,probe,mode,round,startedMs,sent,success,unknown,refused,maxSuccessMs,windows,ring2,connected2,blocked2,writable2
+bystander-delete.jsonl,1,im-5ca6fcd,bystander,delete,1,1798419466872,75,65,0,10,15,"[[3408, 4538, 502]]",3459/3781,3555,3374,4570
+bystander-delete.jsonl,2,im-5ca6fcd,bystander,delete,2,1798419476617,82,70,0,12,21,"[[3412, 4789, 502]]",3529/4092,3888,3379,4879
+bystander-delete.jsonl,3,im-5ca6fcd,bystander,delete,3,1798419487338,75,75,0,0,14,[],,3168,,
+bystander-delete.jsonl,4,im-5ca6fcd,bystander,delete,4,1798419497193,76,76,0,0,25,[],,3294,,
+bystander-delete.jsonl,5,im-5ca6fcd,bystander,delete,5,1798419507121,75,75,0,0,19,[],,3403,,
+bystander-kill.jsonl,1,im-5ca6fcd,bystander,kill,1,1798419517228,60,60,0,0,16,[],,884,,
+bystander-kill.jsonl,2,im-5ca6fcd,bystander,kill,2,1798419531789,60,60,0,0,16,[],,1301,,
+bystander-kill.jsonl,3,im-5ca6fcd,bystander,kill,3,1798419547299,59,59,0,0,17,[],,866,,
+bystander-kill.jsonl,4,im-5ca6fcd,bystander,kill,4,1798419561779,55,55,0,0,16,[],,388,,
+bystander-kill.jsonl,5,im-5ca6fcd,bystander,kill,5,1798419575771,54,54,0,0,18,[],,404,,
+shake-after.jsonl,1,im-5ca6fcd,shake,delete,1,1798419437236,200,200,0,0,12,[],,3178,,
+shake-after.jsonl,2,im-5ca6fcd,shake,delete,2,1798419447315,187,187,0,0,7,[],,3129,,
+shake-after.jsonl,3,im-5ca6fcd,shake,delete,3,1798419456729,203,203,0,0,1272,[],3546/3948,3685,3467,4818
+shake-before.jsonl,1,im-39f4d28,shake,delete,1,1798418933391,200,200,0,0,6,[],,3337/3338,,
+shake-before.jsonl,2,im-39f4d28,shake,delete,2,1798418943418,186,186,0,0,6,[],,3098,,
+shake-before.jsonl,3,im-39f4d28,shake,delete,3,1798418952745,199,162,0,37,6,"[[3427, 3427, 503], [3477, 5232, 502]]",3508/3970,3744,3414,4759
+shake-cut.jsonl,1,im-5ca6fcd,shake,cut,1,1798419363350,322,322,0,0,1010,[],,,,
