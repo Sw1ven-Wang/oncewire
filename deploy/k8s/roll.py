@@ -154,7 +154,7 @@ def backup():
         try:
             (dest/"version").write_text(str(version)+"\n")
             for file,command in (("tinode.sql",[*DB, AUTH+"mysqldump --single-transaction "
-                                    "--skip-extended-insert --databases tinode"]),
+                                    "--hex-blob --skip-extended-insert --databases tinode"]),
                                  ("uploads.tar",["exec",PODS[0],"--","tar","-cf","-","-C","/data/uploads","."])):
                 with (dest/file).open("wb") as f:
                     sp.run([KUBE,"--cache-dir",STATE/"cache","--context","kind-"+lab.NAME,"-n",NS,*command],
@@ -169,7 +169,7 @@ def backup():
             lab.run("sha256sum","-c","SHA256SUMS",cwd=dest)
             emit("snapshot",path=dest.name,files=len(refs),version=version,attempt=attempt)
             return dest
-        except (Stop,sp.CalledProcessError,tarfile.TarError) as error:
+        except (Stop,sp.SubprocessError,tarfile.TarError,UnicodeError) as error:
             shutil.rmtree(dest)
             emit("retry-snapshot",attempt=attempt,reason=type(error).__name__)
             if attempt==3:
