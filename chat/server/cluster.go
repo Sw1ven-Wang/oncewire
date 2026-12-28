@@ -357,7 +357,7 @@ func (n *ClusterNode) reconnect() {
 			ping := n.ping(gen)
 			sent := time.Now()
 			var match bool
-			if err := boundedCall(client, "Cluster.Ping", ping, &match); err == nil {
+			if err := boundedCall(client, "Cluster.Ping", n.pingFor(ping, wire), &match); err == nil {
 				n.lock.Lock()
 				select {
 				case <-n.done:
@@ -505,7 +505,7 @@ func (n *ClusterNode) failLink() {
 
 func (n *ClusterNode) call(proc string, req, resp any) error {
 	n.lock.Lock()
-	endpoint, connected, gen := n.endpoint, n.connected, n.generation
+	endpoint, connected, gen, wire := n.endpoint, n.connected, n.generation, n.wire
 	n.lock.Unlock()
 	if !connected || endpoint == nil {
 		return errors.New("cluster: node '" + n.name + "' not connected")
@@ -521,8 +521,10 @@ func (n *ClusterNode) call(proc string, req, resp any) error {
 		}
 		fwd.Generation = gen
 	}
+	var ping *ClusterPing
 	if proc == "Cluster.Ping" {
-		req = n.ping(gen)
+		ping = n.ping(gen)
+		req = n.pingFor(ping, wire)
 	}
 	sent := time.Now()
 	err := boundedCall(endpoint, proc, req, resp)
@@ -534,7 +536,7 @@ func (n *ClusterNode) call(proc string, req, resp any) error {
 	} else if proc == "Cluster.Ping" {
 		n.lock.Lock()
 		if n.endpoint == endpoint {
-			n.owner.recordAck(n, req.(*ClusterPing).Signature, sent, *resp.(*bool))
+			n.owner.recordAck(n, ping.Signature, sent, *resp.(*bool))
 		}
 		n.lock.Unlock()
 	}
@@ -631,7 +633,8 @@ func (n *ClusterNode) route(msg *ClusterRoute) error {
 
 // Cluster is the representation of the cluster.
 type Cluster struct {
-	release clusterRelease
+	release    clusterRelease
+	bootSchema int
 	// Cluster nodes with RPC endpoints (excluding current node).
 	nodes map[string]*ClusterNode
 	// Name of the local node

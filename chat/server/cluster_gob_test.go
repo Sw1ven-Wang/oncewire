@@ -179,4 +179,5 @@ func TestGoldenCluster(t *testing.T) {
 	}
 	registerGobTypes()
 	checkWireSample(t, "testdata/cluster-v1.gob", bridgeSamples())
+	checkWireSample(t, "testdata/cluster-v2.gob", []any{ClusterPingV2{"sig", 4, "a", 33, 120}})
 }

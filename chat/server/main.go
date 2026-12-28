@@ -769,6 +769,7 @@ func main() {
 	}
 	if globals.cluster != nil {
 		traceNode = globals.cluster.thisNodeName
+		globals.cluster.bootSchema = store.Store.GetDbVersion()
 	}
 
 	stopNotifications, err := notify.Start(context.Background(), metrics.registry, store.Store.GetAdapter(), *clusterSelf, nil, notificationHooks())

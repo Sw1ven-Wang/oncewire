@@ -73,6 +73,7 @@ var saveResults = []string{saveOK: "success", saveFailed: "failure", saveRejecte
 type serverMetrics struct {
 	registry     *prometheus.Registry
 	incompatible *prometheus.CounterVec
+	peerSchema   *prometheus.GaugeVec
 
 	saved                     []prometheus.Counter
 	slow                      []prometheus.Counter
@@ -118,7 +119,8 @@ func newMetrics() *serverMetrics {
 	}
 
 	m.incompatible = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tinode_cluster_handshake_rejections_total", Help: "Rejected cluster handshakes by reason."}, []string{"reason"})
-	m.registry.MustRegister(m.incompatible)
+	m.peerSchema = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "tinode_cluster_peer_schema", Help: "Schema observed at peer startup. Zero if unavailable."}, []string{"peer"})
+	m.registry.MustRegister(m.incompatible, m.peerSchema)
 	m.saved = labeled("messages_saved_total", "Attempts to write a message to the database.", "result", saveResults)
 	m.slow = labeled("slow_client_disconnects_total", "Clients disconnected because they did not read fast enough.", "reason", slowReasons)
 	m.closed = labeled("sessions_closed_total", "Client sessions which have ended.", "reason", endReasons)

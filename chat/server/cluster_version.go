@@ -17,9 +17,25 @@ import (
 	"github.com/tinode/chat/server/logs"
 )
 
-const clusterProtocol = 1
+const clusterProtocol = 2
 
 var clusterMinimum = 1
+
+// Keep the original Ping descriptor for links negotiated at protocol 1.
+type ClusterPingV2 struct {
+	Signature     string
+	Generation    uint64
+	Node          string
+	Fingerprint   int64
+	SchemaAtStart int
+}
+
+func (n *ClusterNode) pingFor(p *ClusterPing, wire int) any {
+	if wire < 2 {
+		return p
+	}
+	return &ClusterPingV2{p.Signature, p.Generation, p.Node, p.Fingerprint, n.owner.bootSchema}
+}
 
 type clusterRelease struct {
 	Protocol, Minimum, Floor int
@@ -122,12 +138,12 @@ func (n *ClusterNode) hello(client *rpc.Client, gen uint64) (clusterRelease, int
 // handlers concurrently, including requests pipelined before the handshake.
 type clusterCodec struct {
 	net.Conn
-	dec   *gob.Decoder
-	enc   *gob.Encoder
-	out   *bufio.Writer
-	hello ClusterHello
-	node  *ClusterNode
-	wire  int
+	dec    *gob.Decoder
+	enc    *gob.Encoder
+	out    *bufio.Writer
+	hello  ClusterHello
+	node   *ClusterNode
+	schema int
 }
 
 func (p *clusterCodec) ReadRequestHeader(r *rpc.Request) error { return p.dec.Decode(r) }
@@ -141,7 +157,7 @@ func (p *clusterCodec) ReadRequestBody(body any) error {
 	h := &p.hello
 	name := h.Node
 	switch m := body.(type) {
-	case *ClusterPing:
+	case *ClusterPingV2:
 		if m.Generation != h.Generation || m.Fingerprint != h.Fingerprint {
 			return errStaleGeneration
 		}
@@ -198,7 +214,7 @@ func (p *clusterCodec) WriteResponse(r *rpc.Response, body any) error {
 // socket must never reinstall a prior process after a replacement.
 type clusterRPC struct{ *Cluster }
 
-func (s clusterRPC) Ping(ping *ClusterPing, match *bool) error {
+func (s clusterRPC) Ping(ping *ClusterPingV2, match *bool) error {
 	if s.stopped.Load() {
 		return errStaleGeneration
 	}
@@ -241,17 +257,22 @@ func (c *Cluster) serveCluster(conn net.Conn, server *rpc.Server) {
 		n.reject(reason, h.Release)
 		return
 	}
-	p.node, p.wire = n, wire
+	p.node = n
 	var first rpc.Request
-	var ping ClusterPing
+	var ping ClusterPingV2
 	if p.ReadRequestHeader(&first) != nil || first.ServiceMethod != "Cluster.Ping" || p.dec.Decode(&ping) != nil ||
 		ping.Node != h.Node || ping.Generation != h.Generation || ping.Fingerprint != h.Fingerprint {
 		return
 	}
+	if (wire < 2 && ping.SchemaAtStart != 0) || (wire >= 2 && ping.SchemaAtStart <= 0) {
+		return
+	}
+	p.schema = ping.SchemaAtStart
 	var match bool
 	n.install.Lock()
-	err := c.Ping(&ping, &match)
+	err := c.Ping(&ClusterPing{Signature: ping.Signature, Generation: ping.Generation, Node: ping.Node, Fingerprint: ping.Fingerprint}, &match)
 	if err == nil {
+		metrics.peerSchema.WithLabelValues(n.name).Set(float64(p.schema))
 		if old := n.incoming.Swap(p); old != nil {
 			old.Close()
 		}
@@ -260,7 +281,13 @@ func (c *Cluster) serveCluster(conn net.Conn, server *rpc.Server) {
 	if err != nil {
 		return
 	}
-	defer n.incoming.CompareAndSwap(p, nil)
+	defer func() {
+		n.install.Lock()
+		if n.incoming.CompareAndSwap(p, nil) {
+			metrics.peerSchema.WithLabelValues(n.name).Set(0)
+		}
+		n.install.Unlock()
+	}()
 	if p.WriteResponse(&rpc.Response{Seq: first.Seq, ServiceMethod: first.ServiceMethod}, match) != nil {
 		return
 	}
@@ -290,15 +317,21 @@ func (c *Cluster) protocolStatus(w http.ResponseWriter, r *http.Request) {
 		Wire    int
 		Refusal string
 		Stable  bool
+		Schema  int
 	}
 	ring := c.ring.Load()
 	peers := make(map[string]peer, len(c.nodes))
 	for name, n := range c.nodes {
 		n.lock.Lock()
 		ack := n.lastAck.Load()
-		stable := n.connected && n.incoming.Load() != nil && ack != nil && ack.signature == ring.Signature() &&
+		in := n.incoming.Load()
+		stable := n.connected && in != nil && in.hello.Release == n.remote && ack != nil && ack.signature == ring.Signature() &&
 			time.Since(ack.at) < clusterLease && time.Since(ack.since) >= clusterLease
-		peers[name] = peer{n.remote, n.wire, n.refusal, stable}
+		var schema int
+		if in != nil {
+			schema = in.schema
+		}
+		peers[name] = peer{n.remote, n.wire, n.refusal, stable, schema}
 		n.lock.Unlock()
 	}
 	status := map[string]any{"Node": c.thisNodeName, "Release": c.release, "Peers": peers, "Ring": ring.Signature(), "Members": ring.Len() / clusterHashReplicas,
