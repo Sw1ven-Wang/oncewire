@@ -95,7 +95,7 @@ export function reconcile(topic, ledger) {
     duplicates: rows.length-seen.size};
 }
 
-export async function browserUser(browser, name, edge, f, ledger) {
+export async function browserUser(browser, name, edge, f, ledger, password = name + '123') {
   const ctx = await browser.newContext({viewport: {width: 1100, height: 820}});
   await ctx.addCookies([{name: 'im_start', value: String(edge), url: base}]);
   const page = await ctx.newPage();
@@ -119,9 +119,11 @@ export async function browserUser(browser, name, edge, f, ledger) {
   });
   page.on('websocket', socket => {
     u.opens.push(now());
+    const joins = new Set();
     socket.on('framesent', ({payload}) => {
       if (payload[0] !== '{') return;
-      const m = JSON.parse(payload).pub;
+      const {sub, pub:m} = JSON.parse(payload);
+      if (f.trace && sub?.topic === f.topic) joins.add(sub.id);
       if (!m || m.topic !== f.topic) return;
       const key = m.head?.[CMID], text = m.content.txt ?? m.content;
       if (!ledger.has(key)) ledger.set(key, {text, name, at: now()});
@@ -130,6 +132,8 @@ export async function browserUser(browser, name, edge, f, ledger) {
     socket.on('framereceived', ({payload}) => {
       if (payload[0] !== '{') return;
       const {ctrl, pres, data} = JSON.parse(payload);
+      if (f.trace && ctrl && joins.delete(ctrl.id)) f.trace.subscriptions.push([now(),ctrl.code]);
+      if (f.trace && data?.topic === f.topic) f.trace.frames.push([now(),data.seq,data.head?.[CMID]]);
       if (ctrl && !ctrl.topic && ctrl.code >= 400) u.hi.push(ctrl.code);
       if (data?.topic === f.topic && !u.seen.has(data.seq)) u.seen.set(data.seq, now());
       if (pres?.what === 'term' && pres.src === f.topic) u.terms.push(now());
@@ -145,7 +149,7 @@ export async function browserUser(browser, name, edge, f, ledger) {
   });
   await page.goto(base, {waitUntil: 'domcontentloaded'});
   await page.fill('#inputLogin', name);
-  await page.fill('input[type=password]', name + '123');
+  await page.fill('input[type=password]', password);
   const keep = page.locator('#save-token');
   if (await keep.count() && (await keep.innerText()).trim() === 'check_box_outline_blank') await keep.click();
   await page.click('button[type=submit]');
@@ -157,12 +161,15 @@ export async function browserUser(browser, name, edge, f, ledger) {
   requireOK(u.routes[0] === edge, 'browser-edge');
   await page.evaluate(() => {
     const painted = new Map(), duplicates = new Set();
-    window.lab = {painted, duplicates};
+    window.lab = {painted, duplicates, outOfOrder:false};
     const scan = () => {
       const present = new Set();
+      let previous = 0;
       for (const el of document.querySelectorAll('[data-testid=msg]')) {
         const seq = +el.dataset.seq, id = el.dataset.cmid;
         if (!id || !seq || seq >= 0xfffffff) continue;
+        if (seq < previous) window.lab.outOfOrder = true;
+        previous = seq;
         if (present.has(seq) || (painted.has(seq) && painted.get(seq).id !== id)) duplicates.add(seq);
         present.add(seq);
         if (!painted.has(seq)) painted.set(seq, {id, at: Math.round(performance.timeOrigin + performance.now()),
