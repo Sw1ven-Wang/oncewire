@@ -300,6 +300,9 @@ class MessagesView extends React.Component {
     }
     this.updateReads();
     this.componentSetup(prevProps, prevState);
+    if (this.props.intl.locale != prevProps.intl.locale && Tinode.isSelfTopicName(this.props.topic)) {
+      this.setState({title: this.props.intl.formatMessage(messages.self_topic_name)});
+    }
   }
 
   componentSetup(prevProps, prevState) {

@@ -630,7 +630,7 @@
   "link_contact_us": {
     "translation": "Contact Us",
     "defaultMessage": "Contact Us",
-    "description": "Ancor text for contacting us by email",
+    "description": "Ancor text for reporting a problem",
     "missing": false,
     "obsolete": false
   },
@@ -639,14 +639,14 @@
     "defaultMessage": "Privacy Policy",
     "description": "Ancor text for privacy policy link",
     "missing": false,
-    "obsolete": false
+    "obsolete": true
   },
   "link_terms_of_service": {
     "translation": "Terms of Service",
     "defaultMessage": "Terms of Service",
     "description": "Ancor text for terms of service link",
     "missing": false,
-    "obsolete": false
+    "obsolete": true
   },
   "login_prompt": {
     "translation": "Login",
@@ -2332,6 +2332,27 @@
   "delete_retained": {
     "translation": "Older messages or versions outside the deletion window were kept.",
     "defaultMessage": "Older messages or versions outside the deletion window were kept.",
+    "missing": false,
+    "obsolete": false
+  },
+  "build_label": {
+    "translation": "Modified build · {id}",
+    "defaultMessage": "Modified build · {id}",
+    "description": "Tells this version from the original one, followed by the build ID",
+    "missing": false,
+    "obsolete": false
+  },
+  "label_language": {
+    "translation": "Language:",
+    "defaultMessage": "Language:",
+    "description": "Label for selecting the interface language in Settings",
+    "missing": false,
+    "obsolete": false
+  },
+  "language": {
+    "translation": "Language",
+    "defaultMessage": "Language",
+    "description": "Name of the interface language selector",
     "missing": false,
     "obsolete": false
   }

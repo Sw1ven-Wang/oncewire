@@ -185,6 +185,10 @@ class InfoView extends React.Component {
 
   componentDidUpdate(props) {
     this.propsUpdated(props);
+    const topic = this.props.intl.locale != props.intl.locale && this.props.tinode.getTopic(this.props.topic);
+    if (topic) {
+      this.resetDesc(topic, this.props);
+    }
   }
 
   componentWillUnmount() {

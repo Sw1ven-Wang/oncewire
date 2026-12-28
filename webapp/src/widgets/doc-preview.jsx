@@ -1,6 +1,6 @@
 import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
-import { FormattedMessage } from 'react-intl';
+import { IntlContext, FormattedMessage } from 'react-intl';
 import SendMessage from '../widgets/send-message.jsx';
 
 import { bytesToHumanSize, shortenFileName } from '../lib/strformat.js';
@@ -14,6 +14,9 @@ function iconFromMime(mime) {
 }
 
 export default class DocPreview extends React.PureComponent {
+  // Render again when the language changes.
+  static contextType = IntlContext;
+
   constructor(props) {
     super(props);
 

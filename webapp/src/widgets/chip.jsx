@@ -1,9 +1,13 @@
 import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
+import { IntlContext } from 'react-intl';
 
 import LetterTile from './letter-tile.jsx';
 
 export default class Chip extends React.PureComponent {
+  // Render again when the language changes.
+  static contextType = IntlContext;
+
   constructor(props) {
     super(props);
 

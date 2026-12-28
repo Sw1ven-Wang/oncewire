@@ -30,6 +30,7 @@ import { CALL_STATE_NONE, CALL_STATE_OUTGOING_INITATED,
 import { PACKAGE_VERSION } from '../version.js';
 import { attachmentMime, base64ReEncode, makeImageUrl } from '../lib/blob-helpers.js';
 import { detectServerAddress, isLocalHost, isSecureConnection } from '../lib/host-name.js';
+import { translateAgain } from '../lib/language.js';
 import LocalStorageUtil from '../lib/local-storage.js';
 import HashNavigation from '../lib/navigation.js';
 import { secondsToTime } from '../lib/strformat.js'
@@ -433,6 +434,22 @@ class TinodeWeb extends React.Component {
         this.handleHashRoute();
       }
     });
+  }
+
+  componentDidUpdate(prevProps) {
+    const {intl} = this.props;
+    if (intl.locale == prevProps.intl.locale) {
+      return;
+    }
+    // The server gets the new language with the next connection.
+    this.tinode?.setHumanLanguage(intl.locale);
+    navigator.serviceWorker?.controller?.postMessage(JSON.stringify({type: 'config', locale: intl.locale}));
+    const again = text => translateAgain(text, prevProps.intl.messages, intl.messages);
+    this.setState(state => ({
+      serverVersion: again(state.serverVersion),
+      errorText: again(state.errorText),
+      errorActionText: again(state.errorActionText)
+    }));
   }
 
   componentWillUnmount() {

@@ -1,4 +1,5 @@
 import React from 'react';
+import { FormattedMessage } from 'react-intl';
 import { PACKAGE_VERSION } from '../version.js';
 
 export default function BuildLabel() {
@@ -14,5 +15,10 @@ export default function BuildLabel() {
       }).catch(() => {});
     return () => controller.abort();
   }, []);
-  return <span className="small">改造版 · {id}</span>;
+  return (
+    <span className="small">
+      <FormattedMessage id="build_label" defaultMessage="Modified build · {id}" values={{id}}
+        description="Tells this version from the original one, followed by the build ID" />
+    </span>
+  );
 }

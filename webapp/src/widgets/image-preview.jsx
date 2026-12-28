@@ -1,6 +1,6 @@
 import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
-import { FormattedMessage } from 'react-intl';
+import { IntlContext, FormattedMessage } from 'react-intl';
 import SendMessage from './send-message.jsx';
 
 import { REM_SIZE } from '../config.js';
@@ -9,6 +9,9 @@ import { bytesToHumanSize, shortenFileName } from '../lib/strformat.js';
 import { urlAsAttachment } from '../lib/utils.js';
 
 export default class ImagePreview extends React.PureComponent {
+  // Render again when the language changes.
+  static contextType = IntlContext;
+
   constructor(props) {
     super(props);
 

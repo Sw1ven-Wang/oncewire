@@ -1288,6 +1288,29 @@ table.permission-editor td.checkbox {
   font-size: 1.8rem;
 }
 
+/* Build label and language selector above the login form. */
+#login-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.language-select {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.language-select label, #settings-form .language-select label {
+  display: inline-flex;
+  padding: 0;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+
 /* Application settings */
 #settings-form ul {
   list-style: none;

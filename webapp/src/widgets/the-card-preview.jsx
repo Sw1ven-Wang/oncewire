@@ -1,6 +1,6 @@
 import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
-import { defineMessages, FormattedMessage } from 'react-intl';
+import { IntlContext, defineMessages, FormattedMessage } from 'react-intl';
 import { parsePhoneNumber } from 'libphonenumber-js/mobile';
 
 import SendMessage from './send-message.jsx';
@@ -18,6 +18,9 @@ const messages = defineMessages({
 });
 
 export default class TheCardPreview extends React.PureComponent {
+  // Render again when the language changes.
+  static contextType = IntlContext;
+
   constructor(props) {
     super(props);
 

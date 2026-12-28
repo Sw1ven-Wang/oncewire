@@ -2,6 +2,8 @@
 import React from 'react';
 import { FormattedMessage } from 'react-intl';
 
+import LanguageSelect from '../widgets/language-select.jsx';
+
 export default class AccGeneralView extends React.PureComponent {
   constructor(props) {
     super(props);
@@ -39,6 +41,18 @@ export default class AccGeneralView extends React.PureComponent {
   render() {
     return (
         <div id="settings-form" className="scrollable-panel">
+          <div className="panel-form-column">
+            <div className="panel-form-row">
+              <label className="small">
+                <FormattedMessage id="label_language" defaultMessage="Language:"
+                  description="Label for selecting the interface language in Settings" />
+              </label>
+            </div>
+            <div className="panel-form-row">
+              <LanguageSelect />
+            </div>
+          </div>
+          <div className="hr" />
           <div className="panel-form-column">
             <div className="panel-form-row">
               <label className="small">

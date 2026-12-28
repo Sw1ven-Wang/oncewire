@@ -1,7 +1,11 @@
 import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
+import { IntlContext } from 'react-intl';
 
 export default class MenuStart extends React.PureComponent {
+  // Render again when the language changes.
+  static contextType = IntlContext;
+
   render() {
     return (
         <div>

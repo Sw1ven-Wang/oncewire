@@ -2,8 +2,12 @@ import { iconLabel } from '../lib/icon-label.js';
 import { activateButton } from '../lib/keyboard.js';
 // Password with a visiblity toggle.
 import React from 'react';
+import { IntlContext } from 'react-intl';
 
 export default class VisiblePassword extends React.PureComponent {
+  // Render again when the language changes.
+  static contextType = IntlContext;
+
   constructor(props) {
     super(props);
 

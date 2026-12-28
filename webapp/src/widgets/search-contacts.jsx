@@ -1,9 +1,13 @@
 import { iconLabel } from '../lib/icon-label.js';
 import React from 'react';
+import { IntlContext } from 'react-intl';
 
 import { Tinode } from 'tinode-sdk';
 
 export default class SearchContacts extends React.PureComponent {
+  // Render again when the language changes.
+  static contextType = IntlContext;
+
   constructor(props) {
     super(props);
 

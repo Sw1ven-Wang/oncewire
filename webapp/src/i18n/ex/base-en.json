@@ -78,6 +78,10 @@
     "defaultMessage": "Blocked contacts ({count})",
     "description": "Blocked contacts link"
   },
+  "build_label": {
+    "defaultMessage": "Modified build · {id}",
+    "description": "Tells this version from the original one, followed by the build ID"
+  },
   "button_add_members": {
     "defaultMessage": "Add members",
     "description": "Flat button [Add members] (to topic)"
@@ -202,6 +206,18 @@
     "defaultMessage": "This is a channel",
     "description": "Checkbox label when creating a channel"
   },
+  "chat_attachment": {
+    "defaultMessage": "Attachment"
+  },
+  "chat_confirm_uncertain": {
+    "defaultMessage": "This message may have been delivered. Resend it to the current chat?"
+  },
+  "chat_confirm_unsent": {
+    "defaultMessage": "This message was not sent. Send it to the current chat?"
+  },
+  "chat_discard": {
+    "defaultMessage": "Discard"
+  },
   "chat_invitation": {
     "defaultMessage": "You are invited to start a new chat. What would you like to do?",
     "description": "New chat invitation message: [Accept] [Ignore] [Block]."
@@ -221,6 +237,18 @@
   "chat_now": {
     "defaultMessage": "Chat",
     "description": "Label for message button in contact card"
+  },
+  "chat_pending": {
+    "defaultMessage": "Original chat deleted or unavailable · {count} pending"
+  },
+  "chat_resend": {
+    "defaultMessage": "Resend"
+  },
+  "chat_uncertain": {
+    "defaultMessage": "May have been delivered"
+  },
+  "chat_unsent": {
+    "defaultMessage": "Not sent"
   },
   "clear_messages_warning": {
     "defaultMessage": "Are you sure you want to clear all messages? It cannot be undone.",
@@ -277,6 +305,9 @@
   "delete_messages_warning": {
     "defaultMessage": "Are you sure you want to delete all messages for everyone? It cannot be undone.",
     "description": "Alert dialog warning when hard-deleting all messages."
+  },
+  "delete_retained": {
+    "defaultMessage": "Older messages or versions outside the deletion window were kept."
   },
   "description_editing_placeholder": {
     "defaultMessage": "Description (optional)",
@@ -489,6 +520,10 @@
     "defaultMessage": "Keyboard:",
     "description": "Label for send on enter settings"
   },
+  "label_language": {
+    "defaultMessage": "Language:",
+    "description": "Label for selecting the interface language in Settings"
+  },
   "label_member_count": {
     "defaultMessage": "Members:",
     "description": "Label for the count of group topic members"
@@ -603,6 +638,10 @@
     "defaultMessage": "Your permissions:",
     "description": "Label for current user permissions"
   },
+  "language": {
+    "defaultMessage": "Language",
+    "description": "Name of the interface language selector"
+  },
   "last_seen_timestamp": {
     "defaultMessage": "Last seen: {timestamp}",
     "description": "Label for the timestamp of when the user or topic was last online"
@@ -613,15 +652,7 @@
   },
   "link_contact_us": {
     "defaultMessage": "Contact Us",
-    "description": "Ancor text for contacting us by email"
-  },
-  "link_privacy_policy": {
-    "defaultMessage": "Privacy Policy",
-    "description": "Ancor text for privacy policy link"
-  },
-  "link_terms_of_service": {
-    "defaultMessage": "Terms of Service",
-    "description": "Ancor text for terms of service link"
+    "description": "Ancor text for reporting a problem"
   },
   "load_older": {
     "defaultMessage": "Load earlier messages"
@@ -800,14 +831,17 @@
   "outbox_failed": {
     "defaultMessage": "Failed"
   },
-  "outbox_rate_unavailable": {
-    "defaultMessage": "Cannot check the sending limit. Will retry automatically."
-  },
   "outbox_overload": {
     "defaultMessage": "The server is busy, will be sent automatically"
   },
+  "outbox_queued": {
+    "defaultMessage": "Waiting for earlier messages"
+  },
   "outbox_rate": {
     "defaultMessage": "Sending too fast, will be sent automatically"
+  },
+  "outbox_rate_unavailable": {
+    "defaultMessage": "Cannot check the sending limit. Will retry automatically."
   },
   "outbox_read": {
     "defaultMessage": "Read"
@@ -1267,35 +1301,5 @@
   "wallpapers": {
     "defaultMessage": "Wallpapers",
     "description": "Link or title for working with wallpapers."
-  },
-  "chat_pending": {
-    "defaultMessage": "Original chat deleted or unavailable · {count} pending"
-  },
-  "chat_unsent": {
-    "defaultMessage": "Not sent"
-  },
-  "chat_uncertain": {
-    "defaultMessage": "May have been delivered"
-  },
-  "chat_resend": {
-    "defaultMessage": "Resend"
-  },
-  "chat_discard": {
-    "defaultMessage": "Discard"
-  },
-  "chat_attachment": {
-    "defaultMessage": "Attachment"
-  },
-  "chat_confirm_unsent": {
-    "defaultMessage": "This message was not sent. Send it to the current chat?"
-  },
-  "chat_confirm_uncertain": {
-    "defaultMessage": "This message may have been delivered. Resend it to the current chat?"
-  },
-  "outbox_queued": {
-    "defaultMessage": "Waiting for earlier messages"
-  },
-  "delete_retained": {
-    "defaultMessage": "Older messages or versions outside the deletion window were kept."
   }
 }

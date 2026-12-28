@@ -35,7 +35,6 @@ class BaseChatMessage extends React.PureComponent {
     this.handleDraftyClick = this.handleDraftyClick.bind(this);
 
     this.formatterContext = {
-      formatMessage: props.intl.formatMessage.bind(props.intl),
       viewportWidth: props.viewportWidth,
       authorizeURL: props.tinode.authorizeURL.bind(props.tinode),
 
@@ -218,7 +217,8 @@ class BaseChatMessage extends React.PureComponent {
           onError={this.props.onError}
           key={i} />);
       }, this);
-      const tree = Drafty.format(content, fullFormatter, this.formatterContext);
+      const tree = Drafty.format(content, fullFormatter,
+        {...this.formatterContext, formatMessage: this.props.intl.formatMessage});
       content = React.createElement(React.Fragment, null, tree);
     } else if (typeof content == 'string') {
       // Make font bigger for emoji-only messages.

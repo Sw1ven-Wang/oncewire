@@ -1,4 +1,4 @@
-// Static icon names follow the app language set on <html> at startup.
+// Static icon names follow the current app language set on <html>.
 const labels = {
   unpin: ['Unpin', '取消置顶'],
   prevPin: ['Previous pinned message', '上一条置顶消息'],

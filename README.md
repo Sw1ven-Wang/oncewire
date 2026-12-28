@@ -2,7 +2,7 @@
 
 **可自行部署的中文网页聊天工具。网络再差，一条消息也只送达一次。**
 
-*A self-hosted team chat for unreliable networks: retries never duplicate a message, reconnects fill every gap, uploads resume where they stopped. Go + React + MySQL, single node or a three-node cluster. Based on [Tinode](https://github.com/tinode) v0.25.5. The interface is available in English; the documentation is in Chinese.*
+*A self-hosted team chat for unreliable networks: retries never duplicate a message, reconnects fill every gap, uploads resume where they stopped. Go + React + MySQL, single node or a three-node cluster. Based on [Tinode](https://github.com/tinode) v0.25.5. The interface is available in Chinese and English: choose the language on the sign-in page or in Settings → General. The documentation is in Chinese.*
 
 ![群聊界面](docs/learn/img/group.png)
 
@@ -45,6 +45,7 @@ scripts/lab.sh mod up      # Windows：双击 启动.cmd
 | 看到“正在排队” | 同一会话按原顺序重试。明确失败或自动重试用尽后，下一条会继续发送，失败草稿可另行处理。 |
 | 看到“原私聊已删除或无法确认” | 展开顶部提示查看每条消息是未发送还是可能已送达，确认后重发或丢弃。双方删除再重开后，旧消息不会自动发到新私聊。确认跨会话重发时，编辑稿作为普通消息发送，引用保留正文但不再跳转到原消息。 |
 | 提示 `Wrong DB version` | 数据库是旧版本的。运行 `scripts/lab.sh mod upgrade`，会先备份再升级。Windows：`powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod upgrade` |
+| 想换界面语言 | 登录页顶部，或“设置 → 通用”里选“中文 / English”。立即生效，选择保存在当前浏览器，退出登录后仍保留 |
 | 端口被占用 | Linux：`HTTP_PORT=7060 scripts/lab.sh mod up`。Windows（PowerShell）：先 `$env:HTTP_PORT=7060`，再 `powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod up` |
 | 网页打不开 | `scripts/lab.sh mod status` 和 `scripts/lab.sh mod logs` |
 | 手动备份 | `scripts/lab.sh mod backup` 或 `powershell -ExecutionPolicy Bypass -File scripts\windows\lab.ps1 mod backup`。聊天会停机，复制输出的整个目录，完成后用 `up` 启动。 |

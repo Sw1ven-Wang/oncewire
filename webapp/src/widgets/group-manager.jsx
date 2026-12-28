@@ -33,7 +33,6 @@ class GroupManager extends React.Component {
       index: GroupManager.indexMembers(props.members),
       staticMembers: GroupManager.staticMembers(props.members, props.keepInitialMembers, props.requiredMember),
       contactFilter: '',
-      noContactsMessage: props.intl.formatMessage(messages.no_contacts),
       selectedContacts: GroupManager.selectedContacts(props.members)
     };
 
@@ -114,12 +113,7 @@ class GroupManager extends React.Component {
   }
 
   handleContactFilter(val) {
-    const {formatMessage} = this.props.intl;
-    const msg = !val ?
-      formatMessage(messages.no_contacts) :
-      formatMessage(messages.contacts_not_found_short, {query: val});
-
-    this.setState({contactFilter: val, noContactsMessage: msg});
+    this.setState({contactFilter: val});
   }
 
   static doContactFiltering(filter, values) {
@@ -188,7 +182,9 @@ class GroupManager extends React.Component {
           topicSelected={this.state.selectedContacts}
           filter={this.state.contactFilter}
           filterFunc={GroupManager.doContactFiltering}
-          emptyListMessage={this.state.noContactsMessage}
+          emptyListMessage={this.state.contactFilter ?
+            this.props.intl.formatMessage(messages.contacts_not_found_short, {query: this.state.contactFilter}) :
+            this.props.intl.formatMessage(messages.no_contacts)}
           showOnline={false}
           showUnread={false}
           onTopicSelected={this.handleContactSelected} />

@@ -4,6 +4,7 @@ import BuildLabel from '../widgets/build-label.jsx';
 import { FormattedMessage } from 'react-intl';
 
 import CheckBox from '../widgets/checkbox.jsx';
+import LanguageSelect from '../widgets/language-select.jsx';
 import VisiblePassword from '../widgets/visible-password.jsx';
 
 export default class LoginView extends React.Component {
@@ -48,7 +49,10 @@ export default class LoginView extends React.Component {
 
     return (
       <form id="login-form" onSubmit={this.handleSubmit}>
-        <BuildLabel />
+        <div id="login-top">
+          <BuildLabel />
+          <LanguageSelect />
+        </div>
         <FormattedMessage id="login_prompt" defaultMessage="Login"
           description="Placeholer for username/login">
         {
