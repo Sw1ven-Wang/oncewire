@@ -256,16 +256,29 @@ func (a *adapter) updateDbVersion(v int) error {
 	return nil
 }
 
-// CheckDbVersion checks whether the actual DB version matches the expected version of this adapter.
+// A later schema is usable only when both sides explicitly allow it. The
+// 119 database predates the lower bound. Never infer a missing bound on 120.
 func (a *adapter) CheckDbVersion() error {
 	version, err := a.GetDbVersion()
 	if err != nil {
 		return err
 	}
 
-	if version != adpVersion {
-		return errors.New("Invalid database version " + strconv.Itoa(version) +
-			". Expected " + strconv.Itoa(adpVersion))
+	if version < adpVersion || version > 120 {
+		return errors.New("Invalid database version " + strconv.Itoa(version) + ". Expected " + strconv.Itoa(adpVersion))
+	}
+	if version >= 120 {
+		ctx, cancel := a.getContext()
+		if cancel != nil {
+			defer cancel()
+		}
+		var floor int
+		if err := a.db.GetContext(ctx, &floor, "SELECT `value` FROM kvmeta WHERE `key`='min_adapter'"); err != nil {
+			return errors.New("cannot read database min_adapter")
+		}
+		if floor < 119 || floor > adpVersion {
+			return errors.New("Invalid database version: incompatible min_adapter")
+		}
 	}
 
 	return nil
@@ -628,6 +641,8 @@ func (a *adapter) UpgradeDb() error {
 		return err
 	}
 
+	// A previous check may predate an expansion by the controlled upgrade job.
+	a.version = -1
 	if _, err := a.GetDbVersion(); err != nil {
 		return err
 	}

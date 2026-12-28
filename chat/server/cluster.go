@@ -118,7 +118,13 @@ type ClusterNode struct {
 	routes                     chan peerRequest
 	muxLock                    sync.Mutex
 
-	// RPC endpoint
+	// Connection-local protocol and identity are replaced with the endpoint.
+	install  sync.Mutex
+	incoming atomic.Pointer[clusterCodec]
+	remote   clusterRelease
+	wire     int
+	refusal  string
+	warned   time.Time
 	endpoint *rpc.Client
 	// True if the endpoint is believed to be connected
 	connected bool
@@ -343,6 +349,11 @@ func (n *ClusterNode) reconnect() {
 			n.generation++
 			gen := n.generation
 			n.lock.Unlock()
+			remote, wire, ok := n.hello(client, gen)
+			if !ok {
+				client.Close()
+				continue
+			}
 			ping := n.ping(gen)
 			sent := time.Now()
 			var match bool
@@ -356,13 +367,14 @@ func (n *ClusterNode) reconnect() {
 				default:
 				}
 				n.endpoint = client
+				n.remote, n.wire, n.refusal = remote, wire, ""
 				n.connected = true
 				n.reconnecting = false
 				n.retries, n.connectedAt = attempt+1, time.Now()
 				n.owner.recordAck(n, ping.Signature, sent, match)
 				n.lock.Unlock()
 				statsInc("LiveClusterNodes", 1)
-				logs.Info.Println("cluster: connected to", n.name, gen)
+				logs.Info.Println("cluster: connected to", n.name, gen, "wire", wire, remote)
 				return
 			}
 			client.Close()
@@ -450,6 +462,8 @@ func (n *ClusterNode) disconnect(endpoint *rpc.Client) {
 	}
 	n.connected = false
 	n.endpoint = nil
+	n.wire = 0
+	n.remote = clusterRelease{}
 	// Reject replies still arriving for requests made over this connection.
 	n.generation++
 	if time.Since(n.connectedAt) > clusterStableLink {
@@ -617,6 +631,7 @@ func (n *ClusterNode) route(msg *ClusterRoute) error {
 
 // Cluster is the representation of the cluster.
 type Cluster struct {
+	release clusterRelease
 	// Cluster nodes with RPC endpoints (excluding current node).
 	nodes map[string]*ClusterNode
 	// Name of the local node
@@ -1436,6 +1451,9 @@ func clusterInit(configString json.RawMessage, self *string) int {
 		globals.cluster.rehash(nil)
 	}
 
+	if err := globals.cluster.configureProtocol(); err != nil {
+		logs.Err.Fatal(err)
+	}
 	sort.Strings(nodeNames)
 	workerId := sort.SearchStrings(nodeNames, thisName) + 1
 
@@ -1486,12 +1504,7 @@ func (c *Cluster) start() {
 		go c.run()
 	}
 
-	err = rpc.Register(c)
-	if err != nil {
-		logs.Err.Fatal(err)
-	}
-
-	go rpc.Accept(c.inbound)
+	go c.acceptCluster()
 
 	logs.Info.Printf("Cluster of %d nodes initialized, node '%s' is listening on [%s]", len(globals.cluster.nodes)+1,
 		globals.cluster.thisNodeName, c.listenOn)
@@ -1513,6 +1526,9 @@ func (c *Cluster) shutdown() {
 
 	for _, n := range c.nodes {
 		n.failLink()
+		if incoming := n.incoming.Load(); incoming != nil {
+			incoming.Close()
+		}
 	}
 
 	logs.Info.Println("Cluster shut down")

@@ -71,7 +71,8 @@ var saveResults = []string{saveOK: "success", saveFailed: "failure", saveRejecte
 // serverMetrics are updated with atomic operations only: counters with labels are
 // looked up once at the start. Labels must have a fixed set of values, never IDs.
 type serverMetrics struct {
-	registry *prometheus.Registry
+	registry     *prometheus.Registry
+	incompatible *prometheus.CounterVec
 
 	saved                     []prometheus.Counter
 	slow                      []prometheus.Counter
@@ -116,6 +117,8 @@ func newMetrics() *serverMetrics {
 		return h
 	}
 
+	m.incompatible = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tinode_cluster_handshake_rejections_total", Help: "Rejected cluster handshakes by reason."}, []string{"reason"})
+	m.registry.MustRegister(m.incompatible)
 	m.saved = labeled("messages_saved_total", "Attempts to write a message to the database.", "result", saveResults)
 	m.slow = labeled("slow_client_disconnects_total", "Clients disconnected because they did not read fast enough.", "reason", slowReasons)
 	m.closed = labeled("sessions_closed_total", "Client sessions which have ended.", "reason", endReasons)
@@ -197,6 +200,9 @@ func (s *Session) countEnded() {
 func metricsHandler() http.Handler {
 	mux := http.NewServeMux()
 	globals.lifecycle.register(mux)
+	if c := globals.cluster; c != nil && globals.lifecycle != nil && globals.lifecycle.probes {
+		mux.HandleFunc("GET /cluster", c.protocolStatus)
+	}
 	mux.Handle("GET /metrics", promhttp.HandlerFor(metrics.registry, promhttp.HandlerOpts{MaxRequestsInFlight: 3}))
 	return mux
 }
