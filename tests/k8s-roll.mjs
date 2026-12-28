@@ -34,8 +34,8 @@ const snapshot=(through)=>{
   return {rows:rows.length,id:+rows.at(-1)?.split('\t')[0]||0,sha256:sha(data)};
 };
 let f,writer,begin,second;
-const groupFixture=async(owner,first='alice')=>{
-  const c=await connect('carol',owner),a=await connect(first,0),b=await connect('bob',1);
+const groupFixture=async(owner,first='alice',other='bob')=>{
+  const c=await connect('carol',owner),a=await connect(first,0),b=await connect(other,1);
   const title=text();
   try{return {topic:await group(c,[a,b],title),title};}finally{c.close();a.close();b.close();}
 };
@@ -71,10 +71,10 @@ async function pump(control){
   }
 }
 
-async function marks(pair=users){
+async function marks(pair=users,deadline=now()+90000){
   const messages=pair.map(()=>text());
   await Promise.all(pair.map((u,i)=>send(u,messages[i])));
-  await until(()=>pair.every((u,i)=>u.ack.some(m=>m.text===messages[i])),90000,'page-ack');
+  await until(()=>pair.every((u,i)=>u.ack.some(m=>m.text===messages[i])),deadline-now(),'page-ack');
   const posted=pair.map((u,i)=>u.ack.find(m=>m.text===messages[i]));
   await until(()=>pair.every((u,i)=>u.seen.has(posted[1-i].seq)),20000,'page-receive');
   return posted.map((m,i)=>[m.seq,m.ack,pair[1-i].seen.get(m.seq)]);
@@ -160,9 +160,19 @@ async function secondTraffic(ctrl,items,events){
 
 async function hold(r){
   const items=new Map(),ctrl={};
-  const pair=await Promise.all(['dave','bob'].map((name,i)=>browserUser(browser,name,i*2,second,items)));
-  const probe=async()=>Promise.all([marks(),marks(pair)]);
-  await probe();
+  const pair=await Promise.all(['dave','eve'].map((name,i)=>browserUser(browser,name,i*2,second,items)));
+  const pages=()=>pair.map(u=>({routes:u.routes,refused:u.rejected,closes:u.closes.length,
+    hi:u.hi,acks:u.ack.length,seen:u.seen.size,inflight:u.inflight.size}));
+  const probe=async()=>{
+    // Include resubscription in the same 90 s deadline. All four pages
+    // must receive a fresh publish before sending another marker.
+    const at=now();
+    const up=u=>[...u.seen.values()].some(t=>t>=at);
+    await until(()=>[...users,...pair].every(up),90000,'four-pages-receiving');
+    await Promise.all([marks(users,at+90000),marks(pair,at+90000)]);
+    r.events.push({event:'four-pages',at:now(),elapsed:now()-at,pages:pages()});
+  };
+  await Promise.all([marks(),marks(pair)]);
   const start=now();
   await ownerCheck(r,second.topic);
   await ownerCheck(r,f.topic);
@@ -185,13 +195,16 @@ async function hold(r){
       await probe();
       if(error)throw error;
     }
-  }finally{ctrl.stop=true;await secondPump;}
+  }finally{
+    ctrl.stop=true;
+    await secondPump;
+    r.held=now()-start;
+    r.second=reconcile(second.topic,items);
+    r.second.pages=pages();
+    r.second.acks=[...items.values()].map(({at,ack,seq})=>[at-r.started,ack?ack-r.started:null,seq]);
+  }
   if(error)throw error;
-  r.held=now()-start;
-  r.second=reconcile(second.topic,items);
   r.second.dom=await Promise.all(pair.map(u=>verifyDOM(u,items,items.size,30000)));
-  r.second.pages=pair.map(u=>({routes:u.routes,refused:u.rejected,closes:u.closes.length,acks:u.ack.length}));
-  r.second.acks=[...items.values()].map(({at,ack,seq})=>[at-r.started,ack-r.started,seq]);
   requireOK(r.second.dom.every(v=>v.shown===items.size&&!v.missing&&!v.bad&&!v.duplicates),'second-pages');
   await Promise.all(pair.map(u=>u.ctx.close()));
   requireOK(r.second.accepted===items.size && !r.second.mismatch && !r.second.missing &&
@@ -227,6 +240,7 @@ async function stage(step,action){
     ctrl.stop=true;
     await pumping;
     measurements(r,starts);
+    if(!r.sql){try{r.sql=reconcile(f.topic,ledger);}catch{r.noSQL=true;}}
     write(r);
   }
 }
@@ -238,7 +252,7 @@ const member=action=>stage(action, r=>roll(action,r.events));
 try{
   begin=snapshot();
   f=await groupFixture(scenario==='down'?0:2);
-  if(scenario==='mixed')second=await groupFixture(0,'dave');
+  if(scenario==='mixed')second=await groupFixture(0,'dave','eve');
   users.push(...await Promise.all(['alice','bob'].map((name,i)=>browserUser(browser,name,i,f,ledger))));
   requireOK(await ensure(),'join');
   await marks();
