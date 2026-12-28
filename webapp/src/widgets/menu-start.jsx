@@ -9,8 +9,7 @@ export default class MenuStart extends React.PureComponent {
   render() {
     return (
         <div>
-          <a aria-label={iconLabel('signup')} href="#" onClick={(e) => {e.preventDefault(); this.props.onSignUp();}}><i className="material-icons">person_add</i></a>
-          &nbsp;
+          <a className="with-label" aria-label={iconLabel('signup')} href="#" onClick={(e) => {e.preventDefault(); this.props.onSignUp();}}><i className="material-icons">person_add</i> <span>{iconLabel('signup')}</span></a>
           <a aria-label={iconLabel('settings')} href="#" onClick={(e) => {e.preventDefault(); this.props.onSettings();}}><i className="material-icons">settings</i></a>
         </div>
     );

@@ -68,7 +68,7 @@ export default class AccGeneralView extends React.PureComponent {
                     onChange={this.handleColorSchemaSelected} />&nbsp;
                   <label htmlFor="system">
                     <FormattedMessage id="color_schema_system" defaultMessage="System default" description="Name of the color schema"/>&nbsp;
-                    <img src="img/routine.svg" style={{verticalAlign: 'top', width: '1.6rem', height: '1.6rem'}}/>
+                    <i className="material-icons gray large">brightness_auto</i>
                   </label>
                 </li>
                 <li key="light">
@@ -77,7 +77,7 @@ export default class AccGeneralView extends React.PureComponent {
                     onChange={this.handleColorSchemaSelected} />&nbsp;
                   <label htmlFor="light">
                     <FormattedMessage id="color_schema_light" defaultMessage="Light" description="Name of the color schema"/>&nbsp;
-                    <i className="material-icons orange large">light_mode</i>
+                    <i className="material-icons gray large">light_mode</i>
                   </label>
                 </li>
                 <li key="dark">
@@ -86,7 +86,7 @@ export default class AccGeneralView extends React.PureComponent {
                     onChange={this.handleColorSchemaSelected} />&nbsp;
                   <label htmlFor="dark">
                     <FormattedMessage id="color_schema_dark" defaultMessage="Dark" description="Name of the color schema"/>&nbsp;
-                    <i className="material-icons blue large">dark_mode</i>
+                    <i className="material-icons gray large">dark_mode</i>
                   </label>
                 </li>
               </ul>

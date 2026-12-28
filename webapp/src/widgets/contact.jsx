@@ -14,7 +14,7 @@ import { Drafty } from 'tinode-sdk';
 
 import { previewFormatter } from '../lib/formatters.js';
 import { deliveryMarker } from '../lib/utils.js';
-import { truncateString } from '../lib/strformat.js';
+import { listDateFormat, truncateString } from '../lib/strformat.js';
 
 const messages = defineMessages({
   self_topic_name: {
@@ -116,9 +116,12 @@ class Contact extends React.Component {
     const titleClass = 'contact-title' + (this.props.deleted ? ' deleted' : '');
 
     const comment = preview || this.props.comment ||
-      (self ? this.props.intl.formatMessage(messages.self_topic_comment) : '\u00A0');
+      (self ? this.props.intl.formatMessage(messages.self_topic_comment) : null);
+    // One line is enough when there is nothing to show under the name.
+    const single = !this.props.showMode && (this.props.small || !comment && !this.props.uploadFailed);
     const bgColor = this.props.showCheckmark ? null :
       (this.props.selected ? 'selected' : (this.props.pinned ? 'tpinned' : null));
+    const unread = !this.props.deleted && <UnreadBadge count={this.props.unread} />;
     return (
       <li className={bgColor} onClick={this.handleClick} tabIndex={this.props.onSelected ? 0 : undefined}
         onKeyDown={activateButton} role={this.props.onSelected ? "button" : undefined} data-testid="contact"
@@ -141,13 +144,19 @@ class Contact extends React.Component {
             {this.props.isGroup ? <i className="material-icons as-badge">group</i> : null}
             {this.props.isChannel ? <i className="material-icons as-badge">podcasts</i> : null}
             {!self ? <ContactBadges badges={icon_badges} /> : null}
-            {!this.props.deleted ? <UnreadBadge count={this.props.unread} /> : null}
+            {this.props.pinned ? <i className="material-icons as-badge">push_pin</i> : null}
+            {single ? unread : null}
+            {this.props.touched ?
+              <time className="contact-time" dateTime={this.props.touched.toISOString()}
+                title={this.props.touched.toLocaleString(this.props.intl.locale)}>
+                {listDateFormat(this.props.touched, this.props.intl.locale)}
+              </time> : null}
           </div>
           {this.props.showMode ?
             <span><ContactBadges badges={badges} /></span> :
-            this.props.small ? null : <div className="contact-comment">{this.props.uploadFailed ?
+            single ? null : <div className="contact-comment">{this.props.uploadFailed ?
               <strong role="status" className="upload-failed"><FormattedMessage id="upload_failed" defaultMessage="Upload failed" /></strong>
-              : <>{marker}<span>{comment}</span></>}</div>}
+              : <>{marker}<span>{comment}</span></>}{unread}</div>}
         </div>
         {this.props.showContextMenu ?
           <span className="menuTrigger">

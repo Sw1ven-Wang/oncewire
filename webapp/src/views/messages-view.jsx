@@ -1578,6 +1578,7 @@ class MessagesView extends React.Component {
     let component;
     if (!this.state.topic) {
       component = <LogoView
+          signedIn={!!this.props.myUserId}
           serverVersion={this.props.serverVersion}
           serverAddress={this.props.serverAddress} />;
 
@@ -1665,13 +1666,13 @@ class MessagesView extends React.Component {
         const icon_badges = [];
         if (topic.trusted) {
           if (topic.trusted.verified) {
-            icon_badges.push({icon: 'verified', color: 'badge-inv'});
+            icon_badges.push({icon: 'verified', color: 'gray'});
           }
           if (topic.trusted.staff) {
-            icon_badges.push({icon: 'staff', color: 'badge-inv'});
+            icon_badges.push({icon: 'staff', color: 'gray'});
           }
           if (topic.trusted.danger) {
-            icon_badges.push({icon: 'dangerous', color: 'badge-inv'});
+            icon_badges.push({icon: 'dangerous', color: 'gray'});
           }
         }
 
@@ -1823,7 +1824,7 @@ class MessagesView extends React.Component {
           this.props.online ? 'online' + (this.state.typingIndicator ? ' typing' : '') : 'offline';
 
         const titleClass = 'panel-title' + (this.state.deleted ? ' deleted' : '');
-        const darkModeClass = this.props.colorSchema == 'dark' ? 'dark' : '';
+        const chatClass = [this.props.colorSchema == 'dark' && 'dark', !this.props.wallpaper && 'plain'].filter(Boolean).join(' ');
 
         const syncError = win?.state === 'error' || this.props.sync?.meError;
         let messagesComponent = (
@@ -1858,7 +1859,7 @@ class MessagesView extends React.Component {
                   <FormattedMessage id="load_older" defaultMessage="Load earlier messages" />
                 </button>
               </div> : null}
-            <div id="messages-container" className={darkModeClass}>
+            <div id="messages-container" className={chatClass}>
               <button id="go-to-latest" data-testid="jump-latest"
                 aria-label={formatMessage({id: 'jump_latest', defaultMessage: 'Jump to latest'})}
                 title={formatMessage({id: 'jump_latest', defaultMessage: 'Jump to latest'})}

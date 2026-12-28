@@ -26,7 +26,7 @@ export default class CheckBox extends React.PureComponent {
         classList.push('blue', 'clickable');
         iconName = 'check_box';
       } else if (this.props.checked === false) {
-        classList.push('blue', 'clickable');
+        classList.push('gray', 'clickable');
         iconName = 'check_box_outline_blank';
       } else {
         classList.push('lt-blue');

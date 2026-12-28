@@ -13,7 +13,7 @@ export default class SideNavbar extends React.PureComponent {
     const icon_badges = [];
     if (this.props.trustedBadges) {
       this.props.trustedBadges.forEach(b => {
-        icon_badges.push({icon: b, color: 'badge-inv'});
+        icon_badges.push({icon: b, color: 'gray'});
       });
     }
     let avatar = null;

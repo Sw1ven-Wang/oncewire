@@ -15,7 +15,7 @@ export default class WallpapersView extends React.PureComponent {
     this.state = {
       tab: type || WALLPAPER_DEFAULTS.type, // currently selected tab: 'patt' | 'img'
       selectedType: type || WALLPAPER_DEFAULTS.type, // type of the selected wallpaper.
-      wallpaper: name || imageIndex[WALLPAPER_DEFAULTS.type][WALLPAPER_DEFAULTS.index].name,
+      wallpaper: name,
       blur: this.props.wallpaperBlur | 0,
     };
 
@@ -34,22 +34,21 @@ export default class WallpapersView extends React.PureComponent {
   }
 
   handleWallpaperSelected(e) {
-    let index, type, blur
     if (!e) {
       if (!this.hasChanged()) {
         return;
       }
 
-      // Restore default.
-      type = WALLPAPER_DEFAULTS.type;
-      index = WALLPAPER_DEFAULTS.index;
-      blur = 0;
-    } else {
-      e.preventDefault();
-      type = this.state.tab;
-      index = e.currentTarget.dataset.id;
-      blur = type == 'patt' ? 0 : this.state.blur;
+      // Restore default: no wallpaper.
+      this.setState({wallpaper: '', selectedType: WALLPAPER_DEFAULTS.type, blur: 0});
+      this.props.onWallpaperSelected('', 0, 0);
+      return;
     }
+
+    e.preventDefault();
+    const type = this.state.tab;
+    const index = e.currentTarget.dataset.id;
+    const blur = type == 'patt' ? 0 : this.state.blur;
     const fname = imageIndex[type][index].name;
     const size = type == 'patt' ? imageIndex[type][index].size : 0;
     this.setState({tab: type, wallpaper: fname, selectedType: type, blur: blur});
@@ -67,9 +66,7 @@ export default class WallpapersView extends React.PureComponent {
   }
 
   hasChanged() {
-    return this.state.selectedType != WALLPAPER_DEFAULTS.type ||
-      this.state.wallpaper != imageIndex[WALLPAPER_DEFAULTS.type][WALLPAPER_DEFAULTS.index].name ||
-      this.state.blur != 0;
+    return this.state.wallpaper != '' || this.state.blur != 0;
   }
 
   render() {

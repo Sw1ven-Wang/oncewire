@@ -94,10 +94,10 @@ class ContactList extends React.PureComponent {
           const badges = [];
           if (this.props.showMode) {
             if (key == this.props.myUserId) {
-              badges.push({name: formatMessage(messages.badge_you), color: 'green'});
+              badges.push({name: formatMessage(messages.badge_you)});
             }
             if (c.acs && c.acs.isOwner()) {
-              badges.push({name: formatMessage(messages.badge_owner), color: 'blue'});
+              badges.push({name: formatMessage(messages.badge_owner)});
             }
           }
 
@@ -107,8 +107,10 @@ class ContactList extends React.PureComponent {
           let forwarded;
           let previewIsResponse;
           let deliveryStatus;
+          let touched;
           if (!this.props.showMode && c.latestMessage) {
             const msg = c.latestMessage();
+            touched = msg?.ts || c.touched;
             if (msg) {
               forwarded = msg.head ? msg.head.forwarded : null;
               deliveryStatus = msg._status || c.msgStatus(msg, true);
@@ -132,6 +134,7 @@ class ContactList extends React.PureComponent {
               forwarded={forwarded}
               received={deliveryStatus}
               unread={this.props.showUnread ? c.unread : 0}
+              touched={this.props.showUnread && touched ? new Date(touched) : null}
               now={c.online && this.props.connected}
               acs={c._previewPeer ? null : c.acs}
               showMode={this.props.showMode}

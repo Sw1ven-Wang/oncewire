@@ -16,6 +16,20 @@ export function shortDateFormat(then, locale) {
   return then.toLocaleDateString(locale, {year: 'numeric', month: 'short', day: 'numeric'});
 }
 
+// Time of the last message in the list of chats: as short as it can be while still telling the day.
+export function listDateFormat(then, locale) {
+  const now = new Date();
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(then).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days <= 0) {
+    return then.toLocaleTimeString(locale, {hour12: false, hour: '2-digit', minute: '2-digit'});
+  }
+  if (days == 1) {
+    return new Intl.RelativeTimeFormat(locale, {numeric: 'auto'}).format(-1, 'day');
+  }
+  return then.toLocaleDateString(locale, then.getFullYear() == now.getFullYear() ?
+    {month: 'short', day: 'numeric'} : {year: 'numeric', month: 'numeric', day: 'numeric'});
+}
+
 // Representation a date relative to now.
 export function relativeDateFormat(then, locale) {
   locale = locale || window.navigator.userLanguage || window.navigator.language;

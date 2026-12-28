@@ -34,7 +34,7 @@ import { translateAgain } from '../lib/language.js';
 import LocalStorageUtil from '../lib/local-storage.js';
 import HashNavigation from '../lib/navigation.js';
 import { secondsToTime } from '../lib/strformat.js'
-import { defaultWallpaper, updateFavicon } from '../lib/utils.js';
+import { updateFavicon } from '../lib/utils.js';
 
 // Sound to play on message received.
 const POP_SOUND = new Audio('audio/msg.m4a');
@@ -234,9 +234,8 @@ class TinodeWeb extends React.Component {
     const settings = LocalStorageUtil.getObject('settings') || {};
     const persist = !!LocalStorageUtil.getObject('keep-logged-in');
     if (!settings.wallpaper) {
-      const wallpaper = defaultWallpaper();
-      settings.wallpaper = wallpaper.name || '';
-      settings.wallpaperSize = wallpaper.size || 0;
+      settings.wallpaper = '';
+      settings.wallpaperSize = 0;
       settings.wallpaperBlur = 0;
     }
     return {
@@ -1468,9 +1467,9 @@ class TinodeWeb extends React.Component {
   }
 
   applyColorSchema(schema, systemSchema, size) {
-    const effectiveSchema = schema == 'auto' ? systemSchema : schema;
-    document.documentElement.style.setProperty('--wallpaper-invert', effectiveSchema == 'dark' && size ? '1' : '0');
-    document.documentElement.style.setProperty('--wallpaper-brightness', effectiveSchema == 'dark' && !size ? '0.5' : '1');
+    const dark = this.state.wallpaper && (schema == 'auto' ? systemSchema : schema) == 'dark';
+    document.documentElement.style.setProperty('--wallpaper-invert', dark && size ? '1' : '0');
+    document.documentElement.style.setProperty('--wallpaper-brightness', dark && !size ? '0.5' : '1');
   }
 
   handleSelectWallpapers() {
@@ -1479,13 +1478,14 @@ class TinodeWeb extends React.Component {
   }
 
   applyWallpaperSettings(wallpaper, size, blur, effectiveSchema) {
-    document.documentElement.style.setProperty('--wallpaper-url', `url('${wallpaper}')`);
+    document.documentElement.style.setProperty('--wallpaper-url', wallpaper ? `url('${wallpaper}')` : 'none');
     document.documentElement.style.setProperty('--wallpaper-repeat', size ? 'repeat' : 'no-repeat');
     document.documentElement.style.setProperty('--wallpaper-blur', size ? '0px' : `${blur}px`);
     document.documentElement.style.setProperty('--wallpaper-size', size ? `${size}px` : 'cover');
     document.documentElement.style.setProperty('--wallpaper-position', size ? 'unset' : 'center');
-    document.documentElement.style.setProperty('--wallpaper-invert', effectiveSchema == 'dark' && size ? '1' : '0');
-    document.documentElement.style.setProperty('--wallpaper-brightness', effectiveSchema == 'dark' && !size ? '0.5' : '1');
+    const dark = wallpaper && effectiveSchema == 'dark';
+    document.documentElement.style.setProperty('--wallpaper-invert', dark && size ? '1' : '0');
+    document.documentElement.style.setProperty('--wallpaper-brightness', dark && !size ? '0.5' : '1');
   }
 
   handleWallpaperSelected(wallpaper, size, blur) {
@@ -2342,7 +2342,7 @@ class TinodeWeb extends React.Component {
   render() {
     const colorSchema = this.state.colorSchema !== 'auto' ? this.state.colorSchema : this.state.systemColorSchema;
     return (
-      <div id="app-container" ref={this.selfRef}>
+      <div id="app-container" className={this.state.myUserId ? null : 'signed-out'} ref={this.selfRef}>
         {this.state.contextMenuVisible ?
           <ContextMenu
             tinode={this.tinode}

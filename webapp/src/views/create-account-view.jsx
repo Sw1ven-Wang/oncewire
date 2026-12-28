@@ -32,7 +32,7 @@ export default class CreateAccountView extends React.PureComponent {
       newAvatar: null,
       newAvatarMime: null,
       buttonDisabled: false,
-      saveToken: LocalStorageUtil.getObject('keep-logged-in')
+      saveToken: !!LocalStorageUtil.getObject('keep-logged-in')
     };
 
     this.handleLoginChange = this.handleLoginChange.bind(this);

@@ -190,11 +190,10 @@ class BaseChatMessage extends React.PureComponent {
 
   render() {
     const sideClass = this.props.sequence + ' ' + (this.props.response ? 'left' : 'right');
-    const bubbleClass = (this.props.sequence == 'single' || this.props.sequence == 'last') ? 'bubble tip' : 'bubble';
     const avatar = this.props.userAvatar || true;
     let textSizeClass = 'message-content';
     const fullDisplay = (this.props.isGroup && this.props.response &&
-      (this.props.sequence == 'single' || this.props.sequence == 'last'));
+      (this.props.sequence == 'single' || this.props.sequence == 'first'));
 
     let content = this.props.content;
     const attachments = [];
@@ -248,7 +247,16 @@ class BaseChatMessage extends React.PureComponent {
           </div> :
           null}
         <div>
-          <div className={bubbleClass}>
+          {fullDisplay ?
+            <div className="author">
+              {this.props.userName ||
+                <i><FormattedMessage id="user_not_found" defaultMessage="Not found"
+                description="In place of a user's full name when the user is not found." /></i>
+              }
+            </div>
+            : null
+          }
+          <div className="bubble">
             <div className="content-meta">
               <div className={textSizeClass}>
                 {content}
@@ -273,15 +281,6 @@ class BaseChatMessage extends React.PureComponent {
               </span> : null
             }
           </div>
-          {fullDisplay ?
-            <div className="author">
-              {this.props.userName ||
-                <i><FormattedMessage id="user_not_found" defaultMessage="Not found"
-                description="In place of a user's full name when the user is not found." /></i>
-              }
-            </div>
-            : null
-          }
         </div>
       </li>
     );

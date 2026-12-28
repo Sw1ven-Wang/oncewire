@@ -1,5 +1,6 @@
 import {
   shortDateFormat,
+  listDateFormat,
   relativeDateFormat,
   secondsToTime,
   bytesToHumanSize,
@@ -185,5 +186,27 @@ describe('truncateString', () => {
 
   test('should handle RTL strings (Hebrew with English mixed)', () => {
     expect(truncateString('טקסט עברי עם English מעורב', 10)).toBe('…טקסט עברי');
+  });
+});
+
+describe('listDateFormat', () => {
+  // Offsets from the current day keep the test independent of the time zone.
+  const at = (days, hours) => {
+    const then = new Date();
+    then.setDate(then.getDate() - days);
+    then.setHours(hours, 5, 0, 0);
+    return then;
+  };
+
+  test('shows the time today, then the day, then the date', () => {
+    expect(listDateFormat(at(0, 0), 'zh')).toBe('00:05');
+    expect(listDateFormat(at(1, 23), 'zh')).toBe('昨天');
+    expect(listDateFormat(at(1, 0), 'en')).toBe('yesterday');
+    expect(listDateFormat(new Date(2025, 5, 20, 10), 'zh')).toBe('6月20日');
+    expect(listDateFormat(new Date(2024, 11, 31, 10), 'zh')).toBe('2024/12/31');
+  });
+
+  test('a clock running ahead of ours still gives the time', () => {
+    expect(listDateFormat(at(-1, 9), 'zh')).toBe('09:05');
   });
 });

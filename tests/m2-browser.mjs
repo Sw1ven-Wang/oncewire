@@ -383,13 +383,18 @@ await runCase('B_T07_multidevice_bg_blur_partial_scroll', 'T07 浏览器：后�
 
     // Scroll continuously partway (to ~seq 20, NOT bottom 40)
     await dev1.page.getByTestId('msg-list').hover();
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 6; i++) {
       await dev1.page.mouse.wheel(0, 120);
       await dev1.page.waitForTimeout(60);
     }
     await dev1.page.waitForTimeout(2000);
     const readPartial2 = dev1MaxRead;
-    assert(readPartial2 >= readPartial1 && readPartial2 < 36, `half-scroll over-reported read! expected <36, got ${readPartial2}`);
+    // The limit is the last row on the screen, whatever the height of a row is.
+    const lastShown = await dev1.page.getByTestId('msg-list').evaluate(panel => Math.max(
+      ...[...panel.querySelectorAll('[data-testid=msg]')]
+        .filter(row => row.getBoundingClientRect().top < panel.getBoundingClientRect().bottom).map(row => +row.dataset.seq)));
+    assert(lastShown < 40, `half-scroll reached the end: ${lastShown}`);
+    assert(readPartial2 >= readPartial1 && readPartial2 <= lastShown, `half-scroll over-reported read! last shown ${lastShown}, got ${readPartial2}`);
 
     // Now scroll smoothly all the way to the bottom (seq 40)
     for (let i = 0; i < 35; i++) {

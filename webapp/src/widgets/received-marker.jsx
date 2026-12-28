@@ -38,13 +38,14 @@ function ReceivedMarker({intl, received, retry, discard, reupload, throttled, ti
   const status = statuses[received];
   const pending = status === 'unconfirmed' || status === 'failed';
   const icon = status === 'unconfirmed' ? {name: 'schedule'} : deliveryMarker(received) || {name: 'access_time'};
+  const statusText = status && intl.formatMessage(status === 'sending' && labels[throttled] || labels[status]);
   return (
     <span className="timestamp">
       {!pending && status !== 'sending' && timestamp.toLocaleTimeString(intl.locale, {timeStyle: 'short'})}
       {edited && intl.formatMessage(labels.edited)}
-      {status && <span data-testid="msg-status" data-status={status}>
+      {status && <span data-testid="msg-status" data-status={status} title={statusText}>
         {' '}<i className={'material-icons small ' + (icon.color || '')}>{icon.name}</i>
-        {' '}{intl.formatMessage(status === 'sending' && labels[throttled] || labels[status])}
+        {' '}<span className="status-text">{statusText}</span>
       </span>}
       {status === 'failed' && reupload && <span className="reupload">{intl.formatMessage(labels.reupload)}</span>}
       {pending && retry && <button type="button" data-testid="msg-retry" onClick={retry}>

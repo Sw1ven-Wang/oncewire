@@ -49,9 +49,9 @@ export default class LoginView extends React.Component {
 
     return (
       <form id="login-form" onSubmit={this.handleSubmit}>
-        <div id="login-top">
-          <BuildLabel />
-          <LanguageSelect />
+        <div id="login-brand">
+          <img alt="" src="img/logo.svg" />
+          <h1>Oncewire</h1>
         </div>
         <FormattedMessage id="login_prompt" defaultMessage="Login"
           description="Placeholer for username/login">
@@ -94,6 +94,10 @@ export default class LoginView extends React.Component {
             <FormattedMessage id="button_sign_in" defaultMessage="Sign in"
               description="Button [Sign In]" />
           </button>
+        </div>
+        <div id="login-foot">
+          <LanguageSelect />
+          <BuildLabel />
         </div>
       </form>
     );

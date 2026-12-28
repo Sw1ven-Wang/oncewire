@@ -626,7 +626,7 @@ await runCase('E4_chinese_ui_english_residue_scan', '中文界面残留英文全
   page.setDefaultTimeout(10000);
 
   // Known legitimate technical tokens & keycap names allowed in Chinese UI
-  const ALLOW_RE = /^(Oncewire|Tinode|TinodeWeb|tinodejs|Web|WebRTC|ID|QR|URL|HTTP|HTTPS|TCP|WS|WSS|SMS|Email|UTF|PNG|JPG|JPEG|GIF|PDF|JSON|CSV|TXT|OK|AM|PM|Enter|Shift|Ctrl|Alt|Esc|Tab|Space|mysql|im-[0-9a-f]+|usr[A-Za-z0-9_-]+|grp[A-Za-z0-9_-]+|p2p[A-Za-z0-9_-]+|m3qa[a-z0-9]+|[JRWPASDO]{2,8}|v?\d+(\.\d+)*|localhost|example|com|org|net)$/i;
+  const ALLOW_RE = /^(Oncewire|Tinode|TinodeWeb|tinodejs|Web|WebRTC|ID|QR|URL|HTTP|HTTPS|TCP|WS|WSS|SMS|Email|UTF|PNG|JPG|JPEG|GIF|PDF|JSON|CSV|TXT|OK|AM|PM|Enter|Shift|Ctrl|Alt|Esc|Tab|Space|mysql|im-[0-9a-f]+(-dirty-\d+)?|usr[A-Za-z0-9_-]+|grp[A-Za-z0-9_-]+|p2p[A-Za-z0-9_-]+|m3qa[a-z0-9]+|[JRWPASDO]{2,8}|v?\d+(\.\d+)*|localhost|example|com|org|net)$/i;
 
   async function scanScreen(screenName) {
     const rawTokens = await page.evaluate(() => {
@@ -636,7 +636,7 @@ await runCase('E4_chinese_ui_english_residue_scan', '中文界面残留英文全
       while ((node = walk.nextNode())) {
         const el = node.parentElement;
         if (!el) continue;
-        if (el.closest('i.material-icons, script, style, noscript, .message-content, .contact-comment, .topic-name-raw')) continue;
+        if (el.closest('i.material-icons, script, style, noscript, .message-content, .contact-comment, .topic-name-raw, .language-select')) continue;
         const r = el.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) continue;
         const cs = getComputedStyle(el);

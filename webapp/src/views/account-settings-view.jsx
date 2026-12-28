@@ -143,10 +143,12 @@ export default class AccountSettingsView extends React.Component {
               <div className="quoted">{this.state.description}</div>
             </div> : null}
         </div>
-        <div className="hr" />
-        <div className="panel-form-column">
-          <div className="group">{credentials}</div>
-        </div>
+        {credentials.length > 0 ? <>
+          <div className="hr" />
+          <div className="panel-form-column">
+            <div className="group">{credentials}</div>
+          </div>
+        </> : null}
         <div className="hr" />
         <div className="panel-form-column">
           <a href="#" className="flat-button" onClick={e => {e.preventDefault(); this.props.onNavigate('acc_general');}}>

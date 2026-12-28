@@ -43,7 +43,7 @@ export const NO_ACCESS_MODE = 'N';
 // in @media (max-size: 640px) in base.css
 export const MEDIA_BREAKPOINT = 640;
 // Size of css 'rem' unit in pixels. Default 1rem = 10pt = 13px.
-export const REM_SIZE = 13;
+export const REM_SIZE = 14;
 
 // Size of the avatar image: when image dimensions are greater or the image is not square, it's resized to
 // a square of this size or less.
@@ -150,5 +150,5 @@ export const DEFAULT_TEXT_SIZE = 10;
 // MIME type for the legacy Drafty form-response data.
 export const DRAFTY_FR_MIME_TYPE_LEGACY = 'application/json'; // Remove in 2026.
 
-// Path to wallpaper images.
-export const WALLPAPER_DEFAULTS = {type: 'patt', index: 0, path:'img/bkg/'};
+// Path to wallpaper images and the tab opened first. No wallpaper is used by default.
+export const WALLPAPER_DEFAULTS = {type: 'patt', path:'img/bkg/'};

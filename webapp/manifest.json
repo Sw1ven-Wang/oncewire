@@ -21,8 +21,8 @@
     }
   ],
   "start_url": "/",
-  "background_color": "silver",
-  "theme_color": "#3949AB",
+  "background_color": "#ffffff",
+  "theme_color": "#f7f7f8",
   "display": "standalone",
   "gcm_sender_id": "103953800507",
   "permissions": {

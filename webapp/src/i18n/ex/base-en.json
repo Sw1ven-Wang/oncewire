@@ -1105,6 +1105,14 @@
     "defaultMessage": "Settings",
     "description": "Sidepanel title for SettingsView."
   },
+  "start_hint": {
+    "defaultMessage": "Pick one from the list on the left, or use the icon above it to start a new chat.",
+    "description": "What to do when no chat is open"
+  },
+  "start_title": {
+    "defaultMessage": "Select a chat",
+    "description": "Title of the page shown when no chat is open"
+  },
   "stay_logged_in": {
     "defaultMessage": "Stay logged in",
     "description": "Label for a checkbox"
