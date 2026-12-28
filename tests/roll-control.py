@@ -33,3 +33,39 @@ with tempfile.TemporaryDirectory() as d:
     for bad in ({"missing":(1,"")},{"expected":(2,"")},{"expected":(1,"wrong")}):
         rejected(lambda:validate_archive(path,bad))
 print("window transitions and snapshot checks passed")
+
+# A restart between patch and delete leaves the old running floor in place.
+# A restart after delete should observe the replacement, never delete twice.
+from unittest.mock import patch, Mock
+import roll
+bridge, latest = "im-"+roll.lab.BRIDGE, "im-"+roll.NEXT
+def member(stamp, floor, podfloor):
+    return dict(template=roll.image(stamp),current=roll.image(stamp),floor=floor,
+                podfloor=podfloor,cid=stamp,uid="pod",ready=True,deleting=False)
+def installed(state,phase,step):
+    state.update(phase=phase,step=step)
+
+def interrupted(podfloor, expired=False, unavailable=False, rollback=False):
+    state=dict(phase="install",step=0,source=latest,target=latest,oldfloor=1,newfloor=2,
+               startedms=roll.now()-(1801*1000 if expired else 0))
+    rows=[member(latest,2,podfloor),member(latest,1,1),member(latest,1,1)]
+    journal=Mock(return_value=state,side_effect=Stop("db unavailable") if unavailable else None)
+    observe,replace=Mock(),Mock()
+    with patch.multiple(roll,journal=journal,notify=Mock(),inventory=lambda:rows,
+                        digest=lambda v:v,actual_digest=lambda r:r["cid"],healthy=lambda *a:True,
+                        observe=observe,replace=replace,set_profile=Mock(),record=installed):
+        action=lambda:roll.advance(state,rollback,True)
+        if (expired and not rollback) or unavailable:
+            rejected(action)
+            assert not observe.called and not replace.called
+        else:
+            action()
+            assert state["phase"]==("reverted" if rollback else "observed")
+            assert replace.called==(podfloor==1 or rollback)
+            assert observe.call_args.args[0]==(0 if replace.called else None)
+interrupted(1)
+interrupted(2)
+interrupted(1,expired=True)
+interrupted(1,unavailable=True)
+interrupted(2,expired=True,rollback=True)
+print("pending step, timeout, offline database and reverse order checks passed")
