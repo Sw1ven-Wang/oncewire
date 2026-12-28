@@ -73,7 +73,7 @@ class Writer {
 // logged-in web pages run the actual bundled SDK, including all further backoff.
 async function cohort(count, round) {
   const sockets = await Promise.all(Array.from({length: count}, () => connect('idle', 0, false)));
-  const attempts = [], restored = [];
+  const attempts = [], restored = [], first = Array(count).fill(null);
   let active = true;
   for (const [index,c] of sockets.entries()) c.ws.on('close', async () => {
     for (let i = 0; active; i++) {
@@ -85,12 +85,13 @@ async function cohort(count, round) {
       attempts.push(now());
       try {
         const next = await connect('idle', null, false);
+        if (!i) first[index] = true;
         if (!active) next.close(); else restored.push(next);
         return;
-      } catch {}
+      } catch { if (!i) first[index] = false; }
     }
   });
-  return {sockets, attempts, restored, close() {active = false; [...sockets, ...restored].forEach(c => c.close());}};
+  return {sockets, attempts, restored, first, close() {active = false; [...sockets, ...restored].forEach(c => c.close());}};
 }
 
 function summarize(r, users, speaker, pool, start, edge) {
@@ -101,7 +102,8 @@ function summarize(r, users, speaker, pool, start, edge) {
       users.reduce((n, u) => n+u.closes.filter(([t]) => t >= start).length, 0),
     notified: sockets.filter(c => c.notice >= start).length +
       users.reduce((n,u) => n+u.notice.filter(t => t >= start).length, 0),
-    idle: pool.sockets.length, reconnectedIdle: pool.restored.length,
+    idle: pool.sockets.length, reconnectedIdle: pool.restored.length, firstIdle: pool.first,
+    protocolAttempts: speaker.attempts.map(dt),
     attempts: attempts.map(dt).sort((a,b) => a-b), peak100: peak(attempts,100),
     closeMs: sockets.filter(c => c.closedAt >= start).map(c => dt(c.closedAt)),
     protocolEdges: speaker.sockets.map(c => c.edge)};
