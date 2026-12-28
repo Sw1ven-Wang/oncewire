@@ -44,7 +44,7 @@ type adapter struct {
 }
 
 const (
-	adpVersion  = 119
+	adpVersion  = 120
 	adapterName = "mysql"
 
 	defaultDSN      = "root:@tcp(localhost:3306)/tinode?parseTime=true"
@@ -624,7 +624,10 @@ func (a *adapter) CreateDb(reset bool) error {
 			`)`); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("INSERT INTO kvmeta(`key`, `value`) VALUES('version',?)", adpVersion); err != nil {
+	if _, err = tx.Exec(createRollouts); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT INTO kvmeta(`key`, `value`) VALUES('version',?),('min_adapter','119')", adpVersion); err != nil {
 		return err
 	}
 
@@ -915,11 +918,14 @@ func (a *adapter) UpgradeDb() error {
 			return err
 		}
 	}
+	if a.version == 119 {
+		return a.expand119()
+	}
 	if a.version != adpVersion {
 		return errors.New("Failed to perform database upgrade to version " + strconv.Itoa(adpVersion) +
 			". DB is still at " + strconv.Itoa(a.version))
 	}
-	return nil
+	return a.CheckDbVersion()
 }
 
 // Create system topic 'sys'.

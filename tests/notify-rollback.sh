@@ -49,12 +49,12 @@ stage mismatch-detected
 before=$(snapshot)
 lab cluster backup
 backup=$(sed -n 's/^已备份 //p' "$logs" | tail -1)
-test "$(cat "$backup/version")" = 119
+test "$(cat "$backup/version")" = 120
 lab cluster verify "$backup"
 lab cluster restore "$backup"
 test "$(snapshot)" = "$before"
 stage restored "$before"
-sql 'UPDATE kvmeta SET value="118" WHERE `key`="version" AND value="119"'
+sql 'UPDATE kvmeta SET value="118" WHERE `key`="version" AND value="120"'
 lab cluster down
 export IMAGE=$old EXPECTED_BUILD=im-3da460b
 lab mod up
@@ -63,7 +63,7 @@ node tests/notify-rollback.mjs old
 lab mod down
 export IMAGE=$new EXPECTED_BUILD=im-$head
 lab mod upgrade
-test "$(sql 'SELECT value FROM kvmeta WHERE `key`="version"')" = 119
+test "$(sql 'SELECT value FROM kvmeta WHERE `key`="version"')" = 120
 test "$(snapshot)" = "$before"
 stage upgraded-again "$(curl -fsS "$BASE/build-id.txt")"
 node tests/notify-rollback.mjs again

@@ -33,10 +33,14 @@ verify() {
     grep -Eq '^(empty|[0-9]+)$' version
   fi
   check_sql tinode.sql
-  if grep -qx 119 version; then
+  if grep -Eq '^(119|120)$' version; then
     grep -q '^CREATE TABLE `notify_outbox`' tinode.sql
     grep -q '^CREATE TABLE `notify_tasks`' tinode.sql
     grep -q '^  `notifyroute` tinyint' tinode.sql
+  fi
+  if grep -qx 120 version; then
+    grep -q '^CREATE TABLE `cluster_rollouts`' tinode.sql
+    grep -q "'min_adapter'" tinode.sql
   fi
   tar -tf uploads.tar >/dev/null
 }
@@ -75,8 +79,12 @@ case $1 in
     { echo 'DROP DATABASE IF EXISTS tinode;'; cat -- "${legacy:-tinode.sql}"; } | db
     if [[ -z $legacy ]]; then
       test "$(version)" = "$(cat version)"
-      if grep -qx 119 version; then
+      if grep -Eq '^(119|120)$' version; then
         db tinode -e 'SELECT notifyroute FROM messages LIMIT 0; SELECT msgid FROM notify_outbox LIMIT 0; SELECT msgid FROM notify_tasks LIMIT 0'
+      fi
+      if grep -qx 120 version; then
+        db tinode -e 'SELECT step FROM cluster_rollouts LIMIT 0'
+        test "$(db tinode -e 'SELECT value FROM kvmeta WHERE `key`="min_adapter"')" = 119
       fi
       find /uploads -mindepth 1 -maxdepth 1 ! -path "$stage" ! -name .restore.pending -exec rm -rf -- {} +
       find "$stage" -mindepth 1 -maxdepth 1 -exec mv -t /uploads -- {} +

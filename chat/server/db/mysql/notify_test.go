@@ -26,7 +26,7 @@ func TestNotificationUpgrade(tst *testing.T) {
 		if err := a.UpgradeDb(); err != nil {
 			tst.Fatal(err)
 		}
-		if v, err := a.GetDbVersion(); err != nil || v != 119 {
+		if v, err := a.GetDbVersion(); err != nil || v != 120 {
 			tst.Fatal(v, err)
 		}
 		var n int
