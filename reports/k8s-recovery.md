@@ -1,5 +1,9 @@
 # Kubernetes 同版本替换与长连接恢复
 
+80 次正式检查共用 78 个群，连续替换的 3 步复用一个群。240 个聊天端样本全部恢复。扣除中间步骤重复核对的 49 和 93 条，3,314 条确认消息在 MySQL 中均恰有一行，双方网页显示集合一致。122 次明确拒绝，45 次尝试超时或断开，断开瞬间有 2 次结果未知，最终未知 0。试跑另有 1 次在 90 秒内没完成历史核对，保留为失败。另一次在注入故障之前就因脚本错误中断。
+
+**原定的删除 Pod 对比原地强杀标准没有达到。** 控制重建条件后，剩余两节点接手的中位用时为正常退出 2,225 毫秒、强杀 2,230 毫秒，没有测出差别。接入排空能按连接等待回复，代价是从删除命令到正常收发的时间变长。
+
 ## 验证边界
 
 | 范围 | 实验条件 |
@@ -49,9 +53,11 @@ Linux amd64，3 核、7.8 GiB，rootless Docker 29.10.1，cgroup v2。单节点 
 
 空载时从收到 TERM 到观测进程消失，[旧版](evidence/k8s-recovery/idle-base.jsonl) 23 毫秒，[关闭排空](evidence/k8s-recovery/idle-off.jsonl) 11 毫秒，[开启排空](evidence/k8s-recovery/idle-final.jsonl) 2,010 毫秒。各取 1 次，进程退出按 20 毫秒轮询，不能比较十几毫秒的差异。默认关没有引入 2 秒延迟。
 
+[退出测试](evidence/k8s-recovery/go.txt)在旧代码上复现了另一个问题。集群先清空全局指针，话题循环还没结束，排队的写入和广播能通过单机分支的检查。现在先停话题，再停集群，保留指针并将已停集群视为隔离。强杀没有 205，也不等写入完成，靠多数租约和代次挡住过期节点，靠 MySQL 事务与同一话题实例、发送者、业务编号的去重记录处理确认丢失。没带业务编号的旧客户端没有这项重试保证。
+
 ### 失败时间线
 
-[首次试跑](evidence/k8s-recovery/pilot1.jsonl)暴露出一次未被普通重连退避覆盖的重试。以下均为 2026 年 12 月 27 日 UTC。
+[首次试跑](evidence/k8s-recovery/pilot/pilot1.jsonl)暴露出一次未被普通重连退避覆盖的重试。以下均为 2026 年 12 月 27 日 UTC。
 
 | 时间 | 观察 |
 | --- | --- |
@@ -61,7 +67,6 @@ Linux amd64，3 核、7.8 GiB，rootless Docker 29.10.1，cgroup v2。单节点 
 | 23:55:31.261 | 该端取得新 202 |
 
 服务端隔离时拒绝所有帧，包括 `hi`。旧 SDK 的 `hello()` 失败会直接 `reconnect(true)`。普通网络断开才走首次 1–3 秒、以后 4/8/16/32 秒各 ±50% 的退避。后续旧版基线首轮也录到 3 个无话题的 502。修复后在启用排空时提前拒绝这类升级，让入口重选，浏览器仍运行原 SDK。完整探针的 5 轮接入删除，受影响网页分别发起 2 / 2 / 1 / 1 / 1 次重连。
-
 
 ## 三探针与同版本恢复
 
@@ -158,7 +163,6 @@ Linux amd64，3 核、7.8 GiB，rootless Docker 29.10.1，cgroup v2。单节点 
 
 </details>
 
-
 ## 连续替换、并发和文件
 
 [连续替换和热门群](evidence/k8s-recovery/sequence.jsonl)与[文件及停库](evidence/k8s-recovery/storage.jsonl)使用 `im-39f4d28` 完整探针，诊断关闭。每次检测都包括原页面在内的 3 个聊天端。下表每步测 1 个会话，未恢复 0，最终未知 0，明细按原编号去重。前三行复用同一个群，确认数为累计值。
@@ -189,6 +193,66 @@ Linux amd64，3 核、7.8 GiB，rootless Docker 29.10.1，cgroup v2。单节点 
 
 [最初的连续替换](evidence/k8s-recovery/pilot/extra.jsonl)第 3 步累计确认并落库 118 条。协议脚本重复请求同一页，MySQL 适配器默认单页最多 100 条。90 秒到期，仍记 1 个未恢复会话，3 个客户端计时不完整。改为每次按上一页最小序号向前读 80 条，并逐屏核对虚拟列表，复测第三步的两页累积为 80、141。[文件准备失败](evidence/k8s-recovery/pilot/transfer-start.jsonl)发生在故障命令发出前，异步分页还未初始化就读了计数，修复后重新开始这项实验。另有一次采集器遇到已结束容器没有内存字段，在故障前退出，保留在 `full.memory.jsonl` 第一行。
 
+## 复测与组合开关
+
+[一键复测](evidence/k8s-recovery/quick.jsonl)耗时 29.140 秒，含检查构建号和两端浏览器启动。接入替换 9,196 / 9,195 / 9,454，归属替换 6,871 / 6,871 / 7,142 毫秒。105 条确认、20 次拒绝、最终未知 0。两轮均恢复。
+
+最后在 [Redis 和 Kafka 同开](evidence/k8s-recovery/all.jsonl)时替换归属节点，使用 `im-39f4d28-fault`。群聊 6,840 / 6,843 / 7,140 毫秒，41 条确认，1 次拒绝，最终未知 0。另发 1 条私聊验证通知，发件箱、已发布、已规划各 1 行，内部测试接收器受理 1 次。三节点的 Redis 额度检查计数为 1 / 40 / 1。群聊不走该通知链路。没有连接真实通知服务。
+
+### 重放与审计
+
+使用[部署步骤](../deploy/README.md#kubernetes-同版本替换)建集群，保留完整 Git 历史。用 `npm ci --prefix tests` 安装测试依赖。每组先运行 `deploy/k8s/lab.sh deploy 模式`。按下表将案例和次数替入以下命令，各组单独运行，故障期间不要并行启动其它负载。每个文件用新的输出名，避免把几次重跑混在一起。
+
+```sh
+EVIDENCE=.run/k8s/result.jsonl python3 -B deploy/k8s/observe.py node tests/k8s-recovery.mjs delete-access,delete-owner 5
+```
+
+| 原始文件名 | 部署模式 | 案例 | 次数 |
+| --- | --- | --- | ---: |
+| base、control | base、control | delete-access,delete-owner | 各 5 |
+| full | normal | delete-access,delete-owner,kill-access,kill-owner | 5 |
+| absent | trace | absentterm-owner,absentkill-owner | 5 |
+| same | trace | sameterm-owner,samekill-owner | 5 |
+| new | trace | newterm-owner,newkill-owner | 5 |
+| sequence | normal | series,delete-hot-owner | 1 |
+| storage | normal | delete-files,cut,db | 1 |
+| quick | normal | `deploy/k8s/lab.sh quick` | 1 |
+| all | all | delete-owner | 1 |
+
+[每端计时](evidence/k8s-recovery/clients.csv)、[逐轮对账](evidence/k8s-recovery/sessions.csv)和[交接分段](evidence/k8s-recovery/ownership.csv)均保留原始文件和行号。在根目录运行 `python3 -B tests/k8s-audit.py` 可重新校验并导出。时间戳为 Unix 毫秒，`started` 是准备起点，`events` 首项是故障起点，`duration` 包含准备和清理。记录中 `sha` 为运行脚本所在提交，`build` 是程序版本。首次 20 轮后只为程序增加诊断开关。辅助记录在[原始目录](evidence/k8s-recovery/)和[试跑目录](evidence/k8s-recovery/pilot/)。
+
+## 峰值与重启
+
+[各组采样](evidence/k8s-recovery/)见同名 `.memory.jsonl`。每秒读取一次容器工作集、节点 cgroup 和进程 RSS。下表给出各组和补跑中的最大观测值，单位 MiB。同一组件多副本取最大单实例，不同进程的峰值不同时发生。
+
+| Pod | 工作集 | Pod | 工作集 |
+| --- | ---: | --- | ---: |
+| tinode-0 | 34.61 | kube-apiserver | 264.31 |
+| tinode-1 | 31.70 | kube-controller-manager | 71.16 |
+| tinode-2 | 29.59 | kube-scheduler | 29.77 |
+| db-0 | 273.09 | etcd | 69.53 |
+| gateway | 5.82 | CoreDNS | 14.42 |
+| redis | 3.55 | kindnet | 11.49 |
+| kafka | 314.13 | kube-proxy | 17.27 |
+| notify | 35.83 | local-path-provisioner | 10.01 |
+| receiver | 31.02 | | |
+
+- kind 节点工作集最高 1,708.27，含页缓存的 `memory.peak` 最高 2,353.34。Redis 和 Kafka 同开时主机可用内存最低 3,798。kubelet、containerd 单进程 RSS 峰值分别为 94.6、69.4。
+- Chromium 单进程最高 281.6，Node 最高 159.2。测试进程树同时采样的 RSS 和最高 1,034.5，包含共享页重复计数。最早 `full` 组按进程会话采集，漏掉另起会话的浏览器，其后改为跟踪父子进程。
+- 初始化 Job 在持续采样开始前就结束。[干净副本复测](evidence/k8s-recovery/pilot/cold.jsonl)从部署起约每 50 毫秒读取存活进程的高水位。init-db 所在容器 `memory.peak` 观测到 4.46，进程 `VmHWM` 11.46。容器计费范围和共享库驻留页不同，短作业可能漏掉最后一段。
+- 节点 cgroup 的 OOM 强杀累计 0。确认原 Pod 内的主动容器重启 20 次，0 号 5 次，2 号 15 次。强杀后随即换 UID 的另外 10 轮按 Pod 重建计。其他组件未观察到重启，数据库故障期间三副本也未重启。采样里的 `restarts` 是同名 Pod 单次生命期的最大重试序号，换 UID 后会归零。
+
+## 回退与回归
+
+按[带数据退回 Compose](../deploy/README.md#带数据退回-compose)演练。先确认没有待处理通知，停写后导出版本 119 的库和共享上传卷，校验后在空卷上恢复。通过入口核对构建号后才删除原集群。关闭两个开关可恢复默认退出，仍保留停机期间的归属校验。本次未改表。
+
+[回退记录](evidence/k8s-recovery/checks.txt)中，恢复前后都是 3,895 条消息、102 个话题、3,791 条去重记录、4 条上传记录、0 条待规划通知。全库包括初始样本和早期试跑。消息关键字段的 CRC32 求和相同，4 份文件的路径与逐文件 SHA-256 相同。该汇总用于检验备份传输，正式替换另有逐条对账。
+
+干净克隆 `674ccfa` 从已提交的产品代码构建。运行 `deploy/k8s/lab.sh run`，从拉取节点镜像到自动清理共 110.916 秒，使用已有构建缓存和浏览器。入口刚启动有一次 502，检查自动重试成功。[额外两次替换](evidence/k8s-recovery/pilot/recovery.jsonl)均恢复，88 条确认、1 次拒绝、0 次未知，没计入开头的 80 次。
+
+[Go 原命令](evidence/k8s-recovery/go.txt) `go -C chat test -race -tags mysql ./...` **未通过**。三套旧的非 MySQL 测试缺少 `backend.GetTestAdapter`，旧 MySQL 套件默认访问 3306 失败，`TestUidGeneratorInitConcurrent` 仍报告数据竞争。另用 6590 的一次性 MySQL 和 6598 的 Redis，为旧套件提供临时配置，跳过上述三个编译失败的包和该竞争用例。禁用缓存后，14 个有测试的包通过。
+
+[默认开关回归](evidence/k8s-recovery/checks.txt)使用独立 Compose 项目。单机协议 9 项、浏览器 6 项通过。三节点历史突发、分片、分区与停顿、强杀与重启通过。入口单测验证首选后端返回 503 时，读取和握手能换后端，整传、分片、合并、删除和长轮询写入都没有重放。未改网页或 SDK，没跑 Jest。
 
 ## 协议兼容预研
 

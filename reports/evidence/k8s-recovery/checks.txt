@@ -1,0 +1,78 @@
+2026-12-28 UTC, checkout 484a3ad for quick and backup, 674ccfa for restore and regression
+00:18:28.928 - 00:18:58.068  im-39f4d28  EVIDENCE=.run/data/quick.jsonl deploy/k8s/lab.sh quick (existing cluster)
+real	0m29.140s
+user	0m4.664s
+sys	0m1.965s
+00:20:17 - 00:20:24  deploy/k8s/lab.sh backup (all, im-39f4d28-fault, schema 119)
+00:21:06 - 00:21:19  scripts/lab.sh cluster build  im-674ccfa
+00:21:27 - 00:21:52  scripts/lab.sh cluster verify, restore, up (new volumes, local ports 6560-6563, same app code)
+00:20:37 / 00:21:52  queries below
+SELECT COUNT(*), COUNT(DISTINCT topic), COALESCE(SUM(CRC32(CONCAT_WS('/',id,topic,seqid,`from`,COALESCE(head,''),COALESCE(content,'')))),0) FROM messages;
+SELECT COUNT(*) FROM msgdedup;
+SELECT COUNT(*) FROM fileuploads;
+SELECT COUNT(*) FROM notify_outbox WHERE canceled=0 AND plannedat IS NULL;
+before
+3895	102	8286846001217
+3791
+4
+0
+after
+3895	102	8286846001217
+3791
+4
+0
+uploads.tar to uploads volume: 4 matching paths and SHA-256 digests
+im-674ccfa  MSG_RATE=0  local ports 6560-6563
+node tests/cluster_history_burst.mjs; node tests/m6-chunked.mjs; node tests/cluster_partition.mjs {none,stall}; node tests/cluster_failover.mjs {kill,restart} 2
+Mon Dec 28 00:22:33 UTC 2026
+burst passed
+Mon Dec 28 00:22:37 UTC 2026
+chunked passed
+Mon Dec 28 00:22:38 UTC 2026
+none passed
+Mon Dec 28 00:22:55 UTC 2026
+stall passed
+Mon Dec 28 00:23:15 UTC 2026
+kill passed
+Mon Dec 28 00:23:26 UTC 2026
+restart passed
+Mon Dec 28 00:23:32 UTC 2026
+deploy/k8s/lab.sh run  checkout 674ccfa  00:29:36.801 - 00:31:27.717
+curl: (22) The requested URL returned error: 502
+delete-access 1 ok 9804 117 [ 6948, 6948, 7162 ] 43
+delete-owner 1 ok 9321 2724 [ 7124, 7125, 7393 ] 45
+Deleted nodes: ["im-dev-recovery-control-plane"]
+im-674ccfa  MSG_RATE=0  local port 6570  node tests/m1-protocol.mjs  node tests/m1-browser.mjs
+Mon Dec 28 00:31:31 UTC 2026
+im-674ccfa
+
+Mon Dec 28 00:31:48 UTC 2026
+m1-protocol passed
+[PASS] P1_T02_lost_ack_concurrent_20
+[PASS] P2_T03_same_content_two_cmids
+[PASS] P3_T03_same_cmid_diff_content
+[PASS] P4_cmid_format_bounds
+[PASS] P5_T05_legacy_no_cmid
+[PASS] P6_lost_write_perm_retry
+[PASS] P7_hard_delete_late_retry
+[PASS] P8_p2p_canonical_dedup
+[PASS] P9_r2_missing_attachment_422
+Mon Dec 28 00:31:56 UTC 2026
+m1-browser passed
+[PASS] B1_T01_login_group_p2p
+[PASS] B2_T02_drop_ack_retry_single_bubble
+[PASS] B3_r2_202_noseq_unconfirmed
+[PASS] B4_refresh_recovery
+[PASS] B5_T05_logout_switch_account
+[PASS] B6_offline_external_network
+Mon Dec 28 00:32:29 UTC 2026
+Mon Dec 28 00:32:42 UTC 2026
+python3 -B tests/k8s-ingress.py
+POST /v0/file/u/ 503 ['127.0.0.1:6553']
+PUT /v0/file/chunked/test/0 503 ['127.0.0.1:6553']
+POST /v0/file/chunked/test/complete 503 ['127.0.0.1:6553']
+DELETE /v0/file/chunked/test 503 ['127.0.0.1:6553']
+POST /v0/channels/lp 503 ['127.0.0.1:6553']
+GET /v0/channels 200 ['127.0.0.1:6553', '127.0.0.1:6554']
+GET /build-id.txt 200 ['127.0.0.1:6553', '127.0.0.1:6555']
+Mon Dec 28 00:32:43 UTC 2026

@@ -1,0 +1,67 @@
+674ccfa  go1.26.10 linux/amd64  GOMAXPROCS=2  MySQL 8.4.13 (6590)
+2026-12-28T00:23:54Z - 00:25:19Z  go -C chat test -race -tags mysql ./...
+server/db/mongodb/tests/mongo_test.go:1256:16: undefined: backend.GetTestAdapter
+server/db/postgres/tests/postgres_test.go:1385:16: undefined: backend.GetTestAdapter
+server/db/rethinkdb/tests/rethink_test.go:1552:16: undefined: backend.GetTestAdapter
+ok  	github.com/tinode/chat/server	33.303s
+ok  	github.com/tinode/chat/server/db	1.012s
+ok  	github.com/tinode/chat/server/db/common	1.013s
+FAIL	github.com/tinode/chat/server/db/mongodb/tests [build failed]
+ok  	github.com/tinode/chat/server/db/mysql	78.074s
+2026/12/27 19:24:31 dial tcp [::1]:3306: connect: connection refused
+FAIL	github.com/tinode/chat/server/db/mysql/tests	0.016s
+FAIL	github.com/tinode/chat/server/db/postgres/tests [build failed]
+FAIL	github.com/tinode/chat/server/db/rethinkdb/tests [build failed]
+ok  	github.com/tinode/chat/server/drafty	(cached)
+ok  	github.com/tinode/chat/server/media	(cached)
+ok  	github.com/tinode/chat/server/media/fs	1.036s
+ok  	github.com/tinode/chat/server/notify	6.145s
+ok  	github.com/tinode/chat/server/push	1.012s
+ok  	github.com/tinode/chat/server/push/fcm	1.022s
+ok  	github.com/tinode/chat/server/ringhash	(cached)
+ok  	github.com/tinode/chat/server/store	1.009s
+WARNING: DATA RACE
+WARNING: DATA RACE
+--- FAIL: TestUidGeneratorInitConcurrent (0.00s)
+FAIL
+FAIL	github.com/tinode/chat/server/store/types	0.261s
+FAIL
+
+2026-12-28T00:25:37Z - 00:27:44Z  MySQL 8.4.13 (6590)  Redis 7.4.12 (6598)
+go -C chat test -p=1 -count=1 -race -tags mysql -exec legacy-config -skip ^TestUidGeneratorInitConcurrent$ <packages>
+packages = go -C chat list -tags mysql ./... excluding server/db/{mongodb,postgres,rethinkdb}/tests
+legacy-config switches only server/db/mysql/tests to a temporary directory containing test.conf for localhost ports above.
+ok  	github.com/tinode/chat/server	31.345s
+ok  	github.com/tinode/chat/server/db	1.014s
+ok  	github.com/tinode/chat/server/db/common	1.022s
+ok  	github.com/tinode/chat/server/db/mysql	72.225s
+ok  	github.com/tinode/chat/server/db/mysql/tests	2.464s
+ok  	github.com/tinode/chat/server/drafty	1.010s
+ok  	github.com/tinode/chat/server/media	1.015s
+ok  	github.com/tinode/chat/server/media/fs	1.040s
+ok  	github.com/tinode/chat/server/notify	4.377s
+ok  	github.com/tinode/chat/server/push	1.009s
+ok  	github.com/tinode/chat/server/push/fcm	1.037s
+ok  	github.com/tinode/chat/server/ringhash	1.008s
+ok  	github.com/tinode/chat/server/store	1.009s
+ok  	github.com/tinode/chat/server/store/types	1.264s
+
+Focused server tests before and after the fixes, 2026-12-27 UTC
+23:38:14 - 23:38:21  05d8853 server + TestShutdownNeverBecomesStandalone
+--- FAIL: TestShutdownNeverBecomesStandalone (0.00s)
+    shutdown_test.go:25: shutdown authorized a queued write
+    shutdown_test.go:28: shutdown authorized a broadcast
+    shutdown_test.go:25: shutdown authorized a queued write
+    shutdown_test.go:28: shutdown authorized a broadcast
+23:38:48 - 23:38:55  2ee037c change
+ok  	github.com/tinode/chat/server	1.175s
+23:42:16 - 23:42:17  4879614 + drain_test.go
+server/drain_test.go:10:60: unknown field drain in struct literal of type Session
+server/drain_test.go:10:67: undefined: newSessionDrain
+23:43:34 - 23:43:41  41c8ee1 change
+ok  	github.com/tinode/chat/server	1.137s
+23:56:18 - 23:56:26  41c8ee1 server + fenced upgrade check
+--- FAIL: TestDrainHTTPAdmission (0.00s)
+    lifecycle_test.go:89: upgrade=true status=204, want 503
+23:56:37 - 23:56:44  c8215a7 change
+ok  	github.com/tinode/chat/server	1.142s

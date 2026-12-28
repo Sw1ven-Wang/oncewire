@@ -76,5 +76,5 @@ for filename in sorted(data.glob("*.jsonl")):
 write("clients.csv",clients)
 write("sessions.csv",sessions)
 write("ownership.csv",steps)
-print(len(clients),"clients,",len(sessions),"conversations,",len(steps),"handoffs,",
-      sum(r["confirmed"] for r in sessions),"confirmed")
+print(len(clients), "client samples,", len(sessions), "session checks,", len(steps), "handoffs,",
+      sum(r["confirmed"] for r in sessions), "confirmation checks including repeated history")
