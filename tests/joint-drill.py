@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import select
+import signal
 import subprocess as sp
 import sys
 import tempfile
@@ -50,6 +51,11 @@ def pause():
 
 
 def client(scenario):
+    # observe.py sends TERM on a resource limit. Unwind subprocess.run so
+    # the driver stops and its closed pipe releases the guarded consumer.
+    def abort(*_):
+        raise SystemExit("observer stopped the drill")
+    signal.signal(signal.SIGTERM, abort)
     with tempfile.TemporaryDirectory(dir=lab.STATE) as tmp:
         probe = Path(tmp) / "offsets"
         sp.run(["go", "-C", "chat", "build", "-p", "2", "-o", probe, "../tests/joint-kafka.go"], check=True)

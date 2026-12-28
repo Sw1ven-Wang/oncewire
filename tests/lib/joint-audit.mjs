@@ -20,9 +20,13 @@ function admission(run,rows) {
     const delta=k=>end[k]-prev[k]+(old?old[k]:0);
     const rate=batch.filter(a=>a.code===429).length;
     const ok=batch.filter(a=>a.code===202).length;
-    const uncertain=batch.filter(a=>!a.code||a.code===502||a.code===503).length;
+    // In this drill 409 (not attached) and 502 (partitioned at dispatch)
+    // precede admission. The observed 503s come after enqueue. Fail if that
+    // attribution doesn't balance; don't silently count every non-429.
+    const afterGate=ok+batch.filter(a=>a.code===503).length;
+    const unanswered=batch.filter(a=>!a.code).length;
     equal(delta('rate'),rate,'429-count');
-    assert(delta('admit')>=ok && delta('admit')<=ok+uncertain,'admission-count');
+    assert(delta('admit')>=afterGate && delta('admit')<=afterGate+unanswered,'admission-count');
     equal(delta('admit'),delta('enqueued'),'enqueue-count');
     equal(delta('calls'),delta('admit')+rate,'redis-call-count');
     if(old) {
@@ -39,24 +43,29 @@ function admission(run,rows) {
   assert(admitted<=limit,'quota-bound');
   // Also bound every interval of known successful operations, including
   // successful retries. A request cannot debit before send or after its ack.
-  const successes=attempts.filter(a=>a.code===202);
-  for(const first of successes) {
+  const charged=attempts.filter(a=>a.code===202||a.code===503);
+  for(const first of charged) {
     let last=0,count=0;
-    for(const a of successes) if(a.at>=first.at) {
+    for(const a of charged) if(a.at>=first.at) {
       last=Math.max(last,a.end);
       assert(++count<=30+Math.floor((last-first.at+1)/100),'sliding-bound');
     }
   }
-  assert(successes.some(a=>a.replay&&a.dup),'missing-dedup-probe');
+  assert(rows.some(m=>m.attempts.some(a=>a.replay&&a.dup&&a.edge!==m.edge)),'missing-dedup-probe');
   const windows=[];
-  for(const a of attempts) {
-    if([202,429].includes(a.code) || a.at<=windows.at(-1)?.[1])continue;
-    const next=successes.find(s=>s.at>a.at && !s.dup);
-    assert(next,'unclosed-refusal-window');
-    windows.push([a.at,next.end]);
+  for(const to of ['Bob','Carol']) {
+    const stream=attemptsOf(rows.filter(m=>m.to===to));
+    let through=0;
+    for(const a of stream) {
+      if([202,429].includes(a.code) || a.at<=through)continue;
+      const next=stream.find(s=>s.at>a.at && s.code===202 && !s.dup);
+      assert(next,'unclosed-refusal-window');
+      through=next.end;
+      windows.push([a.at,through,to]);
+    }
   }
   return {counts,admitted,checked,limit,windows,denied:attempts.filter(a=>a.code>=400).length,
-    duplicateAcks:successes.filter(a=>a.dup).length,stopMs:Math.max(0,...windows.map(([a,b])=>b-a))};
+    duplicateAcks:charged.filter(a=>a.dup).length,stopMs:Math.max(0,...windows.map(([a,b])=>b-a))};
 }
 
 function broker(run,rows) {
@@ -75,6 +84,7 @@ function broker(run,rows) {
   if(run.held) {
     const held=run.heldKafka;
     equal(held.committed,run.kafkaStart.committed,'consumer-moved-during-pause');
+    assert(held.state==='Empty' && held.members===0,'worker-still-in-group');
     assert(held.end.some((v,i)=>v>held.committed[i]),'no-kafka-backlog');
     assert(!run.held.planned && run.held.published>0 && run.held.open===run.held.total,'not-paused');
     assert(run.worker[1].sameUnreadyWorker,'worker-replaced');
@@ -93,8 +103,9 @@ function message(r) {
   assert(acks.every((a,i)=>a.seq===r.seq && (i===0||a.dup)),'wrong-sequence');
   assert(positive(r.published) && positive(r.planned) && positive(r.created) && positive(r.task.finished),'unfinished');
   assert(r.kafka.length && r.kafka.every(k=>k.partition===r.shard && positive(k.at)),'missing-kafka');
-  assert(r.accepted.length<=1,'duplicate-acceptance');
   const raw=r.deliveries.filter(x=>x.result==='accepted');
+  // The idempotent receipt index must not hide two actual positive replies.
+  assert(r.accepted.length<=1 && raw.length<=1,'duplicate-acceptance');
   equal(r.accepted,raw.length?[raw[0].at]:[],'receipt-log');
   assert(r.deliveries.every(x=>positive(x.at)&&typeof x.silent==='boolean'),'delivery-detail');
   if(r.task.state==='accepted') {
@@ -135,6 +146,7 @@ export function audit(run,rows) {
   equal(dom,{shown:bob.length,missing:0,bad:0,duplicates:0,outOfOrder:false},'dom');
   equal(browser.frames,sum(bob,m=>m.frames.length),'extra-browser-frame');
   assert(bob.every((m,i)=>m.paint.order===i+1),'render-order');
+  assert(bob.every((m,i)=>m.frames.length===1 && (!i||m.frames[0]>=bob[i-1].frames[0])),'frame-order-or-repeat');
   const offline=bob.filter(m=>m.deliveries.some(d=>!d.silent));
   const replacing=['replace','joint'].includes(run.scenario);
   const pausing=['pause','joint'].includes(run.scenario);
@@ -149,7 +161,9 @@ export function audit(run,rows) {
     assert(start.target===target && start.mode==='delete' && done.uidChanged && done.drainSeen && done.signalSeen,'graceful');
     assert(browser.routes[0]===run.target && browser.routes.length>=2 && browser.closes.length>=1,'browser-reconnect');
     assert(start.at<run.senderClosed && run.senderClosed<run.senderRejoined && run.caughtUp.through>0,'sender-reconnect');
-    assert(offline.every(m=>!m.online && m.written>=start.at && m.written<=run.caughtUp.at),'unexpected-bob-alert');
+    const resub=browser.subscriptions.find(([t,k])=>t>=browser.closes[0] && k<300);
+    assert(resub && resub[0]<=run.caughtUp.at,'missing-browser-subscription');
+    assert(offline.every(m=>!m.online && m.written>=browser.closes[0] && m.written<=resub[0]),'unexpected-bob-alert');
     if(pausing)assert(run.worker[0].at<start.at && run.worker[1].at>=run.caughtUp.at && run.worker[1].at>done.at,'fault-order');
   } else {
     assert(!run.changed.length && !browser.closes.length && !offline.length && !rate.stopMs,'interrupted-control');
@@ -160,7 +174,8 @@ export function audit(run,rows) {
   return {rows:n,bob:bob.length,carol:carol.length,unknown:0,...rate,
     ackP95:quantile(delays,.95),ackMax:Math.max(...delays),
     gapMs:maxGap(bob.map(m=>m.frames[0]).sort((a,b)=>a-b)),notifyMs:Math.max(...receipts),
-    bobAlerts:offline.length,bobSilent:bob.filter(m=>m.accepted.length).length-offline.length,
+    bobAlerts:offline.length,bobDetached:bob.filter(m=>!m.online).length,
+    bobSilent:bob.filter(m=>m.accepted.length).length-offline.length,
     frameReplays:browser.frames-bob.length,kafkaRepeats,
     repeatDeliveries:rows.filter(m=>m.deliveries.length>1).map(m=>[m.id,m.deliveries.length]),
     peak:Math.max(...run.samples.map(s=>s.open),run.held?.open||0),

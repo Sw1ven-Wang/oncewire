@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {audit} from './lib/joint-audit.mjs';
 
-for (const path of process.argv.slice(2)) {
+const paths=process.argv.slice(2).filter(p=>!p.endsWith('.memory.jsonl'));
+assert(paths.length,'specify a joint drill JSONL file');
+for (const path of paths) {
   const [run,...rows] = readFileSync(path,'utf8').trim().split('\n').map(JSON.parse);
   const summary = audit(run,rows);
   assert.throws(() => audit(run,rows.slice(1)), /missing-row/);
@@ -11,5 +13,8 @@ for (const path of process.argv.slice(2)) {
   const target = copy.find(x => x.to === 'Carol');
   target.accepted.push(target.accepted[0]);
   assert.throws(() => audit(run,copy), /duplicate-acceptance/);
-  console.log(JSON.stringify({scenario:run.scenario,started:run.started,...summary,negativeChecks:2}));
+  target.accepted.pop();
+  target.deliveries.push(target.deliveries.find(d=>d.result==='accepted'));
+  assert.throws(() => audit(run,copy), /duplicate-acceptance/);
+  console.log(JSON.stringify({scenario:run.scenario,started:run.started,...summary,negativeChecks:3}));
 }

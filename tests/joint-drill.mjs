@@ -33,7 +33,7 @@ async function attempt(item,edge,replay) {
   const c=f.connections[edge];
   if(c.reattach?.has(item.to)) {
     const sub=await c.req('sub',{topic:f.users[item.to].uid},1200).catch(()=>null);
-    run.rejoins.push({at:now(),edge,to:item.to,code:sub?.code||0});
+    run.rejoins.push({at:now(),id:item.id,edge,to:item.to,code:sub?.code||0});
     if(!sub || sub.code>=400) {
       queue.push({item,replay});
       return;
@@ -67,7 +67,7 @@ function schedule(item,edge,replay=false) {
 
 function issue(burst=false) {
   const i=serial++;
-  const item={id:cmid(),text:cmid(),to:i%2?'Bob':'Carol',attempts:[],burst};
+  const item={id:cmid(),text:cmid(),queued:now(),to:i%2?'Bob':'Carol',attempts:[],burst};
   ledger.set(item.id,item);
   const slot=active.length===3? i%3 : (Math.floor(i/2)+i)%2;
   schedule(item,active[slot]);
@@ -234,12 +234,17 @@ async function main() {
   run.changed=Object.keys(initial).filter(k=>initial[k]!==final[k]);
   const {records:events,...status}=await kafka(run.kafkaStart.end);
   run.kafkaEnd=status;
-  const requests=(await records()).slice(prior.length);
+  const raw=await records();
+  check(JSON.stringify(raw.slice(0,prior.length))===JSON.stringify(prior),'receiver-reset');
+  const requests=raw.slice(prior.length);
   run.receiverRequests=requests.length;
   run.after=totals(run.before.last);
   const rows=database(run.before.last,f.users,ledger);
   run.cleanEnd=await backlog(0);
   check(JSON.stringify(totals(run.before.last))===JSON.stringify(run.after),'late-rows');
+  const late=await kafka();
+  check(stable(late) && late.end.every((v,i)=>v===status.end[i]) &&
+    (await records()).length===raw.length,'late-notification');
   save(reconcile(rows,events,requests));
 }
 
