@@ -32,9 +32,16 @@ def sample(s, root, client):
         peak(s["processKiB"], name, int(rss))
     # RSS includes shared pages. Sum of clients is deliberately conservative.
     total = 0
-    for line in run("ps","-e","-o","sid=,comm=,rss=").splitlines():
-        sid, rest = line.strip().split(maxsplit=1)
-        if int(sid) == client:
+    # Chromium creates a separate session. Follow parent PIDs across it.
+    rows = [line.split(maxsplit=2) for line in run("ps","-e","-o","pid=,ppid=,comm=,rss=").splitlines()]
+    family = {str(client)}
+    while True:
+        old = len(family)
+        family.update(pid for pid, parent, _ in rows if parent in family)
+        if len(family) == old:
+            break
+    for pid, _, rest in rows:
+        if pid in family:
             cmd, rss = rest.rsplit(maxsplit=1)
             total += int(rss)
             peak(s["clientKiB"],cmd,int(rss))
