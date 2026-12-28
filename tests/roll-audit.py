@@ -62,6 +62,16 @@ for r in sorted(map(json.loads,path.read_text().splitlines()),key=lambda r:r["st
         action="跨窗口"
         samples=[e for e in r["events"] if e.get("event")=="partial"]
         assert len(samples)==22 and max(e["claims"] for e in samples)<=1
+        for e in samples:
+            assert e["wires"]==[1,0,1,2,0,2]
+            assert e["claims"]==sum(w and o==f"tinode-{i}" for i,(w,o) in
+                                     enumerate(zip(e["writable"],e["owners"],strict=True)))
+        last_sample=samples[-1]
+        if "outcome" in last_sample:
+            result=[e["outcome"] for e in r["events"] if e["event"]=="partial-result"]
+            assert result==[last_sample["outcome"]] and any(e["event"]=="regrouped" for e in r["events"])
+            assert all(n["Members"]==3 and n["Writable"] and n["Release"]["Floor"]==1 for n in r["nodes"])
+            action+=" "+result[0]
     assert all(b is not None for a,b in r["refusedWindows"])
     assert sum(b-a for a,b in r["refusedWindows"])==r["unwritableMs"]
     fields=(label,action,r["ms"],newly,r["rejected"],len(r["unanswered"]),r["unwritableMs"],r["maxGap"],sql["unknown"],r["unrecovered"])
