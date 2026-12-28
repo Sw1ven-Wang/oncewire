@@ -1472,6 +1472,9 @@ func (t *Topic) finishMessage(msg *ClientComMessage, asUid types.Uid, noEcho boo
 	}
 
 	msg.Origin.trace("saved")
+	if recoveryTrace {
+		logs.Info.Println("recovery: saved", outgoing.SeqId)
+	}
 	t.lastID = max(t.lastID, outgoing.SeqId)
 	t.touched = msg.Timestamp
 

@@ -9,7 +9,30 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/tinode/chat/server/logs"
 )
+
+// The isolated lab follows a single conversation. Do not record identities,
+// credentials or message content, even with the diagnostic switch enabled.
+var recoveryTrace = os.Getenv("ONCEWIRE_RECOVERY_TRACE") == "1"
+
+func traceOwnership(ctx context.Context, c *Cluster) {
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	var writable bool
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			next := !c.isPartitioned() && c.leaseHeld()
+			if next != writable {
+				logs.Info.Println("recovery: writable", next)
+				writable = next
+			}
+		}
+	}
+}
 
 // Probes and connection draining can be enabled independently. The main
 // listener starts after the internal metrics listener and the RPC server.
@@ -33,6 +56,9 @@ func (l *nodeLifecycle) start(c *Cluster, adapter any, metricsAddr string) (func
 		return nil, errors.New("internal probes require a metrics listener, MySQL and cluster failover")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if recoveryTrace {
+		go traceOwnership(ctx, c)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

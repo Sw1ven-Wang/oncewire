@@ -190,7 +190,7 @@ def stop():
 
 
 def deploy(mode):
-    if mode not in ("normal", "base", "off", "control", "all"):
+    if mode not in ("normal", "base", "off", "control", "all", "trace"):
         raise SystemExit("unknown profile")
     room()
     image, stamp = build(mode)
@@ -205,7 +205,9 @@ def deploy(mode):
         apply("init", image)
     kube("wait", "--for=condition=complete", "job/init-db", "--timeout=100s")
     switches = {"ONCEWIRE_DRAIN": "0" if mode in ("off", "base") else "1",
-                "ONCEWIRE_PROBES": "1" if mode in ("normal", "all") else "0"}
+                "ONCEWIRE_PROBES": "1" if mode in ("normal", "all", "trace") else "0"}
+    if mode == "trace":
+        switches["ONCEWIRE_RECOVERY_TRACE"] = "1"
     optional = ["pod/notify", "pod/receiver", "pod/redis", "pod/kafka"]
     if mode == "all":
         if room() < 3000:
@@ -293,7 +295,7 @@ def quick():
 
 def main(args):
     if not args:
-        raise SystemExit("use run | create | deploy [normal|base|control|off|all] | check | quick | backup | clean")
+        raise SystemExit("use run | create | deploy [normal|base|control|off|all|trace] | check | quick | backup | clean")
     if args == ["run"]:
         if OWNER.exists() or IMAGES.exists():
             raise SystemExit("run requires a fresh lab")

@@ -457,6 +457,9 @@ func (n *ClusterNode) disconnect(endpoint *rpc.Client) {
 	}
 	reconnect := !n.reconnecting && n.owner != nil
 	n.lock.Unlock()
+	if recoveryTrace {
+		logs.Info.Println("recovery: lost", n.name)
+	}
 	statsInc("LiveClusterNodes", -1)
 	endpoint.Close()
 	if reconnect {
@@ -1536,6 +1539,9 @@ func (c *Cluster) rehash(nodes []string) []string {
 		// Before the new map is visible to peers.
 		now := time.Now()
 		c.lease.adopted.Store(&now)
+		if recoveryTrace {
+			logs.Info.Println("recovery: ring", len(ringKeys))
+		}
 	}
 	c.ring.Store(ring)
 
