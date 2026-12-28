@@ -16,10 +16,13 @@ print("""# 浏览器逐步对账
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |""")
 last={}
 for r in sorted(map(json.loads,path.read_text().splitlines()),key=lambda r:r["started"]):
-    if not r.get("ok"):
-        continue
     key=(r["scenario"],r["round"])
     label=cases[key[0]]+" "+key[1]
+    if not r.get("ok"):
+        fields=(label,"中止",r["ms"],"未核定",r["rejected"],len(r["unanswered"]),r["unwritableMs"],
+                r["maxGap"],"未核定",r["unrecovered"])
+        print("| "+" | ".join(map(str,fields))+" |")
+        continue
     sql=r["sql"]
     n=sql["accepted"]
     assert n==sql["rows"]==r["historical"] and not any(
@@ -49,6 +52,12 @@ for r in sorted(map(json.loads,path.read_text().splitlines()),key=lambda r:r["st
             assert f[-1]["event"]=="done" and (f[-1]["uidChanged"] if op=="delete" else f[-1]["exit"]==137)
         for j in range(10):
             assert r["owners"][j]==["tinode-"+str((j%2)*2)]*3
+    if r["scenario"]=="combined":
+        opt=r["optional"]
+        assert opt["outbox"]==[1,1,1] and opt["deliveries"]==opt["acceptedTasks"]==1
+        quota=opt["quota"]
+        assert quota["edges"]==[0,1,2] and quota["rows"]==quota["ok"]<=30+quota["elapsed"]//100
+        assert quota["ok"]+quota["reject"]==90 and quota["reject"]>0
     if r["scenario"]=="partial":
         action="跨窗口"
         samples=[e for e in r["events"] if e.get("event")=="partial"]
