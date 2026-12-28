@@ -91,10 +91,25 @@ def partial_graph(topic):
     spec=[("im-"+roll.NEXT,1)]*3
     need(schema()==120 and roll.healthy(inventory(),spec),"expected all protocol 2 at floor 1")
 
-    def change(i,target,wait=True):
+    def change(i,target,wait=True,regroup=False):
         before=inventory()
         spec[i]=target
         roll.replace(i,before[i],target)
+        if regroup:
+            # The old minority may still be fenced until the compatible
+            # replacement is running. Keep the original identities for observe.
+            deadline=time.monotonic()+roll.WAIT
+            while time.monotonic()<deadline:
+                lab.room()
+                rows=inventory()
+                need(all(r["cid"]==before[j]["cid"] and r["uid"]==before[j]["uid"]
+                         for j,r in enumerate(rows) if j!=i),"peer changed during regroup")
+                if rows[i]["uid"]!=before[i]["uid"] and all(map(live,rows)) and roll.healthy(rows,spec):
+                    emit("regrouped",slot=i)
+                    break
+                time.sleep(.4)
+            else:
+                raise roll.Stop("regroup timeout")
         if wait:
             roll.observe(i,before,spec)
 
@@ -117,12 +132,20 @@ def partial_graph(topic):
         writable=[v["Writable"] for v in views]
         owners=[v["Owner"] for v in views]
         claims=sum(w and o==s for w,o,s in zip(writable,owners,SLOTS))
+        rings=[v["Ring"] for v in views]
+        members=[v["Members"] for v in views]
+        outcome="three" if members==[3]*3 and len(set(rings))==1 else "transition"
+        for i in (0,2):
+            if not writable[i] and rings[i]!=rings[1]==rings[2-i] and members[1]==members[2-i]==2:
+                outcome=f"excluded-{i}"
         emit("partial",wires=wires,owners=owners,writable=writable,
-             rings=[v["Ring"] for v in views],claims=claims)
+             rings=rings,members=members,claims=claims,outcome=outcome)
         need(claims<=1,"overlapping owners")
         seen+=1
         time.sleep(.25)
-    change(2,("im-"+roll.NEXT,1))
+    if seen:
+        emit("partial-result",outcome=outcome,samples=seen)
+    change(2,("im-"+roll.NEXT,1),regroup=True)
     change(0,("im-"+roll.NEXT,1))
     need(seen==22,"partial graph did not form")
 
