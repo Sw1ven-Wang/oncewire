@@ -365,7 +365,7 @@ EVIDENCE=.run/k8s/result.jsonl python3 -B deploy/k8s/observe.py node tests/k8s-r
 
 [本轮回归记录](evidence/k8s-recovery/recheck/checks.txt)包括修改前失败的两个测试。使用一次性 MySQL 和 Redis，`go -C chat test -p=1 -count=1 -race -tags mysql ./server` 通过，相关测试再跑 5 次也通过。默认 Compose 强杀和快速重启各确认 24 条，按编号、历史核对一致。最后同时停三个聊天节点，退出码均为 0。以下整库备份、全量 Go 和网页回归保留首批结果，本轮没有重跑。
 
-按[带数据退回 Compose](../deploy/README.md#带数据退回-compose)演练。先确认没有待处理通知，停写后导出版本 119 的库和共享上传卷，校验后在空卷上恢复。通过入口核对构建号后才删除原集群。关闭两个开关可恢复默认退出，仍保留停机期间的归属校验。本次未改表。
+按[带数据退回 Compose](../deploy/README.md#带数据退回-compose)演练。先确认没有待处理通知，停写后导出当时的 119 库和共享上传卷（[现用 120](rolling.md#数据库与恢复)），校验后在空卷上恢复。通过入口核对构建号后才删除原集群。关闭两个开关可恢复默认退出，仍保留停机期间的归属校验。本次未改表。
 
 [回退记录](evidence/k8s-recovery/checks.txt)中，恢复前后都是 3,895 条消息、102 个话题、3,791 条去重记录、4 条上传记录、0 条待规划通知。全库包括初始样本和早期试跑。消息关键字段的 CRC32 求和相同，4 份文件的路径与逐文件 SHA-256 相同。该汇总用于检验备份传输，正式替换另有逐条对账。
 

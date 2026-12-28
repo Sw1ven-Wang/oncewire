@@ -1,0 +1,52 @@
+2026-12-28，UTC。时间戳、时长、原始计数见各 JSONL。所有 kind 实验均在单主机运行。
+
+滚动脚本与迁移测试
+06dc9f5 的 partial 测试使用旧表未就绪的 0 号状态重现原收尾报错，修正后按 0、2、2、0 恢复。
+f7fb334 以退出码 1 的子进程分别输出固定的 roll.Stop、含会话名的 CalledProcessError 和 ValueError。
+改前未保留原因，改后只保留固定诊断或异常类别和代码位置，检查会话名与路径未泄露。
+真实浏览器执行 python3 -B deploy/k8s/observe.py node tests/k8s-roll.mjs partial 2（06dc9f5）和 partial 3（f7fb334）。
+两种结局和逐次峰值见 ../rolling/partial.jsonl 与 ../rolling/partial.memory.jsonl。
+受限克隆先前初始化退出码 1，镜像内单独打开配置报权限不足。
+23f7cd3 全新克隆 umask 077，03:09:42–03:10:41 执行 python3 -B tests/roll-local.py。
+3 个配置由 600 改为 644，7 种组合通过，另测失败输出和退出码保留。见 ../rolling/umask.jsonl。
+93441d2 运行 python3 -B tests/roll-control.py。测试提交单独改变版本号的旧行为已复现。
+修改后只有 *_test.go 不推进版本，普通 Go 和 testdata 修改均推进。next 与 all 均取 7a51e37。
+
+使用一次性 MySQL 8.4，127.0.0.1:6590。Go 1.26.10。
+go -C chat test -count=1 -race -tags mysql -overlay=临时映射 -run '^TestRolloutMigration$' ./server/db/mysql
+临时映射只将 rollout.go 中 if shape != ... 改为 if false，保留结构查询。
+03:11:02 旧样本漏检，测试仍通过，3.134 秒。
+03:12:02 列完整、step 为 INT UNSIGNED NOT NULL 的新样本按预期失败，1.734 秒。
+    rollout_test.go:38: failed to validate previously created table
+03:12:05 去掉覆盖后通过，2.740 秒，错误结构未将版本推进到 120。测试提交 3faddd3。
+03:12:09 go -C chat test -count=1 -race -tags mysql ./server/db/mysql 通过，83.135 秒。
+
+私聊对照和联合
+服务端 im-7a51e37-fault，三个节点同版本，MySQL 8.4 库版本 120。
+部署使用 deploy/k8s/lab.sh create 和 deploy/k8s/lab.sh deploy all，部署阶段通过 deploy/k8s/observe.py 采样。
+脚本 7363766 执行 python3 -B tests/joint-drill.py all，03:20:16.378–03:22:23.738。
+文件 1–6 按实际运行顺序保存，首行为单轮等价命令，summary.txt 用最新核对程序离线生成。
+03:22:59.417 python3 -B deploy/k8s/observe.py node tests/k8s-recovery.mjs delete-access,delete-owner 1
+21.394 秒，两轮分别核对 31、44 条，未知、重复、缺失和不一致均为零。见 checks/joint-regression.jsonl。
+03:23:33.914 确认无未结事件，再用 deploy/k8s/lab.sh deploy normal 切回基础模式，16.835 秒。
+三节点 im-7a51e37，tinode_rate_redis 和 tinode_notify_enabled 均为 0，四个可选 Pod 均已移除。
+
+全新克隆复跑
+8c5173f，03:28:14–03:28:38，python3 -B tests/joint-drill.py，退出码 1。
+    AssertionError [ERR_ASSERTION]: frame-order-or-repeat
+保留 7-fresh.jsonl 和对应的失败运行内存记录。124 个编号均确认，Bob 第 38–45 条写在断线期间。
+03:28:31.963 重订阅成功，31.982 收到 42–45，31.983 收到 38–41，31.988 页面按序显示 38–45。
+MySQL MessageGetAll 以 seqid DESC 查历史，Topic.replyGetData 按返回顺序发送，网页缓存按序号升序排列。
+5fdc515 分开核对实时帧和补拉批次，要求每条只收一帧且页面逐条升序。早期记录只有毫秒时间，
+复核时仅将断线至重订阅期间写入的消息单列，无法还原同一毫秒内的帧次序。
+5fdc515，从另一份全新克隆重新建集群并部署 all，执行 python3 -B tests/joint-drill.py，退出码 0。
+03:31:48.846–03:32:13.837，24.991 秒，包括自动安装测试依赖、构建只读探针、联合一次、对账和反例，见 8-fresh.jsonl。
+同一克隆再执行两次同一命令，只指定新的 EVIDENCE_DIR，退出码均为 0。
+03:32:22.377–03:32:45.551，23.174 秒，9-repeat.jsonl 中历史回复序号为 42、41、40、39、38。
+03:32:45.551–03:33:09.386，23.835 秒，10-repeat.jsonl 中历史回复序号为 39、38。
+两轮核实了历史回复顺序、实时帧顺序和页面顺序，按编号均只收到一帧、各显示一次。
+程序每次先核对完整记录，再分别删除一行、增加一次受理、重复原始成功记录、打乱页面顺序。
+node tests/joint-audit.mjs reports/evidence/joint/*.jsonl 离线复核全部十轮，四类反例每轮均被拒绝。
+内存文件记录部署、各轮、两次相关删 Pod 回归和回退，合计 467 个样本。每项记录独立，命令间隔和创建空集群未连续采样。
+03:33:50 完成复核，重跑 tests/k8s-ingress.py、tests/k8s-layout.py、tests/roll-control.py 和 tests/roll-audit.py 通过。
+滚动原表复算无差异，partial 的两种结局均恢复。node scripts/docs-refs.mjs --check 核对 65 个代码链接，0 处失效。

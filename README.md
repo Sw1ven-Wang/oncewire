@@ -67,6 +67,7 @@ scripts/lab.sh mod up      # Windows：双击 启动.cmd
 | [`docs/learn/`](docs/learn/README.md) | 零基础学习路线，从 [先跑一遍](docs/learn/01-demo.md) 和 [第一课](docs/learn/lessons/1-browser.md) 开始 |
 | [`reports/acceptance.md`](reports/acceptance.md) | T01–T14 验收结果、证据和重跑命令 |
 | [`reports/performance.md`](reports/performance.md) | 压测环境、改前改后数据、瓶颈 |
+| [私聊联合演练](reports/joint-drill.md) | 同一账号从三个入口发信，按业务编号核对共享限流、节点替换、浏览器补齐和离线通知 |
 | [`docs/changes.md`](docs/changes.md) | 上游已有什么、本项目改了什么、保留了哪些限制 |
 | [`deploy/README.md`](deploy/README.md) | 集群升级、限流参数、监控面板、追踪 |
 | `chat/`、`webapp/` | 服务端与网页端的完整源码。通信库的改动在 `webapp/vendor/tinode-js/` |

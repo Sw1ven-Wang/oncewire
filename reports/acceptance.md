@@ -4,7 +4,7 @@
 
 构建：`im-ad43a1e`，数据卷为空，全套重跑。例外：T13 的慢速上行在 `im-049a746` 上测得。环境：Linux x86_64，3 核、7.8 GB 内存，Docker 29，MySQL 8.4，Go 1.26.10，Node 24，Playwright Chromium。日期 2026-12-27。
 
-之后只改了产品名称、图标和文档，另跑了网页单元测试（496/496）、M3（10/10）、浏览器 M1（6/6）以及全新克隆中的 T01、T14，全部通过。
+同批验收随后只改了产品名称、图标和文档，另跑了网页单元测试（496/496）、M3（10/10）、浏览器 M1（6/6）以及全新克隆中的 T01、T14，全部通过。
 
 > **更正**：之前各版报告有几处写得过满，现已重测或改写：
 > - T14 曾写“再重新构建”通过，实际没有执行这一步。现在从全新克隆完整跑过。
@@ -32,7 +32,7 @@
 | T11 停止会话所在节点 | 通过 | 已确认消息不丢、不重。单次发送最慢：重启节点时 1.4 秒，强杀时 3.0 秒；断开两个节点间的链路 8 秒时，受影响的会话最长 9.3 秒发不出消息，断得更久就中断更久 | `node tests/cluster_failover.mjs restart`、`kill`；`node tests/cluster_pair_cut.mjs 8 1 2` | [停止节点](evidence/final/t11-failover.txt)、[断开链路](evidence/final/cluster-link-cut.txt)、[集群 24 步](evidence/final/cluster-accept.txt) |
 | T12 热门群与多群、单账号超限 | 通过 | 一次发 80 条，接受 30、拒绝 50；其他账号全部成功，P95 单机 9.2、集群 15.5 毫秒 | `node tests/m5-limits.mjs [cluster]`、`node tests/m5-recovery.mjs` | [单机](evidence/final/t12-single.txt)、[集群](evidence/final/t12-cluster.txt)、[恢复](evidence/final/t12-recovery.txt)、[性能报告](performance.md) |
 | T13 断点续传 | 通过 | 浏览器单机、集群各 20/20；只补缺少的 3 片，内容一致，只有一条附件消息；64 MiB 跨节点上传一致；上行 100 KB/s 用 276 秒、50 KB/s 用 399 秒传完，30 KB/s 传不完（下限约 45 KB/s） | `node tests/m6-upload.mjs`、`node tests/m6-chunked.mjs`（集群加 `NODES=地址,地址,地址`）、`RATE=100 node tests/m6-slow-link.mjs` | 浏览器 [单机](evidence/final/t13-browser.txt)、[集群](evidence/final/t13-browser-cluster.txt)、[协议](evidence/final/t13-protocol.txt)、[慢速上行](evidence/final/t13-slow-link.txt) |
-| T14 升级与回退 | 通过 | 全新克隆中执行：116→118，回退到原版，删除数据卷后用备份还原，再从源码重新构建并升级。每一步核对 41 条群消息、私聊和附件，全部一致 | `tests/m6-upgrade.sh` | [演练](evidence/final/t14-clean-clone.txt)、[备份与恢复](evidence/final/backup.txt) |
+| T14 升级与回退 | 通过 | 当时用全新克隆从 116 升到 118（[现行脚本升到 120](rolling.md#复现顺序与其它回归)），回退到原版，删除数据卷后用备份还原，再从源码重新构建并升级。每一步核对 41 条群消息、私聊和附件，全部一致 | `tests/m6-upgrade.sh` | [演练](evidence/final/t14-clean-clone.txt)、[备份与恢复](evidence/final/backup.txt) |
 
 ## 说明
 
