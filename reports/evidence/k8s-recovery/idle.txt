@@ -1,0 +1,56 @@
+2026-12-27T23:31:25Z
+1207128064
+1209552896
+anon 484495360
+inactive_file 506114048
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0
+kube-apiserver 284892
+kube-controller 114500
+kubelet 86684
+containerd 63116
+kube-scheduler 59340
+coredns 58376
+coredns 57800
+etcd 51648
+kube-proxy 45896
+local-path-prov 38152
+kindnetd 33856
+systemd 16700
+containerd-shim 11444
+containerd-shim 11372
+containerd-shim 11184
+containerd-shim 11048
+containerd-shim 10984
+systemd-journal 10972
+containerd-shim 10956
+containerd-shim 10880
+containerd-shim 10832
+containerd-shim 10792
+systemd-udevd 9532
+pause 4
+pause 4
+pause 4
+pause 4
+pause 4
+pause 4
+pause 4
+pause 4
+pause 4
+true map[6443/tcp:[{127.0.0.1 6550}] 30551/tcp:[{127.0.0.1 6551}]]
+IMAGE                                                                                  ID             DISK USAGE   CONTENT SIZE   EXTRA
+kindest/node@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5   a1ed56cfb0e7       1.34GB          388MB   U
+27774418944
+kube-system 1/1 Running 0
+kube-system 1/1 Running 0
+kube-system 1/1 Running 0
+kube-system 1/1 Running 0
+kube-system 1/1 Running 0
+kube-system 1/1 Running 0
+kube-system 1/1 Running 0
+kube-system 1/1 Running 0
+local-path-storage 1/1 Running 0

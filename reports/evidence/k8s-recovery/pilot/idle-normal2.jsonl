@@ -1,0 +1,17 @@
+{"event":"start","at":1798415532235,"mode":"delete","target":"tinode-2","oldIP":"10.244.0.13"}
+{"event":"sent","at":1798415532306}
+{"event":"Signal received","at":1798415532307}
+{"event":"drain: access","at":1798415532307}
+{"event":"sample","at":1798415532359,"ready":"110","ip":"10.244.0.13","restarts":0}
+{"event":"sample","at":1798415533081,"ready":"110","ip":"10.244.0.13","restarts":0}
+{"event":"sample","at":1798415533812,"ready":"110","ip":"10.244.0.13","restarts":0}
+{"event":"drain: master","at":1798415534308}
+{"event":"Cluster shut down","at":1798415534308}
+{"event":"processGone","at":1798415534326}
+{"event":"sample","at":1798415534523,"ready":"110","ip":"10.244.0.13","restarts":0}
+{"event":"sample","at":1798415535229,"ready":"110","ip":null,"restarts":0}
+{"event":"sample","at":1798415535949,"ready":"110","ip":"10.244.0.14","restarts":0}
+{"event":"sample","at":1798415536763,"ready":"111","ip":"10.244.0.14","restarts":0}
+{"event":"sample","at":1798415537455,"ready":"111","ip":"10.244.0.14","restarts":0}
+{"event":"sample","at":1798415538154,"ready":"111","ip":"10.244.0.14","restarts":0}
+{"event":"done","at":1798415538154,"newIP":"10.244.0.14","uidChanged":true,"exit":null,"peerConnectMs":{"tinode-0":3125,"tinode-1":3162}}
