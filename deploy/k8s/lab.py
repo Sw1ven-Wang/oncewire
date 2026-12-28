@@ -240,8 +240,70 @@ def check():
     print(kube("get", "pods", "-o", "wide"))
 
 
+def backup():
+    # Quiesce writers before exporting either half. Leave the lab stopped.
+    mode, stamp = (STATE / "profile").read_text().split()
+    stop()
+    if mode == "all":
+        kube("delete", "pod/notify", "--ignore-not-found")
+    out = STATE / ("snapshot-" + str(time.time_ns()))
+    out.mkdir()
+    pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "export"},
+           "spec": {"restartPolicy": "Never", "containers": [{
+               "name": "export", "image": "im-dev:recovery-" + stamp[3:],
+               "imagePullPolicy": "Never", "command": ["sleep", "600"],
+               "volumeMounts": [{"name": "uploads", "mountPath": "/data/uploads", "readOnly": True}]}],
+               "volumes": [{"name": "uploads", "persistentVolumeClaim": {"claimName": "uploads"}}]}}
+    kube("create", "-f", "-", data=json.dumps(pod))
+    try:
+        kube("wait", "--for=condition=ready", "pod/export", "--timeout=60s")
+        db = ["exec", "db-0", "--", "sh", "-ec"]
+        auth = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" '
+        version = kube(*db, auth + "mysql -N -B tinode -e 'SELECT value FROM kvmeta WHERE \x60key\x60=\"version\"'")
+        if version != "119":
+            raise SystemExit("unexpected schema")
+        (out / "version").write_text(version + "\n")
+        for file, command in (("tinode.sql", [*db, auth + "mysqldump --single-transaction --databases tinode"]),
+                              ("uploads.tar", ["exec","export","--","tar","-cf","-","-C","/data/uploads","."])):
+            with (out/file).open("wb") as f:
+                sp.run([KUBE,"--cache-dir",STATE/"cache","--context","kind-"+NAME,
+                        "-n",NS,*command], env={**os.environ,"HOME":str(STATE)}, stdout=f, check=True)
+        run("tar","-tf",out/"uploads.tar")
+        if "Dump completed" not in run("tail","-1",out/"tinode.sql"):
+            raise SystemExit("incomplete dump")
+        hashes = run("sha256sum","version","tinode.sql","uploads.tar",cwd=out)
+        (out/"SHA256SUMS").write_text(hashes+"\n")
+        print(out.relative_to(Path.cwd()))
+    finally:
+        kube("delete", "pod/export", "--ignore-not-found")
+
+
+def quick():
+    check()
+    created = not Path("tests/node_modules").exists()
+    try:
+        if created:
+            run("npm","ci","--prefix","tests","--no-audit","--no-fund")
+        sp.run([sys.executable,"-B",HERE/"observe.py","node","tests/k8s-recovery.mjs",
+                "delete-access,delete-owner"], check=True)
+    finally:
+        if created and Path("tests/node_modules").exists():
+            shutil.rmtree("tests/node_modules")
+
+
 def main(args):
-    if args == ["create"]:
+    if not args:
+        raise SystemExit("use run | create | deploy [normal|base|control|off|all] | check | quick | backup | clean")
+    if args == ["run"]:
+        if OWNER.exists() or IMAGES.exists():
+            raise SystemExit("run requires a fresh lab")
+        try:
+            create()
+            deploy("normal")
+            quick()
+        finally:
+            clean()
+    elif args == ["create"]:
         create()
     elif args == ["clean"]:
         clean()
@@ -253,6 +315,10 @@ def main(args):
             deploy(args[1] if len(args) > 1 else "normal")
         elif args == ["check"]:
             check()
+        elif args == ["quick"]:
+            quick()
+        elif args == ["backup"]:
+            backup()
         else:
             raise SystemExit("unknown command")
 
