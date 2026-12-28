@@ -78,7 +78,8 @@ func (c *Cluster) configureProtocol() error {
 		v.Floor = floor
 	}
 	if !v.valid() {
-		return errors.New("cluster: invalid protocol window or build ID")
+		// A misplaced image must remain observable without admitting any peer.
+		logs.Warn.Println("cluster: incompatible local declaration", v)
 	}
 	c.release = v
 	logs.Info.Println("cluster: local", v)
@@ -300,7 +301,7 @@ func (c *Cluster) protocolStatus(w http.ResponseWriter, r *http.Request) {
 		peers[name] = peer{n.remote, n.wire, n.refusal, stable}
 		n.lock.Unlock()
 	}
-	status := map[string]any{"Node": c.thisNodeName, "Release": c.release, "Peers": peers, "Ring": ring.Signature(),
+	status := map[string]any{"Node": c.thisNodeName, "Release": c.release, "Peers": peers, "Ring": ring.Signature(), "Members": ring.Len() / clusterHashReplicas,
 		"Writable": !c.isPartitioned() && c.leaseHeld()}
 	if name := r.URL.Query().Get("topic"); name != "" {
 		status["Owner"] = ring.Get(name)

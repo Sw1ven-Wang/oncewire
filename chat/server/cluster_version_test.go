@@ -158,3 +158,14 @@ func TestRollPartialGraph(t *testing.T) {
 		}
 	}
 }
+
+func TestMisplacedBuildStaysAlive(t *testing.T) {
+	c, _ := testCluster(t)
+	t.Setenv("ONCEWIRE_ROLLING_FLOOR", "3")
+	if err := c.configureProtocol(); err != nil {
+		t.Fatal("incompatible image would restart", err)
+	}
+	if wire, _ := c.release.negotiate(c.release); wire != 0 {
+		t.Fatal("invalid window joined")
+	}
+}
