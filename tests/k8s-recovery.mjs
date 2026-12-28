@@ -106,6 +106,7 @@ function summarize(r, users, speaker, pool, start, edge) {
     closeMs: sockets.filter(c => c.closedAt >= start).map(c => dt(c.closedAt)),
     protocolEdges: speaker.sockets.map(c => c.edge)};
   r.web = users.map(u => ({routes: u.routes, opens: u.opens.filter(t => t>=start).map(dt),
+    upgrades: [...u.upgrades.values()].filter(m => m.at>=start).map(m => [dt(m.at),m.status??0,dt(m.end)]),
     closes: u.closes.filter(([t]) => t>=start).map(([t]) => dt(t)),
     notices: u.notice.filter(t => t>=start).map(dt), term: u.terms.filter(t => t>=start).map(dt),
     rejected: u.rejected, controlErrors: u.hi, acks: u.ack.filter(m => m.at >= start).map(m => dt(m.ack))}));

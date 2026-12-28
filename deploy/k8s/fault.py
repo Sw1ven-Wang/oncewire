@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from lab import NODE, NS, kube, run, verify
+from lab import NODE, NS, STATE, kube, run, verify
 
 
 def emit(**obj):
@@ -221,7 +221,7 @@ def main(mode, target):
                         monitor.join(timeout=1)
                         if stream.poll() != 0:
                             raise SystemExit("old log monitor failed")
-                    if paired:
+                    if paired or (STATE / "profile").read_text().startswith("trace "):
                         trace(start)
                     emit(event="done", at=round(time.time()*1000), newIP=ip, uidChanged=changed,
                          exit=exitcode, peerConnectMs=peers, signalSeen="Signal received" in seen,

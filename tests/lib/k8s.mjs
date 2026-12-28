@@ -101,10 +101,19 @@ export async function browserUser(browser, name, edge, f, ledger) {
   const page = await ctx.newPage();
   page.setDefaultTimeout(12000);
   const dev = await ctx.newCDPSession(page);
-  const u = {name, ctx, page, routes: [], opens: [], closes: [], notice: [], terms: [], ack: [],
+  const u = {name, ctx, page, routes: [], upgrades: new Map(), opens: [], closes: [], notice: [], terms: [], ack: [],
     seen: new Map(), paints: new Map(), rejected: [], inflight: new Map(), hi: []};
   await dev.send('Network.enable');
+  // Record the HTTP result separately from a failed hi after a successful upgrade.
+  dev.on('Network.webSocketCreated', e => u.upgrades.set(e.requestId,{at: now()}));
+  dev.on('Network.webSocketFrameError', e => {
+    const status = e.errorMessage.match(/Unexpected response code: (\d{3})/);
+    const attempt = u.upgrades.get(e.requestId);
+    if (attempt && !attempt.status && status) Object.assign(attempt,{status:+status[1], end:now()});
+  });
   dev.on('Network.webSocketHandshakeResponseReceived', e => {
+    const attempt = u.upgrades.get(e.requestId);
+    if (attempt) Object.assign(attempt,{status:e.response.status, end:now()});
     const addr = Object.entries(e.response.headers).find(([k]) => k.toLowerCase() === 'x-im-backend');
     if (e.response.status === 101) u.routes.push(backend(addr?.[1]));
   });
