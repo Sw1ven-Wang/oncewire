@@ -53,6 +53,10 @@ def excluded(i, reason):
         metric='tinode_cluster_handshake_rejections_total{reason="'+reason+'"}'
         need(any(x.startswith(metric) and float(x.split()[-1])>0 for x in stats.splitlines()),"no rejection metric")
     emit("excluded",slot=i,reason=reason,live=True,ready=False,restarts=0,survivors=checks)
+    if reason!="window":
+        import os
+        sp.run(["node","tests/roll-matrix.mjs","kind",reason,"1","2","0"],check=True,
+               env={**os.environ,"EVIDENCE":str(lab.STATE/"matrix.jsonl")})
 
 
 def replace_fault(i, row, spec):

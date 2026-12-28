@@ -286,7 +286,7 @@ def backup():
     out = STATE / ("snapshot-" + str(time.time_ns()))
     out.mkdir()
     pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "export"},
-           "spec": {"restartPolicy": "Never", "containers": [{
+           "spec": {"restartPolicy": "Never", "terminationGracePeriodSeconds": 1, "containers": [{
                "name": "export", "image": "im-dev:recovery-" + stamp[3:],
                "imagePullPolicy": "Never", "command": ["sleep", "600"],
                "volumeMounts": [{"name": "uploads", "mountPath": "/data/uploads", "readOnly": True}]}],

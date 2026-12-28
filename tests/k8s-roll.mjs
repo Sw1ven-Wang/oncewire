@@ -1,6 +1,7 @@
 // Keep the same two real pages through every step. Browser assertions live
 // here so the deployment controller never needs credentials or Node modules.
 import {chromium} from 'playwright';
+import {combined,quota} from './lib/k8s-optional.mjs';
 import {spawn,execFileSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {appendFileSync} from 'node:fs';
@@ -193,6 +194,7 @@ async function stage(step,action){
   try{
     await until(()=>seqs.some(([t])=>t>=r.started),15000,'first-ack');
     await action(r);
+    if(scenario==='combined'){await combined(r.optional={});await quota(r.optional);}
     if(error)throw error;
     const resumed=now();
     r.marks=await marks();
@@ -216,6 +218,10 @@ async function stage(step,action){
     write(r);
   }
 }
+function matrix(name,a,b){
+  execFileSync('node',['tests/roll-matrix.mjs','kind',name,String(a),String(b)],{
+    env:{...process.env,EVIDENCE:'.run/k8s/matrix.jsonl'},stdio:'pipe'});
+}
 const member=action=>stage(action, r=>roll(action,r.events));
 try{
   begin=snapshot();
@@ -237,7 +243,12 @@ try{
   case 'up':case 'down':case 'mixed':case 'raise':case 'lower':case 'combined':
     await member(['mixed','combined'].includes(scenario)?'up':scenario);
     if(scenario==='mixed')await stage('hold',hold);
-    await member('resume');await member('resume');break;
+    if(scenario==='up'&&round==='1')matrix('next-bridge',0,1);
+    await member('resume');
+    if(scenario==='up'&&round==='1')matrix('bridge-next',2,1);
+    await member('resume');
+    if(scenario==='up'&&round==='1')matrix('next-next',0,1);
+    break;
   default: throw Error('unknown-scenario');
   }
 }catch(e){

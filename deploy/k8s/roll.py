@@ -79,9 +79,17 @@ def digest(stamp):
     tag = image(stamp)
     expected = lab.run("docker","image","inspect",tag,"-f","{{.Id}}")
     need(f"{tag} {expected}" in lab.IMAGES.read_text().splitlines(), "image not built by this lab")
-    current = json.loads(lab.run("docker","exec",NODE,"crictl","inspecti",
-                                "docker.io/library/"+tag))["status"]["id"]
-    need(current == expected, "unexpected image digest")
+    # Docker stores the multi-platform index, ctr imports one platform and
+    # CRI reports its config digest. Compare like with like at each layer.
+    manifest=lab.run("docker","image","inspect","--platform=linux/amd64",tag,"-f","{{.Id}}")
+    ctr=("docker","exec",NODE,"ctr","-n","k8s.io")
+    full="docker.io/library/"+tag
+    entries=lab.run(*ctr,"images","ls").splitlines()
+    need(any(line.split()[0]==full and line.split()[2]==manifest for line in entries if line.strip()),
+         "unexpected platform manifest")
+    expected_config=json.loads(lab.run(*ctr,"content","get",manifest))["config"]["digest"]
+    current=json.loads(lab.run("docker","exec",NODE,"crictl","inspecti",full))["status"]["id"]
+    need(current==expected_config,"unexpected runtime image digest")
     return current
 
 
@@ -126,8 +134,7 @@ def references(dump):
                     statements.append(f"INSERT INTO snap_{t} VALUES "+line[len(prefix):])
     statements.append("""
 SELECT f.location,f.size,IFNULL(c.sha256,'-') FROM snap_fileuploads f
-LEFT JOIN snap_chunkuploads c ON c.fileid=f.id AND c.state='completed' WHERE f.status=1
-UNION ALL
+LEFT JOIN snap_chunkuploads c ON c.fileid=f.id AND c.state='completed' WHERE f.status=1;
 SELECT CONCAT('/data/uploads/.chunked/',p.uploadid,'/chunk.',p.chunkidx,'.',p.sha256),p.size,p.sha256
 FROM snap_chunkparts p JOIN snap_chunkuploads c ON c.id=p.uploadid
 WHERE c.state IN ('uploading','merging');""")
@@ -207,10 +214,14 @@ def inventory():
         meta = obj.get("metadata",{})
         status = (obj.get("status",{}).get("containerStatuses") or [{}])[0]
         flags = {item["name"]:item.get("value") for item in template["env"]}
-        need(flags["POD_NAME"]==slot, "logical identity changed")
+        need(flags["POD_NAME"]==slot and template["env"][1]["name"]=="ONCEWIRE_ROLLING_FLOOR",
+             "logical identity or rolling environment changed")
+        running=(obj.get("spec",{}).get("containers") or [{}])[0]
+        env={item["name"]:item.get("value") for item in running.get("env",[])}
+        need(not obj or env.get("POD_NAME")==slot,"running identity changed")
         result.append(dict(uid=meta.get("uid"), deleting=bool(meta.get("deletionTimestamp")),
             ready=bool(status.get("ready")), restarts=status.get("restartCount"),
-            current=(obj.get("spec",{}).get("containers") or [{}])[0].get("image"),
+            current=running.get("image"),podfloor=int(env.get("ONCEWIRE_ROLLING_FLOOR") or 0),
             template=template["image"],floor=int(flags.get("ONCEWIRE_ROLLING_FLOOR") or 0),
             cid=status.get("containerID"),rv=objects[slot]["metadata"]["resourceVersion"]))
     return result
@@ -231,12 +242,12 @@ def actual_digest(row):
     cid = row["cid"].removeprefix("containerd://")
     obj = json.loads(lab.run("docker","exec",NODE,"crictl","inspect",cid))
     need(obj["status"]["labels"]["io.kubernetes.pod.uid"] == row["uid"],"wrong container")
-    return obj["status"]["imageRef"].split("@")[-1]
+    return obj["status"]["imageId"]
 
 
 def matches(row, spec):
     stamp,floor = spec
-    return row["current"]==row["template"]==image(stamp) and row["floor"]==floor
+    return row["current"]==row["template"]==image(stamp) and row["podfloor"]==row["floor"]==floor
 
 
 def healthy(rows, specs, skip=None):
@@ -340,6 +351,8 @@ def observe(i,before,specs,version=120):
             need(current==identities,"replacement changed during observation")
         ok=healthy(rows,specs)
         if ok and stable is None:
+            if i is not None:
+                need(actual_digest(rows[i])==digest(specs[i][0]),"unexpected replacement image")
             identities=current
             stable=time.monotonic()
             emit("stable",slot=i,watch=WATCH)
@@ -380,6 +393,8 @@ def begin(command):
         digest(stamp)
     specs=[(source,old)]*3
     need(healthy(rows,specs),"expected three healthy members of one release")
+    expected=digest(source)
+    need(all(actual_digest(r)==expected for r in rows),"unexpected running image")
     need(schema()==120 or allowed(source)==1,"unexpected source schema")
     backup()
     if schema()==119:
@@ -408,8 +423,7 @@ def advance(state,reverse=False,single=False):
     need(any((allowed(new[0]),new[1])==spec for spec in
              {(1,1):[(2,1)],(2,1):[(1,1),(2,2)],(2,2):[(2,1)]}.get((allowed(old[0]),old[1]),[])),
          "invalid journal transition")
-    for stamp in {old[0],new[0]}:
-        digest(stamp)
+    digests={stamp:digest(stamp) for stamp in {old[0],new[0]}}
     # Upgrade the consumer first and downgrade it last.
     destination=old if reverse else new
     if allowed(destination[0])==2:
@@ -423,6 +437,10 @@ def advance(state,reverse=False,single=False):
         specs=[new]*count+[old]*(3-count)
         before=inventory()
         need(healthy(before,specs,i if pending else None),"members unhealthy or changed")
+        for j,r in enumerate(before):
+            if (not pending or i!=j) or (matches(r,destination) and live(r)):
+                expected=destination if pending and i==j else specs[j]
+                need(actual_digest(r)==digests[expected[0]],"unexpected running image")
         specs[i]=destination
         record(state,"undo" if reverse else "install",i)
         if pending and matches(before[i],destination):
