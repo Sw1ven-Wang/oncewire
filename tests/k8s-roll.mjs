@@ -34,8 +34,8 @@ const snapshot=(through)=>{
   return {rows:rows.length,id:+rows.at(-1)?.split('\t')[0]||0,sha256:sha(data)};
 };
 let f,writer,begin,second;
-const groupFixture=async(owner)=>{
-  const c=await connect('carol',owner),a=await connect('alice',0),b=await connect('bob',1);
+const groupFixture=async(owner,first='alice')=>{
+  const c=await connect('carol',owner),a=await connect(first,0),b=await connect('bob',1);
   const title=text();
   try{return {topic:await group(c,[a,b],title),title};}finally{c.close();a.close();b.close();}
 };
@@ -71,13 +71,13 @@ async function pump(control){
   }
 }
 
-async function marks(){
-  const messages=users.map(()=>text());
-  await Promise.all(users.map((u,i)=>send(u,messages[i])));
-  await until(()=>users.every((u,i)=>u.ack.some(m=>m.text===messages[i])),90000,'page-ack');
-  const posted=users.map((u,i)=>u.ack.find(m=>m.text===messages[i]));
-  await until(()=>users.every((u,i)=>u.seen.has(posted[1-i].seq)),20000,'page-receive');
-  return posted.map((m,i)=>[m.seq,m.ack,users[1-i].seen.get(m.seq)]);
+async function marks(pair=users){
+  const messages=pair.map(()=>text());
+  await Promise.all(pair.map((u,i)=>send(u,messages[i])));
+  await until(()=>pair.every((u,i)=>u.ack.some(m=>m.text===messages[i])),90000,'page-ack');
+  const posted=pair.map((u,i)=>u.ack.find(m=>m.text===messages[i]));
+  await until(()=>pair.every((u,i)=>u.seen.has(posted[1-i].seq)),20000,'page-receive');
+  return posted.map((m,i)=>[m.seq,m.ack,pair[1-i].seen.get(m.seq)]);
 }
 
 async function audit(row){
@@ -138,12 +138,12 @@ async function secondTraffic(ctrl,items,events){
   let client;
   try{
     while(!ctrl.stop){
-      const id=cmid(), item={name:'bob',text:text(),at:now()};
+      const id=cmid(), item={name:'carol',text:text(),at:now()};
       items.set(id,item);
       while(!item.ack){
         requireOK(now()-item.at<90000,'second-session');
         try{
-          if(!client||client.closed)client=await connect('bob');
+          if(!client||client.closed)client=await connect('carol');
           const sub=await client.req('sub',{topic:second.topic},1000);
           if(sub.code>=400){await sleep(120);continue;}
           const r=await client.req('pub',{topic:second.topic,head:{[CMID]:id},content:item.text},900);
@@ -160,11 +160,15 @@ async function secondTraffic(ctrl,items,events){
 
 async function hold(r){
   const items=new Map(),ctrl={};
+  const pair=await Promise.all(['dave','bob'].map((name,i)=>browserUser(browser,name,i*2,second,items)));
+  const probe=async()=>Promise.all([marks(),marks(pair)]);
+  await probe();
   const start=now();
-  const secondPump=secondTraffic(ctrl,items,r.events);
   await ownerCheck(r,second.topic);
   await ownerCheck(r,f.topic);
   requireOK(r.owners[0][0]==='tinode-0'&&r.owners[1][0]==='tinode-2','mixed-owners');
+  let error;
+  const secondPump=secondTraffic(ctrl,items,r.events).catch(e=>{error=e;});
   try{
     for(const [i,operation] of [[0,'delete'],[2,'delete'],[0,'kill'],[2,'kill']]){
       await sleep(27000);
@@ -173,15 +177,23 @@ async function hold(r){
       requireOK(await fault(operation,i,record),'mixed-fault');
       await sleep(2200);
       await ownerCheck(r,second.topic);await ownerCheck(r,f.topic);
-      await marks();
+      await probe();
+      if(error)throw error;
     }
     while(now()-start<301000){
       await sleep(Math.min(18000,301000-(now()-start)));
-      await marks();
+      await probe();
+      if(error)throw error;
     }
   }finally{ctrl.stop=true;await secondPump;}
+  if(error)throw error;
   r.held=now()-start;
   r.second=reconcile(second.topic,items);
+  r.second.dom=await Promise.all(pair.map(u=>verifyDOM(u,items,items.size,30000)));
+  r.second.pages=pair.map(u=>({routes:u.routes,refused:u.rejected,closes:u.closes.length,acks:u.ack.length}));
+  r.second.acks=[...items.values()].map(({at,ack,seq})=>[at-r.started,ack-r.started,seq]);
+  requireOK(r.second.dom.every(v=>v.shown===items.size&&!v.missing&&!v.bad&&!v.duplicates),'second-pages');
+  await Promise.all(pair.map(u=>u.ctx.close()));
   requireOK(r.second.accepted===items.size && !r.second.mismatch && !r.second.missing &&
     !r.second.duplicates && !r.second.unknown && r.held>=300000,'second-rows');
 }
@@ -226,7 +238,7 @@ const member=action=>stage(action, r=>roll(action,r.events));
 try{
   begin=snapshot();
   f=await groupFixture(scenario==='down'?0:2);
-  if(scenario==='mixed')second=await groupFixture(0);
+  if(scenario==='mixed')second=await groupFixture(0,'dave');
   users.push(...await Promise.all(['alice','bob'].map((name,i)=>browserUser(browser,name,i,f,ledger))));
   requireOK(await ensure(),'join');
   await marks();
