@@ -36,6 +36,19 @@ for r in sorted(map(json.loads,path.read_text().splitlines()),key=lambda r:r["st
     last[key]=(r["baseline"],n)
     change=next((e for e in r["events"] if e.get("event") in actions),None)
     action="停留" if not change else actions[change["event"]]+" "+str(change.get("step",change.get("slot")))
+    if r["step"]=="hold":
+        second=r["second"]
+        assert r["held"]>=300000 and len(second["pages"])==len(second["dom"])==2
+        assert second["accepted"]==second["rows"]==len(second["acks"])
+        assert not any(second[k] for k in ("missing","duplicates","mismatch","unknown"))
+        assert all(d["shown"]==second["rows"] and not (d["bad"] or d["missing"] or d["duplicates"]) for d in second["dom"])
+        assert sorted(s for t,a,s in second["acks"] if a)==list(range(1,second["rows"]+1))
+        assert len(r["faults"])==4
+        for f,(i,op) in zip(r["faults"],[(0,"delete"),(2,"delete"),(0,"kill"),(2,"kill")]):
+            assert f[0]["mode"]==op and f[0]["target"]==f"tinode-{i}-0"
+            assert f[-1]["event"]=="done" and (f[-1]["uidChanged"] if op=="delete" else f[-1]["exit"]==137)
+        for j in range(10):
+            assert r["owners"][j]==["tinode-"+str((j%2)*2)]*3
     if r["scenario"]=="partial":
         action="跨窗口"
         samples=[e for e in r["events"] if e.get("event")=="partial"]
