@@ -28,8 +28,9 @@ func TestRolloutMigration(t *testing.T) {
 		}
 		a.db.MustExec("SELECT id,runid,phase,step,source,target,oldfloor,newfloor,startedms FROM cluster_rollouts LIMIT 0")
 	}
-	a.db.MustExec("DROP TABLE cluster_rollouts")
-	a.db.MustExec("CREATE TABLE cluster_rollouts(id INT)")
+	// Keep all columns, nullability and the primary key intact. The schema
+	// query must return a non-NULL shape that only the comparison rejects.
+	a.db.MustExec("ALTER TABLE cluster_rollouts MODIFY step INT UNSIGNED NOT NULL")
 	if err := a.updateDbVersion(119); err != nil {
 		t.Fatal(err)
 	}
