@@ -41,6 +41,8 @@ type nodeLifecycle struct {
 	probes, drain              bool
 	started, draining, removed atomic.Bool
 	lastGood                   atomic.Pointer[time.Time]
+	waitingUpgrades            atomic.Int32
+	stopUpgrades               chan struct{}
 }
 
 type databasePinger interface{ PingContext(context.Context) error }
@@ -48,6 +50,9 @@ type databasePinger interface{ PingContext(context.Context) error }
 func (l *nodeLifecycle) start(c *Cluster, adapter any, metricsAddr string) (func(), error) {
 	l.probes = os.Getenv("ONCEWIRE_PROBES") == "1"
 	l.drain = os.Getenv("ONCEWIRE_DRAIN") == "1"
+	if l.drain {
+		l.stopUpgrades = make(chan struct{})
+	}
 	if !l.probes {
 		return func() {}, nil
 	}
@@ -112,15 +117,54 @@ func (l *nodeLifecycle) register(mux *http.ServeMux) {
 	}
 }
 
+const maxWaitingUpgrades = 128
+
+// During a ring change all reachable peers may reject even "hi". Wait before
+// upgrading, without creating a session or changing any ownership checks.
+func (l *nodeLifecycle) allowUpgrade(ctx context.Context, c *Cluster) bool {
+	if l.draining.Load() || ctx.Err() != nil {
+		return false
+	}
+	if !c.isPartitioned() {
+		return true
+	}
+	// Fresh pings, irrespective of ring, tell us whether waiting could
+	// help. A node without a live majority should let the gateway retry.
+	if c.stopped.Load() || !c.hasQuorum("") {
+		return false
+	}
+	waiting := l.waitingUpgrades.Add(1)
+	defer l.waitingUpgrades.Add(-1)
+	if waiting > maxWaitingUpgrades {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-l.stopUpgrades:
+			return false
+		case <-tick.C:
+			if ctx.Err() != nil || l.draining.Load() || c.stopped.Load() || !c.hasQuorum("") {
+				return false
+			}
+			if !c.isPartitioned() {
+				return true
+			}
+		}
+	}
+}
+
 func (l *nodeLifecycle) guard(next http.Handler) http.Handler {
 	if l == nil || !l.drain {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A partitioned server rejects even "hi". Fail the upgrade instead:
-		// the gateway can retry it and legacy clients keep their backoff.
-		if l.removed.Load() || websocket.IsWebSocketUpgrade(r) &&
-			(l.draining.Load() || globals.cluster.isPartitioned()) {
+		if l.removed.Load() || websocket.IsWebSocketUpgrade(r) && !l.allowUpgrade(r.Context(), globals.cluster) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}

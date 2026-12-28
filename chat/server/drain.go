@@ -184,6 +184,7 @@ func (ss *SessionStore) drainingSessions(protocol SessionProto) []*Session {
 // for a timer, and a slow socket or file transfer never holds another one.
 func (l *nodeLifecycle) drainAccess(server *http.Server, ss *SessionStore) {
 	l.draining.Store(true)
+	close(l.stopUpgrades)
 	logs.Info.Println("drain: access")
 	time.Sleep(2 * time.Second)
 	l.removed.Store(true)
