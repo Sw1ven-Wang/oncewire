@@ -169,7 +169,7 @@ async function experiment(browser, kind, round, shared, target) {
           }
         }));
         extra.forEach(w => w.close());
-        transfer = await transfers(f.topic,ledger,r.files={});
+        transfer = await transfers(f.topic,r.files={});
         reading = pagination(f.topic,ledger,initial,r.history={}).then(()=>true,()=>false);
       } else {
         for (const w of extra) streams.push(w.pump(stop));
@@ -244,6 +244,7 @@ async function experiment(browser, kind, round, shared, target) {
     r.faultOK = await pending;
     if (transfer) requireOK((await uploading) && (await reading),'transfer');
     await until(() => pool.restored.length === pool.sockets.length, finish-now(), 'idle-restored');
+    requireOK(JSON.stringify(reconcile(f.topic,ledger))===JSON.stringify(r.sql),'late-write');
     summarize(r,users,speaker,pool,zero,cut);
     const checks = rows.filter(e => e.event === 'sample');
     r.peerDrops = checks.filter(e => [...e.ready].some((v,i) => i!==victim && v==='0')).length;

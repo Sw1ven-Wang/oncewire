@@ -4,7 +4,7 @@ import {base, backend, connect, now, requireOK, sha} from './k8s.mjs';
 
 // Keep a streamed HTTP request on A while a second client is still delivering
 // a buffered chunk to nginx. The latter resumes by asking B what is missing.
-export async function transfers(topic, ledger, result) {
+export async function transfers(topic, result) {
   const a = await connect('alice',0);
   const headers = n => ({Cookie:'im_start='+n, 'X-Tinode-APIKey':API_KEY, 'X-Tinode-Auth':'Token '+a.token});
   const size = 4*1024*1024, file = randomBytes(size+6092), part = file.subarray(0,size);
