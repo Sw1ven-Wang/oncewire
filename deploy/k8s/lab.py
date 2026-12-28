@@ -137,7 +137,7 @@ def release(mode):
     if mode == "base":
         return "05d8853"
     return run("git", "log", "-1", "--format=%h", "--", "chat", "webapp",
-               "deploy/Dockerfile", ".dockerignore")
+               "deploy/Dockerfile", ".dockerignore", ":(exclude,glob)chat/**/*_test.go")
 
 
 def build(mode):

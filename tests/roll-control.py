@@ -1,6 +1,7 @@
 """Check deployment gates without requiring an active cluster."""
 import hashlib
 import io
+from contextlib import chdir
 from pathlib import Path
 import sys
 import tarfile
@@ -46,6 +47,26 @@ print("window transitions and snapshot checks passed")
 # A restart after delete should observe the replacement, never delete twice.
 from unittest.mock import patch, Mock
 import roll
+import lab
+
+with tempfile.TemporaryDirectory() as directory, chdir(directory):
+    lab.run("git","init","-q","-b","fixture")
+    def revision(name):
+        path=Path("chat/server")/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(name)
+        lab.run("git","add",path)
+        lab.run("git","commit","-qm","Add "+name)
+        return lab.run("git","rev-parse","--short","HEAD")
+
+    source=revision("cluster.go")
+    revision("db/mysql/rollout_test.go")
+    assert lab.release("next")==source
+    for name in ("db/mysql/rollout.go","testdata/cluster.gob"):
+        changed=revision(name)
+        assert lab.release("all")==changed
+print("only Go test files excluded from chat release history")
+
 bridge, latest = "im-"+roll.lab.BRIDGE, "im-"+roll.NEXT
 def member(stamp, floor, podfloor):
     return dict(template=roll.image(stamp),current=roll.image(stamp),floor=floor,
