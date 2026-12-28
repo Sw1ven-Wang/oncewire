@@ -1,0 +1,249 @@
+单机 UTC 2026-12-28。下列为去除机器路径、身份、凭据和业务内容后的检查输出。数据库测试均用独立实例。编译使用 Go 1.26.10。
+
+改前先运行握手和版本下限测试，基于 aa95478，只加测试 820ebf6
+01:18:08.695–01:18:17.011
+--- FAIL: TestLegacyPingCannotJoin
+    unnegotiated Ping acknowledged
+    legacy peer changed incoming identity
+--- FAIL: TestBridgeSchema
+    floor 119 got false
+01:19:39.928–01:19:46.756 增加连接准入及兼容区间后
+ok github.com/tinode/chat/server 0.028s
+ok github.com/tinode/chat/server/db/mysql 1.473s
+
+01:22:54.266–01:22:56.642 在桥接代码上先运行下一版迁移测试
+--- FAIL: TestRolloutMigration
+    unexpanded schema accepted by new program
+01:23:38.890–01:23:49.438 增加 120 扩展
+ok github.com/tinode/chat/server/db/mysql 9.530s
+
+01:24:52.739–01:26:21.671 7a51e37
+go -C chat test -p 2 -race -tags mysql ./...
+MySQL 在 127.0.0.1 的 6590，旧套件首次仍读原测试配置。
+01:27:20.456–01:27:21.940 排除 TestUidGeneratorInitConcurrent 后 types 通过。
+01:28:33.093–01:28:34.497 在单独目录用 6590 测试配置运行旧 MySQL 测试二进制通过。
+server/db/mongodb/tests/mongo_test.go:1256:16: undefined: backend.GetTestAdapter
+ok  	github.com/tinode/chat/server	38.761s
+ok  	github.com/tinode/chat/server/db	1.014s
+ok  	github.com/tinode/chat/server/db/common	(cached)
+FAIL	github.com/tinode/chat/server/db/mongodb/tests [build failed]
+server/db/postgres/tests/postgres_test.go:1385:16: undefined: backend.GetTestAdapter
+server/db/rethinkdb/tests/rethink_test.go:1552:16: undefined: backend.GetTestAdapter
+ok  	github.com/tinode/chat/server/db/mysql	84.635s
+FAIL	github.com/tinode/chat/server/db/mysql/tests	0.020s
+FAIL	github.com/tinode/chat/server/db/postgres/tests [build failed]
+FAIL	github.com/tinode/chat/server/db/rethinkdb/tests [build failed]
+ok  	github.com/tinode/chat/server/drafty	(cached)
+ok  	github.com/tinode/chat/server/media	(cached)
+ok  	github.com/tinode/chat/server/media/fs	(cached)
+ok  	github.com/tinode/chat/server/notify	5.806s
+ok  	github.com/tinode/chat/server/push	(cached)
+ok  	github.com/tinode/chat/server/push/fcm	(cached)
+ok  	github.com/tinode/chat/server/ringhash	(cached)
+ok  	github.com/tinode/chat/server/store	(cached)
+WARNING: DATA RACE
+WARNING: DATA RACE
+--- FAIL: TestUidGeneratorInitConcurrent (0.00s)
+FAIL	github.com/tinode/chat/server/store/types	0.299s
+
+01:30:59.330–01:32:28.619 全新克隆 5bfbd25，独立项目 im-dev-roll-drill，镜像 im-dev:roll-drill，HTTP_PORT=6565
+tests/m6-upgrade.sh
+1 原版建库并写入
+PASS 数据库 116，程序 0.25.5-upstream
+2 验证改造版拒绝未升级的库
+3 升级并检查原数据
+PASS 数据库 120，程序 im-5bfbd25
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+PASS 升级后新消息接着旧序号，重试不重复
+4 回退并核对原版，再用空卷还原
+PASS 数据库 116，程序 0.25.5-upstream
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+PASS 数据库 116，程序 0.25.5-upstream
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+5 从源码重新构建并再次升级
+PASS 数据库 120，程序 im-5bfbd25
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+PASS 升级后新消息接着旧序号，重试不重复
+
+停机升级与回退，基于 119，依次切换 aa95478 → N → aa95478 → N。时间及摘要见 schema.jsonl。
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+{"at":1798421927679,"event":"offline","build":"054cbb9"}
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+{"at":1798421970720,"event":"offline","build":"aa95478"}
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+{"at":1798422012863,"event":"offline","build":"054cbb9"}
+
+tests/roll-restore.sh 独立空卷，第一份在线备份 119，第二份在线备份 120
+Mon Dec 28 01:41:57 UTC 2026
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+PASS 升级后新消息接着旧序号，重试不重复
+Mon Dec 28 01:42:18 UTC 2026
+Mon Dec 28 01:52:33 UTC 2026
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+PASS 升级后新消息接着旧序号，重试不重复
+Mon Dec 28 01:52:55 UTC 2026
+
+快速重跑 deploy/k8s/lab.sh roll-quick
+Mon Dec 28 01:52:57 UTC 2026
+up up true 24304 100 257
+up resume true 22121 183 1572
+up resume true 21627 260 2548
+Mon Dec 28 01:54:09 UTC 2026
+Mon Dec 28 01:54:09 UTC 2026
+down down true 23822 86 3166
+down resume true 20943 163 1577
+down resume true 21647 243 1595
+Mon Dec 28 01:55:19 UTC 2026
+
+首次混跑试跑中断后，按群统计记录数、去重编号数、不同编号数、最小序号、最大序号、末条写入时间。未保存第二群的网页对账，不计入完成轮。
+183	183	183	1	183	2026-12-28 02:00:53.833
+400	400	400	1	400	2026-12-28 02:00:54.501
+{"at":1798423262040,"event":"undo","step":0,"source":"im-054cbb9","target":"im-7a51e37","floors":[1,1]}
+{"at":1798423267492,"event":"stable","slot":0,"watch":10}
+{"at":1798423277992,"event":"restored","step":0,"source":"im-054cbb9","target":"im-7a51e37","floors":[1,1]}
+{"at":1798423278632,"event":"reverted","step":0,"source":"im-054cbb9","target":"im-7a51e37","floors":[1,1]}
+
+第三份在线快照 120，先在 kind 写入完整文件和待续传的首片，再在空卷恢复
+{"at":1798423826302,"mode":"stage","completed":1,"stagedBytes":4194304,"sha256":"efd20692fbd842899d4b6ec1e54dceef01a366066c2245e35a0e0799ef71de92"}
+{"at":1798423827348,"event":"snapshot","path":"online-1798423826501633256","files":9,"version":120,"attempt":1}
+Mon Dec 28 02:10:27 UTC 2026
+PASS 41 条群消息的序号、时间、正文与升级前逐条一致
+PASS 私聊记录一致
+PASS 旧附件可下载且内容一致
+PASS 升级后新消息接着旧序号，重试不重复
+{"at":1798423881333,"mode":"replay","completed":1,"stagedBytes":4194304,"sha256":"efd20692fbd842899d4b6ec1e54dceef01a366066c2245e35a0e0799ef71de92"}
+Mon Dec 28 02:11:21 UTC 2026
+
+完成滚动后再次核对三个独立通知事件。每个数组依次为任务行数、已受理任务数、接收端已受理次数。
+{"start":1798423990062,"end":1798424074075,"verified":1798424081577,"counts":[[1,1,1],[1,1,1],[1,1,1]]}
+{"start":1798423990062,"end":1798424074075,"verified":1798424103207,"counts":[[1,1,1],[1,1,1],[1,1,1]]}
+
+全新克隆 80cd9cf，PROJECT=im-dev-3b-check IMAGE=im-dev:3b-check HTTP_PORT=6560 PORT0/1/2=6561–6563。
+scripts/lab.sh cluster up，三个构建号，随后各项的 Unix 起止毫秒、退出码和容器峰值字节。
+Mon Dec 28 02:18:14 UTC 2026
+80cd9cf
+im-80cd9cf
+
+im-80cd9cf
+
+im-80cd9cf
+
+Mon Dec 28 02:18:42 UTC 2026
+m1 1798424322489 1798424337532 0
+m2 1798424337533 1798424350757 0
+history 1798424350759 1798424365230 0
+delete 1798424365231 1798424380859 0
+stall 1798424380860 1798424397584 0
+isolated 1798424397586 1798424407147 0
+cut 1798424407152 1798424423819 0
+pair 1798424423821 1798424443397 0
+tinode-0 32710656
+tinode-1 30597120
+tinode-2 30572544
+db 274751488
+Mon Dec 28 02:20:43 UTC 2026
+m1 m1-cluster
+C1_cluster_probe PASS 369
+C2_cluster_failover_restart PASS 6509
+C3_cluster_failover_kill PASS 8100
+m2 m2-cluster-t08
+C_T08_cross_node_eviction_and_attachments PASS 1320
+C_T07_read_monotonic_across_node_restart PASS 11840
+history cluster_history_burst
+PASS 2 FAIL 0
+delete cluster_delete
+PASS 72 FAIL 0
+stall cluster_partition stall
+PASS 7 FAIL 0
+isolated cluster_isolated_master stall
+PASS 5 FAIL 0
+cut cluster_partition cut 5
+PASS 7 FAIL 0
+pair cluster_pair_cut 8
+PASS 4 FAIL 0
+OBSERVE 节点0 确认 92 拒绝或超时后重试 81 最长间隔 8438ms
+OBSERVE 节点1 确认 150 拒绝或超时后重试 23 最长间隔 1108ms
+OBSERVE 节点2 确认 155 拒绝或超时后重试 18 最长间隔 1111ms
+PASS 发送有进展 397
+PASS 每条已确认消息恰好保存一次，编号与确认一致
+PASS 恢复后三个节点都实时收到新消息
+PASS 三个节点读到的完整历史与数据库逐条一致 406 条
+
+02:20:57–02:22:47 全新克隆 80cd9cf，同一套服务代码 7a51e37。使用独立的 MySQL 6590、Redis 6598，旧测试配置仅在临时克隆指向 6590。
+go -C chat test -race -tags mysql ./...
+server/db/mongodb/tests/mongo_test.go:1256:16: undefined: backend.GetTestAdapter
+server/db/postgres/tests/postgres_test.go:1385:16: undefined: backend.GetTestAdapter
+server/db/rethinkdb/tests/rethink_test.go:1552:16: undefined: backend.GetTestAdapter
+ok  	github.com/tinode/chat/server	41.035s
+ok  	github.com/tinode/chat/server/db	1.013s
+ok  	github.com/tinode/chat/server/db/common	1.009s
+FAIL	github.com/tinode/chat/server/db/mongodb/tests [build failed]
+ok  	github.com/tinode/chat/server/db/mysql	94.337s
+ok  	github.com/tinode/chat/server/db/mysql/tests	3.605s
+FAIL	github.com/tinode/chat/server/db/postgres/tests [build failed]
+FAIL	github.com/tinode/chat/server/db/rethinkdb/tests [build failed]
+ok  	github.com/tinode/chat/server/drafty	1.018s
+ok  	github.com/tinode/chat/server/media	1.016s
+ok  	github.com/tinode/chat/server/media/fs	1.034s
+ok  	github.com/tinode/chat/server/notify	7.860s
+ok  	github.com/tinode/chat/server/push	1.009s
+ok  	github.com/tinode/chat/server/push/fcm	1.024s
+ok  	github.com/tinode/chat/server/ringhash	1.007s
+ok  	github.com/tinode/chat/server/store	1.009s
+WARNING: DATA RACE
+WARNING: DATA RACE
+--- FAIL: TestUidGeneratorInitConcurrent (0.00s)
+FAIL	github.com/tinode/chat/server/store/types	0.273s
+
+首轮自动串行命令在全量测试完成后，因后续小测试日志路径错误而中止。修正工作目录后继续。
+
+02:23:15–02:23:26 再跑握手、投影、gob、租约和恢复用例两次，另跑 types，跳过已知的并发初始化用例。
+ok  	github.com/tinode/chat/server	7.794s
+ok  	github.com/tinode/chat/server/store/types	1.283s
+
+独立克隆 80cd9cf，tests/notify-rollback.sh。末尾四个数字分别为事件、任务、通知路由消息和已标记撤销的事件数。
+2026-12-28T02:23:26Z build im-80cd9cf im-3da460b
+2026-12-28T02:24:03Z stop-ingress
+2026-12-28T02:24:04Z off
+2026-12-28T02:24:16Z mismatch-detected
+2026-12-28T02:24:36Z restored 4	1	4	3
+2026-12-28T02:24:43Z old-binary im-3da460b
+2026-12-28T02:24:54Z upgraded-again im-80cd9cf
+2026-12-28T02:24:55Z done
+
+02:24:59–02:25:00 python3 -B tests/k8s-ingress.py
+POST /v0/file/u/ 503 ['127.0.0.1:6553']
+PUT /v0/file/chunked/test/0 503 ['127.0.0.1:6553']
+POST /v0/file/chunked/test/complete 503 ['127.0.0.1:6553']
+DELETE /v0/file/chunked/test 503 ['127.0.0.1:6553']
+POST /v0/channels/lp 503 ['127.0.0.1:6553']
+GET /v0/channels 200 ['127.0.0.1:6553', '127.0.0.1:6554']
+GET /build-id.txt 200 ['127.0.0.1:6553', '127.0.0.1:6555']
+
+80cd9cf clean clone, prepared bridge, automatic schema 119 to 120 and three replacements
+deploy/k8s/lab.sh create && deploy/k8s/lab.sh deploy bridge && deploy/k8s/lab.sh roll prepare
+EVIDENCE=.../fresh.jsonl deploy/k8s/lab.sh roll-quick && deploy/k8s/lab.sh roll status
+80cd9cf
+Mon Dec 28 02:25:24 UTC 2026
+Mon Dec 28 02:27:01 UTC 2026
+Mon Dec 28 02:28:18 UTC 2026
+schema 120 phase done step 3
+exit 0
