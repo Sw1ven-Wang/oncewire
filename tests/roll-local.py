@@ -83,12 +83,15 @@ def migrate():
     env["IMAGE"]=images["U"]
     dc("run","--rm","--no-deps","-T","init","--upgrade")
 
-def benchmark():
+def benchmark(reverse):
     # Use the same committed data and principals on both sides. The old
     # process requires the marker 119. Move it only with all writers down.
     migrate()
+    builds=(("L",119),("U",120))
+    if reverse:
+        builds=builds[::-1]
     for round in range(1,5):
-        for key,version in (("L",119),("U",120)):
+        for key,version in builds:
             dc("stop",*names)
             dc("exec","-T","db","sh","-ec",
                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql tinode -e \'UPDATE kvmeta SET value="'+
@@ -115,14 +118,14 @@ with tempfile.TemporaryDirectory(dir=lab.STATE) as tmp:
     try:
         dc("up","-d","--wait","db")
         dc("run","--rm","--no-deps","-T","init","--reset=false")
-        if sys.argv[1:]==["bench"]:
+        if sys.argv[1:] in (["bench"],["bench-reverse"]):
             cfg=json.loads(Path("deploy/tinode-cluster.conf").read_text())
             cfg["limits"]["user_msg_rate"]=0
             path=Path(tmp)/"rate.conf"
             path.write_text(json.dumps(cfg))
             path.chmod(0o644)
             env["CONF"]=str(path)
-            benchmark()
+            benchmark(sys.argv[1]=="bench-reverse")
         else:
             matrix()
     finally:
