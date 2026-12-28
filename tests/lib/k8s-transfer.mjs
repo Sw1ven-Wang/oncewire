@@ -64,7 +64,7 @@ export async function transfers(topic, result) {
   }).catch(()=>{result.chunkStatus = 0;});
   await until(()=>result.streamStart && result.chunkStart);
   await sleep(160);
-  return {async finish(fault) {
+  return {cancel() {release(); a.close();}, async finish(fault) {
     try {
       await sleep(4500);
       result.release = now();

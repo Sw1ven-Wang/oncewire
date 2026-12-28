@@ -177,7 +177,7 @@ async function experiment(browser, kind, round, shared, target) {
     }
     pump = speaker.pump(stop);
     await until(() => speaker.replies.length >= 3);
-    if (transfer) await until(()=>r.history.pages.length >= 3);
+    if (transfer) await until(()=>r.history.pages?.length >= 3,8000,'pagination-started');
     const watcher = async () => {
       while (!done && now() < finish) {
         const t = now();
@@ -278,6 +278,7 @@ async function experiment(browser, kind, round, shared, target) {
     done = true;
     finish = now();
     speaker?.close(); pool?.close();
+    if (transfer && !uploading) transfer.cancel();
     extra.forEach(w => w.close());
     if (!shared) await Promise.all(users.map(u => u.ctx.close()));
     if (mode.startsWith('absent') && !r.recovery?.fence) pending?.release();
