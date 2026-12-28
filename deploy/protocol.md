@@ -16,8 +16,8 @@
 | TopicProxy，`ClusterResp` | 校验双方代次。普通回复带 `SrvMsg`，历史批次用 `Batch/More`，重置用 `Reset/ResetChan`，后两种可无 `SrvMsg`。旧代码可能直接解引用 |
 | Route，`ClusterRoute` | 保留签名、来源、指纹和非空 `SrvMsg`。不能借用批次或重置语义 |
 | UserCacheUpdate，`UserCacheReq` | 未读增量、绝对值、用户删除和推送不可混用。逐目的节点重新生成请求 |
-| TopicGone，字符串；UserGone，`ClusterUserGone` | 保留话题名、会话实例、用户和最终删除语义。字符串改结构体要新方法 |
-| Health，`ClusterHealth`；Vote，`ClusterVoteRequest/Response` | 领导者、任期、成员表、签名和票义不能变。其余方法的布尔回复仍沿用各自成功、拒绝或占位的含义 |
+| TopicGone，字符串，UserGone，`ClusterUserGone` | 保留话题名、会话实例、用户和最终删除语义。字符串改结构体要新方法 |
+| Health，`ClusterHealth`，Vote，`ClusterVoteRequest/Response` | 领导者、任期、成员表、签名和票义不能变。其余方法的布尔回复仍沿用各自成功、拒绝或占位的含义 |
 
 ## 固定样本
 

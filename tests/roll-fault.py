@@ -127,7 +127,12 @@ def partial_graph(topic):
     need(seen==22,"partial graph did not form")
 
 
-if mode=="partial":
+if mode=="prepare-incompatible":
+    tag,stamp=lab.build("incompatible")
+    need(stamp=="im-"+roll.NEXT+"-bad","unexpected fault image")
+    lab.load(tag)
+    emit("test-image",build=stamp)
+elif mode=="partial":
     partial_graph(sys.argv[2])
 elif mode in ("legacy","window"):
     legacy=mode=="legacy"

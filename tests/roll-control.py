@@ -32,6 +32,14 @@ with tempfile.TemporaryDirectory() as d:
     validate_archive(path,{"expected":(1,hashlib.sha256(b"x").hexdigest())})
     for bad in ({"missing":(1,"")},{"expected":(2,"")},{"expected":(1,"wrong")}):
         rejected(lambda:validate_archive(path,bad))
+    for name,link in (("../outside",False),("/absolute",False),("expected",True)):
+        with tarfile.open(path,"w") as archive:
+            item=tarfile.TarInfo(name)
+            if link:
+                item.type=tarfile.SYMTYPE
+                item.linkname="/outside"
+            archive.addfile(item)
+        rejected(lambda:validate_archive(path,{}))
 print("window transitions and snapshot checks passed")
 
 # A restart between patch and delete leaves the old running floor in place.
