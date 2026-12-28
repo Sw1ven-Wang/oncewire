@@ -29,7 +29,12 @@ def record(**data):
         print(json.dumps(dict(at=round(time.time()*1000),**data),separators=(",",":")),file=f)
 
 def dc(*args):
-    return sp.check_output([*base,*args],env=env,stderr=sp.DEVNULL,text=True,timeout=130).strip()
+    try:
+        return sp.check_output([*base,*args],env=env,stderr=sp.STDOUT,text=True,timeout=130).strip()
+    except (sp.CalledProcessError,sp.TimeoutExpired) as error:
+        output=error.output or ""
+        print(output.decode(errors="replace") if isinstance(output,bytes) else output,file=sys.stderr)
+        raise
 
 def sample():
     for name in names+["db"]:
@@ -109,6 +114,10 @@ def matrix():
     run("UNN","next-bridge")
     run("UUU","next-next")
     run("XNN","incompatible",True)
+
+# Bind mounts must be readable by the non-root image even after a 077 checkout.
+for path in Path("deploy").glob("*.conf"):
+    path.chmod(path.stat().st_mode | 0o444)
 
 with tempfile.TemporaryDirectory(dir=lab.STATE) as tmp:
     overlay=Path(tmp)/"local.json"
