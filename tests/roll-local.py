@@ -65,7 +65,7 @@ def configure(layout,expected="111",floors="111",bench=False):
         time.sleep(.3)
     else:
         raise RuntimeError("lease or readiness mismatch: "+layout+" "+mask)
-    if layout.count("L")==2:
+    if layout.count("L")>=2:
         time.sleep(4)  # Legacy nodes do not export ring status.
     builds=[lab.run("curl","-sf","http://127.0.0.1:"+str(6571+i)+"/build-id.txt") for i in range(3)]
     assert all("im-"+images[k].split("recovery-")[-1]==v for k,v in zip(layout,builds))
@@ -82,6 +82,20 @@ def migrate():
     dc("stop",*names)
     env["IMAGE"]=images["U"]
     dc("run","--rm","--no-deps","-T","init","--upgrade")
+
+def benchmark():
+    # Use the same committed data and principals on both sides. The old
+    # process requires the marker 119. Move it only with all writers down.
+    migrate()
+    for round in range(1,5):
+        for key,version in (("L",119),("U",120)):
+            dc("stop",*names)
+            dc("exec","-T","db","sh","-ec",
+               'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql tinode -e \'UPDATE kvmeta SET value="'+
+               str(version)+'" WHERE `key`="version"\'')
+            configure(key*3,floors="")
+            sp.run(["node","bench/rolling.mjs",images[key],str(round)],env=env,check=True)
+            sample()
 
 def matrix():
     run("LNN","legacy-bridge",True)
@@ -101,7 +115,16 @@ with tempfile.TemporaryDirectory(dir=lab.STATE) as tmp:
     try:
         dc("up","-d","--wait","db")
         dc("run","--rm","--no-deps","-T","init","--reset=false")
-        matrix()
+        if sys.argv[1:]==["bench"]:
+            cfg=json.loads(Path("deploy/tinode-cluster.conf").read_text())
+            cfg["limits"]["user_msg_rate"]=0
+            path=Path(tmp)/"rate.conf"
+            path.write_text(json.dumps(cfg))
+            path.chmod(0o644)
+            env["CONF"]=str(path)
+            benchmark()
+        else:
+            matrix()
     finally:
         record(bytesPeak=memory,end=time.time())
         dc("down","-v","--remove-orphans")
