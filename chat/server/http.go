@@ -115,9 +115,7 @@ Loop:
 			if l := globals.lifecycle; l != nil && l.drain {
 				l.drainAccess(server, globals.sessionStore)
 				watchdog = l.drainMaster(globals.sessionStore)
-				globals.shuttingDown.Store(true)
 			} else {
-				globals.shuttingDown.Store(true)
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				if err := server.Shutdown(ctx); err != nil {
 					logs.Err.Println("HTTP server failed to terminate gracefully", err)
@@ -140,7 +138,9 @@ Loop:
 				globals.grpcServer.Stop()
 			}
 
-			// Shutdown the hub. The hub will shutdown topics.
+			// Other nodes still need this master while local HTTP drains. With
+			// explicit draining, drainMaster already closed admission earlier.
+			globals.shuttingDown.Store(true)
 			hubdone := make(chan bool)
 			globals.hub.shutdown <- hubdone
 
