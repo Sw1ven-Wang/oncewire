@@ -38,7 +38,7 @@ export default class MessageWindow extends React.Component {
   // A render can land after the panel has scrolled but before its scroll event.
   // Adopt the new position first, or commit() would pull the reader back.
   getSnapshotBeforeUpdate() {
-    if (this.panel && !this.target && this.panel.scrollTop !== this.top) {
+    if (this.panel && !this.target && this.panel.scrollTop !== this.top && !this.resized()) {
       // A long drag can put every mounted row outside the viewport.
       // Leave scrollTop untouched until scroll() locates the new range.
       if (!this.track()) this.anchor = null;
@@ -151,8 +151,18 @@ export default class MessageWindow extends React.Component {
     return this.capture();
   }
 
+  // After a change of width the rows have moved, but the observer has not run yet.
+  // The anchor is still the right one: do not replace it with the row that got there.
+  resized() {
+    return this.anchor && this.width !== this.panel.clientWidth;
+  }
+
   scroll = event => {
     const {panel, layout, range} = this;
+    if (this.resized()) {
+      this.adjust();
+      return;
+    }
     const found = this.track();
     this.props.onScroll?.(event);
     if (!layout || this.target) return;
@@ -200,6 +210,7 @@ export default class MessageWindow extends React.Component {
     const {panel, layout, range, target} = this;
     const list = this.root.current;
     if (!list || !panel) return;
+    this.width = panel.clientWidth;
     if (layout) {
       const children = list.children;
       for (let i = range.start; i < range.end; i++) {

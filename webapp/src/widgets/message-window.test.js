@@ -64,3 +64,17 @@ test('a redraw before a long scrollbar seek cannot pull the reader back across a
   list.adjust();
   expect(list.panel.scrollTop).toBe(45500);
 });
+
+test('a scroll event that arrives after a change of width keeps the anchor', () => {
+  let top = 10;
+  const list = mount({scrollTop: 500, scrollHeight: 3000, clientWidth: 700}, {
+    dataset: {seq: '50'}, getBoundingClientRect: () => ({top, bottom: top + 70})
+  });
+  list.following = false;
+  list.adjust();
+  // Rows above became taller and pushed the anchor down.
+  list.panel.clientWidth = 400;
+  top = 90;
+  list.scroll();
+  expect(list.panel.scrollTop).toBe(580);
+});

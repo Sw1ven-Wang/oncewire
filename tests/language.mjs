@@ -52,7 +52,7 @@ async function login(page) {
 
 // 收集可见文字和无障碍标签中的中文。语言名称本身、会话名、消息正文、用户资料除外。
 const leftovers = page => page.evaluate(() => {
-  const skip = '.language-select, .message-content, #topic-title, .contact-box .text-box > div:first-child, .contact-comment, .large.ellipsized';
+  const skip = '.language-select, .lettertile, .message-content, #topic-title, .contact-box .text-box > div:first-child, .contact-comment, .large.ellipsized';
   const found = [], chinese = /[\u4e00-\u9fff]/;
   for (const el of document.querySelectorAll('body *')) {
     if (el.closest(skip) || !el.checkVisibility()) continue;
