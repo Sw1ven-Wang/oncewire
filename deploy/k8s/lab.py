@@ -15,6 +15,9 @@ CFG = STATE / "kubeconfig"
 NAME = "im-dev-recovery"
 NODE = NAME + "-control-plane"
 NS = "im-dev"
+BRIDGE = "054cbb9"
+LEGACY = "aa95478"
+SLOTS = tuple(f"tinode-{n}" for n in range(3))
 STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
 os.umask(0o077)
 os.environ.update(KUBECONFIG=str(CFG), KIND_EXPERIMENTAL_PROVIDER="docker",
@@ -126,12 +129,22 @@ def pipe(producer, consumer):
             raise SystemExit("image pipeline failed")
 
 
+def release(mode):
+    if mode in ("bridge", "bridge-all"):
+        return BRIDGE
+    if mode == "legacy":
+        return LEGACY
+    if mode == "base":
+        return "05d8853"
+    return run("git", "log", "-1", "--format=%h", "--", "chat", "webapp",
+               "deploy/Dockerfile", ".dockerignore")
+
+
 def build(mode):
-    rev = run("git", "rev-parse", "--short", "05d8853" if mode == "base" else
-              run("git", "log", "-1", "--format=%H", "--", "chat", "webapp",
-                  "deploy/Dockerfile", ".dockerignore"))
-    flags = "mysql faultinject" if mode == "all" else "mysql"
-    stamp = "im-" + rev + ("-fault" if mode == "all" else "")
+    rev = release(mode)
+    fixture = mode in ("all", "bridge-all")
+    flags = "mysql faultinject" if fixture else "mysql incompatible" if mode == "incompatible" else "mysql"
+    stamp = "im-" + rev + ("-fault" if fixture else "-bad" if mode == "incompatible" else "")
     image = "im-dev:recovery-" + stamp[3:]
     if not present(image):
         pipe(["git", "archive", rev, "chat", "webapp", "deploy/Dockerfile", ".dockerignore"],
@@ -150,8 +163,24 @@ def load(image):
              ctr + ["import", "--platform=linux/amd64", "--digests", "-"])
 
 
+def address(slot, peer):
+    return ("" if peer == slot else peer + "-0.rpc.im-dev.svc.cluster.local") + ":12000"
+
+
 def settings():
-    if kube("get", "secret", "settings", "--ignore-not-found", "-o", "name"):
+    old = kube("get", "secret", "settings", "--ignore-not-found", "-o", "json")
+    if old:
+        # Retain the original credentials and logical node names across the
+        # one-time, offline change from the former three-replica StatefulSet.
+        import base64
+        secret = json.loads(old)
+        for slot in SLOTS:
+            key = slot + ".conf"
+            cfg = json.loads(base64.b64decode(secret["data"][key]))
+            for peer in cfg["cluster_config"]["nodes"]:
+                peer["addr"] = address(slot, peer["name"])
+            secret["data"][key] = base64.b64encode(json.dumps(cfg).encode()).decode()
+        kube("replace", "-f", "-", data=json.dumps(secret), stderr=sp.DEVNULL)
         return
     password = secrets.token_hex(24)
     files = {"db-password": password}
@@ -161,20 +190,20 @@ def settings():
         cfg["store_config"]["adapters"]["mysql"]["Passwd"] = password
         for peer in cfg.get("cluster_config", {}).get("nodes", []):
             # Bind all interfaces inside this Pod. Only peers need DNS.
-            host = "" if name == peer["name"] else peer["name"] + ".rpc.im-dev.svc.cluster.local"
-            peer["addr"] = host + ":12000"
+            peer["addr"] = address(name, peer["name"])
         files[name + ".conf"] = json.dumps(cfg)
     kube("create", "-f", "-", data=json.dumps(dict(apiVersion="v1", kind="Secret",
          metadata={"name": "settings"}, stringData=files)), stderr=sp.DEVNULL)
 
 
-def apply(name, image, tcp=False):
+def apply(name, image, tcp=False, floor=""):
     content = (HERE / (name + ".yaml")).read_text().replace("__IMAGE__", image)
     if tcp:
         for path in ("startup", "ready", "live"):
             content = content.replace("httpGet: {path: /" + path + ", port: internal}",
                                       "tcpSocket: {port: http}")
-    kube("apply", "-f", "-", data=content)
+    for slot in SLOTS if name == "chat" else ("",):
+        kube("apply", "-f", "-", data=content.replace("__SLOT__", slot).replace("__FLOOR__", floor))
 
 
 def config(name, data):
@@ -183,16 +212,21 @@ def config(name, data):
 
 
 def stop():
-    for obj, app in (("deployment/gateway", "gateway"), ("statefulset/tinode", "tinode")):
-        if kube("get", obj, "--ignore-not-found", "-o", "name"):
-            kube("scale", obj, "--replicas=0")
-            kube("wait", "pod", "-l", "app=" + app, "--for=delete", "--timeout=70s")
+    for obj, app in (("deployment/gateway", "gateway"), ("statefulset", "tinode")):
+        targets = [obj] if app == "gateway" else ["statefulset/" + s for s in (*SLOTS, "tinode")]
+        existing = kube("get", *targets, "--ignore-not-found", "-o", "name").splitlines()
+        if existing:
+            kube("scale", *existing, "--replicas=0")
+            if kube("get","pod","-l","app="+app,"-o","name"):
+                kube("wait", "pod", "-l", "app=" + app, "--for=delete", "--timeout=70s")
+    kube("delete", "statefulset/tinode", "--ignore-not-found")
 
 
 def deploy(mode):
-    if mode not in ("normal", "base", "off", "control", "all", "trace"):
+    if mode not in ("normal", "base", "off", "control", "all", "trace", "legacy", "bridge", "bridge-all", "next"):
         raise SystemExit("unknown profile")
     room()
+    rolling = mode in ("bridge", "bridge-all", "next")
     image, stamp = build(mode)
     for item in ("mysql:8.4", "nginx:1.28-alpine", image):
         load(item)
@@ -205,11 +239,11 @@ def deploy(mode):
         apply("init", image)
     kube("wait", "--for=condition=complete", "job/init-db", "--timeout=100s")
     switches = {"ONCEWIRE_DRAIN": "0" if mode in ("off", "base") else "1",
-                "ONCEWIRE_PROBES": "1" if mode in ("normal", "all", "trace") else "0"}
-    if mode == "trace":
+                "ONCEWIRE_PROBES": "1" if rolling or mode in ("normal", "all", "trace", "legacy") else "0"}
+    if mode == "trace" or rolling:
         switches["ONCEWIRE_RECOVERY_TRACE"] = "1"
     optional = ["pod/notify", "pod/receiver", "pod/redis", "pod/kafka"]
-    if mode == "all":
+    if mode in ("all", "bridge-all"):
         if room() < 3000:
             raise SystemExit("need 3000 MiB for Redis and Kafka smoke test")
         for item in ("redis:7.4.12-alpine", "apache/kafka:4.1.2"):
@@ -218,13 +252,14 @@ def deploy(mode):
                         ONCEWIRE_NOTIFY_MODE="kafka", ONCEWIRE_NOTIFY_BROKERS="kafka:9092",
                         ONCEWIRE_NOTIFY_TEST_URL="http://receiver:6062")
     config("switches", switches)
-    if mode == "all":
+    if mode in ("all", "bridge-all"):
         apply("optional", image)
         kube("wait", "--for=condition=ready", *optional, "--timeout=90s")
     elif kube("get", "pod/kafka", "--ignore-not-found", "-o", "name"):
         kube("delete", *optional, "--ignore-not-found")
     config("gateway", {"nginx.conf": (HERE / "nginx.conf").read_text()})
-    apply("chat", image, switches["ONCEWIRE_PROBES"] == "0")
+    apply("discovery", image)
+    apply("chat", image, switches["ONCEWIRE_PROBES"] == "0", "1" if rolling else "")
     apply("gateway", image)
     kube("rollout", "status", "deployment/gateway", "--timeout=80s")
     (STATE / "profile").write_text(mode + " " + stamp)
@@ -234,7 +269,7 @@ def deploy(mode):
 def check():
     mode, stamp = (STATE / "profile").read_text().split()
     for i in range(3):
-        kube("wait", "--for=condition=ready", f"pod/tinode-{i}", "--timeout=100s")
+        kube("wait", "--for=condition=ready", f"pod/tinode-{i}-0", "--timeout=100s")
         if run("curl", "-fsS", "--retry", "8", "--retry-all-errors", "--max-time", "3",
                "-b", f"im_start={i}", "http://127.0.0.1:6551/build-id.txt") != stamp:
             raise SystemExit("unexpected build at gateway")
@@ -246,7 +281,7 @@ def backup():
     # Quiesce writers before exporting either half. Leave the lab stopped.
     mode, stamp = (STATE / "profile").read_text().split()
     stop()
-    if mode == "all":
+    if mode in ("all", "bridge-all"):
         kube("delete", "pod/notify", "--ignore-not-found")
     out = STATE / ("snapshot-" + str(time.time_ns()))
     out.mkdir()
@@ -262,7 +297,7 @@ def backup():
         db = ["exec", "db-0", "--", "sh", "-ec"]
         auth = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" '
         version = kube(*db, auth + "mysql -N -B tinode -e 'SELECT value FROM kvmeta WHERE \x60key\x60=\"version\"'")
-        if version != "119":
+        if version not in ("119", "120"):
             raise SystemExit("unexpected schema")
         (out / "version").write_text(version + "\n")
         for file, command in (("tinode.sql", [*db, auth + "mysqldump --single-transaction --databases tinode"]),
@@ -295,7 +330,7 @@ def quick():
 
 def main(args):
     if not args:
-        raise SystemExit("use run | create | deploy [normal|base|control|off|all|trace] | check | quick | backup | clean")
+        raise SystemExit("use run | create | deploy [normal|base|control|off|all|trace|legacy|bridge|bridge-all|next] | check | quick | backup | clean")
     if args == ["run"]:
         if OWNER.exists() or IMAGES.exists():
             raise SystemExit("run requires a fresh lab")

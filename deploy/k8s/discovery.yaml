@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata: {name: rpc}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: tinode}
+  ports: [{name: rpc, port: 12000}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: tinode}
+spec:
+  minAvailable: 2
+  selector: {matchLabels: {app: tinode}}

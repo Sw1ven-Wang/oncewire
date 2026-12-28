@@ -27,7 +27,7 @@ export async function combined(result) {
       return row==='1\t1\t1' && result.deliveries>0;
     },30000,'notified');
     result.redis = [0,1,2].map(i => {
-      const text = kube(['exec','tinode-'+i,'--','wget','-qO-','http://127.0.0.1:6061/metrics']);
+      const text = kube(['exec','tinode-'+i+'-0','--','wget','-qO-','http://127.0.0.1:6061/metrics']);
       requireOK(/^tinode_rate_redis 1$/m.test(text),'redis');
       return +text.match(/^tinode_rate_redis_seconds_count (\d+)$/m)?.[1];
     });

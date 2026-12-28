@@ -53,8 +53,9 @@ def inject(identity, action):
       db-0:STOP|db-0:CONT)
         case "$args" in "mysqld --innodb-buffer-pool-size=128M "*) ;; *) exit 3;; esac
         kill -"$5" "$1";;
-      tinode-[012]:*)
-        test "$args" = "./tinode --config=/etc/tinode/$4.conf --static_data=/opt/tinode/static --cluster_self=$4 "
+      tinode-[012]-0:*)
+        slot=${4%-0}
+        test "$args" = "./tinode --config=/etc/tinode/$slot.conf --static_data=/opt/tinode/static --cluster_self=$slot "
         case "$5" in
           KILL|TERM) date +%s%3N; kill -"$5" "$1";;
           -I|-D)
@@ -107,7 +108,7 @@ def check_exit(identity):
 def trace(start):
     # Parse just the structured markers. Keep all other log content in the Pod.
     for i in range(3):
-        lines = kube("logs", f"tinode-{i}", "--timestamps", "--since=110s").splitlines()
+        lines = kube("logs", f"tinode-{i}-0", "--timestamps", "--since=110s").splitlines()
         for line in lines:
             at = epoch(line.split()[0])
             if at < start:
@@ -138,9 +139,9 @@ def main(mode, target):
     same = mode.startswith("same") or mode == "kill"
     crash = mode.endswith("kill")
     replace = absent or mode.startswith("new") or mode == "delete"
-    name = "db-0" if mode == "db" else "tinode-" + target
+    name = "db-0" if mode == "db" else "tinode-" + target + "-0"
     before = pods()
-    if not all(ready(before[n]) for n in ("db-0", "tinode-0", "tinode-1", "tinode-2")):
+    if not all(ready(before[n]) for n in ("db-0", "tinode-0-0", "tinode-1-0", "tinode-2-0")):
         raise SystemExit("cluster not ready")
     old = before[name]
     identity = guard(old)
@@ -189,7 +190,7 @@ def main(mode, target):
             s = state(p)
             ip = p.get("status", {}).get("podIP")
             changed = p.get("metadata", {}).get("uid", old["metadata"]["uid"]) != old["metadata"]["uid"]
-            mask = "".join("1" if ready(current.get("tinode-" + str(i), {})) else "0" for i in range(3))
+            mask = "".join("1" if ready(current.get("tinode-" + str(i) + "-0", {})) else "0" for i in range(3))
             emit(event="sample", at=round(time.time()*1000), ready=mask, ip=ip, restarts=s.get("restartCount"))
             if cordoned and changed and select.select([sys.stdin], [], [], 0)[0]:
                 if sys.stdin.readline().strip() != "recovered" or ip or p["spec"].get("nodeName"):
@@ -199,11 +200,11 @@ def main(mode, target):
                 cordoned = False
             if (same or replace) and (changed or s.get("restartCount")==1) and ip and len(peers) < 2:
                 for i in range(3):
-                    peer = "tinode-" + str(i)
+                    peer = "tinode-" + str(i) + "-0"
                     if peer == name or peer in peers:
                         continue
                     lines = kube("logs", peer, "--timestamps", "--since=110s").splitlines()
-                    matches = [epoch(x.split()[0]) for x in lines if "cluster: connected to " + name + " " in x]
+                    matches = [epoch(x.split()[0]) for x in lines if "cluster: connected to " + name[:-2] + " " in x]
                     if matches and matches[-1] > start:
                         peers[peer] = min(x for x in matches if x > start) - start
             hit = (changed if replace else not changed and s.get("restartCount") == 1
