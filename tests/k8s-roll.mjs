@@ -243,6 +243,8 @@ try{
   requireOK(await ensure(),'join');
   await marks();
   switch(scenario){
+  case 'partial':
+    await stage(scenario,r=>invoke('python3',['-B','tests/roll-fault.py','partial',f.topic],r.events));break;
   case 'legacy':case 'window':
     await stage(scenario,r=>inject(scenario,r.events));break;
   case 'incompatible':

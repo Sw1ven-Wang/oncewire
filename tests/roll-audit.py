@@ -6,7 +6,7 @@ import sys
 path=Path(sys.argv[1] if len(sys.argv)>1 else "reports/evidence/rolling/steps.jsonl")
 cases={"up":"升级","down":"回退","mixed":"混跑","combined":"通知限流","raise":"提高 F",
        "lower":"降低 F","window":"窗口拦截","legacy":"旧版误入",
-       "incompatible":"最低版本不符","unready":"未就绪"}
+       "incompatible":"最低版本不符","unready":"未就绪","partial":"部分连通"}
 actions={"install":"替换","undo":"反向","replace":"误换"}
 print("""# 浏览器逐步对账
 
@@ -36,6 +36,10 @@ for r in sorted(map(json.loads,path.read_text().splitlines()),key=lambda r:r["st
     last[key]=(r["baseline"],n)
     change=next((e for e in r["events"] if e.get("event") in actions),None)
     action="停留" if not change else actions[change["event"]]+" "+str(change.get("step",change.get("slot")))
+    if r["scenario"]=="partial":
+        action="跨窗口"
+        samples=[e for e in r["events"] if e.get("event")=="partial"]
+        assert len(samples)==22 and max(e["claims"] for e in samples)<=1
     assert all(b is not None for a,b in r["refusedWindows"])
     assert sum(b-a for a,b in r["refusedWindows"])==r["unwritableMs"]
     fields=(label,action,r["ms"],newly,r["rejected"],len(r["unanswered"]),r["unwritableMs"],r["maxGap"],sql["unknown"],r["unrecovered"])

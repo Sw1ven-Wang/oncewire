@@ -83,7 +83,53 @@ def manual_swap(target,tag,floor,reason):
     emit("recovered",slot=target)
 
 
-if mode in ("legacy","window"):
+def partial_graph(topic):
+    # Deliberately bypass release sequencing to test two overlapping
+    # windows. The middle peer can reach both ends, the ends cannot link.
+    import re
+    need(re.fullmatch(r"grp[A-Za-z0-9_-]+",topic),"invalid topic")
+    spec=[("im-"+roll.NEXT,1)]*3
+    need(schema()==120 and roll.healthy(inventory(),spec),"expected all protocol 2 at floor 1")
+
+    def change(i,target,wait=True):
+        before=inventory()
+        spec[i]=target
+        roll.replace(i,before[i],target)
+        if wait:
+            roll.observe(i,before,spec)
+
+    change(0,("im-"+lab.BRIDGE,1))
+    change(2,("im-"+roll.NEXT,2),False)
+    deadline=time.monotonic()+40
+    seen=0
+    expected=[1,0,1,2,0,2]
+    while time.monotonic()<deadline and seen<22:
+        try:
+            views=[view(i,topic) for i in range(3)]
+        except sp.CalledProcessError:
+            time.sleep(.25)
+            continue
+        edges=[v["Peers"][s] for i,v in enumerate(views) for j,s in enumerate(SLOTS) if i!=j]
+        wires=[p["Wire"] for p in edges]
+        if wires!=expected or not all(edges[i]["Refusal"]=="window" for i in (1,4)):
+            time.sleep(.25)
+            continue
+        writable=[v["Writable"] for v in views]
+        owners=[v["Owner"] for v in views]
+        claims=sum(w and o==s for w,o,s in zip(writable,owners,SLOTS))
+        emit("partial",wires=wires,owners=owners,writable=writable,
+             rings=[v["Ring"] for v in views],claims=claims)
+        need(claims<=1,"overlapping owners")
+        seen+=1
+        time.sleep(.25)
+    change(2,("im-"+roll.NEXT,1))
+    change(0,("im-"+roll.NEXT,1))
+    need(seen==22,"partial graph did not form")
+
+
+if mode=="partial":
+    partial_graph(sys.argv[2])
+elif mode in ("legacy","window"):
     legacy=mode=="legacy"
     need(schema()==(119 if legacy else 120),"wrong schema for exclusion")
     manual_swap(0,"im-dev:recovery-"+(lab.LEGACY if legacy else lab.BRIDGE),1,
