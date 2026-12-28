@@ -181,13 +181,20 @@ export async function paints(u) {
 
 export async function verifyDOM(u, ledger, n, timeout) {
   const untilAt = now() + timeout;
+  let direction = -1;
   for (;;) {
     await paints(u);
     if (u.paints.size >= n || now() >= untilAt) break;
     const older = u.page.getByTestId('load-older');
     if (await older.isVisible()) await older.click({timeout: 500}).catch(() => {});
-    await u.page.locator('#messages-panel').evaluate(panel => { panel.scrollTop = 0; }).catch(() => {});
-    await sleep(180);
+    // Jumping directly to the first row skips virtualized rows in the middle.
+    direction = await u.page.locator('#messages-panel').evaluate((panel,dir) => {
+      if (panel.scrollTop <= 1) dir = 1;
+      if (panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 1) dir = -1;
+      panel.scrollTop += dir * Math.floor(.8 * panel.clientHeight);
+      return dir;
+    },direction);
+    await sleep(80);
   }
   let bad = 0;
   for (const [seq, row] of u.paints) {

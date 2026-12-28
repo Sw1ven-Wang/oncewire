@@ -226,11 +226,21 @@ async function experiment(browser, kind, round, shared, target) {
     }
     const history = async () => {
       const marker = users[0].ack.find(m => m.at>=cut);
+      const seqs = new Set();
+      let before = r.sql.rows + 1;
+      r.readback = [];
       await until(async () => {
         try {
           if (!await speaker.join()) return false;
-          const got = await speaker.c.history(f.topic);
-          const seqs = new Set(got.filter(m => ledger.get(m.head?.[CMID])?.seq === m.seq).map(m => m.seq));
+          while (before > 1 && now() < finish) {
+            const got = await speaker.c.history(f.topic,{before,limit:80});
+            for (const m of got) {
+              if (m.seq < before && ledger.get(m.head?.[CMID])?.seq === m.seq) seqs.add(m.seq);
+            }
+            if (!seqs.has(before-1)) return false;
+            while (seqs.has(before-1)) before--;
+            r.readback.push(seqs.size);
+          }
           return seqs.has(marker.seq) && seqs.size === r.sql.rows;
         } catch {return false;}
       }, finish-now(),'history');
