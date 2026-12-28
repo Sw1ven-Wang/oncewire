@@ -7,6 +7,7 @@ import {base, build, profile, requireOK, browserUser, connect, fixture, send, fa
   now, verifyDOM} from './lib/k8s.mjs';
 import {pagination,transfers} from './lib/k8s-transfer.mjs';
 import {combined} from './lib/k8s-optional.mjs';
+import {steps} from './lib/k8s-steps.mjs';
 
 const path = process.env.EVIDENCE || '.run/k8s/recovery.jsonl';
 const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {encoding:'utf8'}).trim();
@@ -203,7 +204,7 @@ async function experiment(browser, kind, round, shared, target) {
       cut = await until(() => {
         if (['db','cut'].includes(mode)) return event('restore');
         if (access && !shared) return users[0].closes.find(([t]) => t>=zero)?.[0];
-        return mode==='kill' ? event('sent') : event('drain: master') || event('Cluster shut down') || event('processGone');
+        return mode.endsWith('kill') ? event('killed') : event('drain: master') || event('Cluster shut down') || event('processGone');
       }, finish-now(),'boundary');
       const markers = users.map(() => contents());
       await Promise.all(users.map((u,i) => send(u, markers[i])));
@@ -239,12 +240,14 @@ async function experiment(browser, kind, round, shared, target) {
       verifyDOM(u,ledger,r.sql.rows,Math.max(1, finish-now()))))]);
     r.dom = dom;
     r.recovery = reportTimings(users,speaker,zero,cut,historyAt);
+    if (mode.startsWith('absent')) pending.release();
     r.faultOK = await pending;
     if (transfer) requireOK((await uploading) && (await reading),'transfer');
     await until(() => pool.restored.length === pool.sockets.length, finish-now(), 'idle-restored');
     summarize(r,users,speaker,pool,zero,cut);
     const checks = rows.filter(e => e.event === 'sample');
     r.peerDrops = checks.filter(e => [...e.ready].some((v,i) => i!==victim && v==='0')).length;
+    if (/^(absent|same|new)/.test(mode)) r.steps = steps(r);
     requireOK(r.faultOK && !r.recovery.lost && !r.sql.unknown && !r.sql.mismatch && !r.sql.duplicates &&
       !r.sql.missing && dom.every(v => !v.bad && !v.duplicates && !v.missing && v.shown===r.sql.rows), 'reconcile');
     if (mode !== 'db') requireOK(!r.peerDrops,'peer-readiness');
@@ -266,6 +269,7 @@ async function experiment(browser, kind, round, shared, target) {
     speaker?.close(); pool?.close();
     extra.forEach(w => w.close());
     if (!shared) await Promise.all(users.map(u => u.ctx.close()));
+    if (mode.startsWith('absent') && !r.recovery?.fence) pending?.release();
     await pending;
     r.duration = now()-started;
     appendFileSync(path,JSON.stringify(r)+'\n');
@@ -292,7 +296,7 @@ try {
         continue;
       }
       const r = await experiment(browser,kind,i);
-      if (kind.startsWith('kill-')) {
+      if (kind.startsWith('kill-') || kind.startsWith('same')) {
         const reset = {sha,profile,build,kind:'reset',round:i,events:[]};
         reset.ok = await fault('delete',kind.endsWith('owner')?2:0,reset.events);
         appendFileSync(path,JSON.stringify(reset)+'\n');

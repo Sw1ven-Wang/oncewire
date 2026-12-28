@@ -65,10 +65,13 @@ export async function fixture() {
 // No protocol content, credential, database identifier or topic name is logged.
 export function fault(mode, node, rows) {
   const proc = spawn('python3', ['-B', 'deploy/k8s/fault.py', mode, String(node)],
-    {stdio: ['ignore', 'pipe', 'pipe']});
+    {stdio: ['pipe', 'pipe', 'pipe']});
   createInterface({input: proc.stdout}).on('line', line => rows.push(JSON.parse(line)));
   proc.stderr.resume();
-  return new Promise(resolve => proc.on('close', code => resolve(code === 0)));
+  proc.stdin.on('error',()=>{});
+  const result = new Promise(resolve => proc.on('close', code => resolve(code === 0)));
+  result.release = () => proc.stdin.end('recovered\n');
+  return result;
 }
 
 export function reconcile(topic, ledger) {
