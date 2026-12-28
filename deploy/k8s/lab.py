@@ -315,14 +315,21 @@ def backup():
         kube("delete", "pod/export", "--ignore-not-found")
 
 
-def quick():
+def quick(rolling=False):
     check()
+    if rolling:
+        mode, _ = (STATE/"profile").read_text().split()
+        if mode not in ("bridge", "next"):
+            raise SystemExit("roll-quick requires bridge or next")
+        run(HERE/"lab.sh","roll","prepare")
+        args = ["tests/k8s-roll.mjs","up" if mode=="bridge" else "down","quick"]
+    else:
+        args = ["tests/k8s-recovery.mjs","delete-access,delete-owner"]
     created = not Path("tests/node_modules").exists()
     try:
         if created:
             run("npm","ci","--prefix","tests","--no-audit","--no-fund")
-        sp.run([sys.executable,"-B",HERE/"observe.py","node","tests/k8s-recovery.mjs",
-                "delete-access,delete-owner"], check=True)
+        sp.run([sys.executable,"-B",HERE/"observe.py","node",*args], check=True)
     finally:
         if created and Path("tests/node_modules").exists():
             shutil.rmtree("tests/node_modules")
@@ -330,7 +337,7 @@ def quick():
 
 def main(args):
     if not args:
-        raise SystemExit("use run | create | deploy [normal|base|control|off|all|trace|legacy|bridge|bridge-all|next] | check | quick | backup | clean")
+        raise SystemExit("use run | create | deploy [normal|base|control|off|all|trace|legacy|bridge|bridge-all|next] | check | quick | roll-quick | backup | clean")
     if args == ["run"]:
         if OWNER.exists() or IMAGES.exists():
             raise SystemExit("run requires a fresh lab")
@@ -352,8 +359,8 @@ def main(args):
             deploy(args[1] if len(args) > 1 else "normal")
         elif args == ["check"]:
             check()
-        elif args == ["quick"]:
-            quick()
+        elif args in (["quick"], ["roll-quick"]):
+            quick(args==["roll-quick"])
         elif args == ["backup"]:
             backup()
         else:

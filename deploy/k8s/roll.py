@@ -201,6 +201,21 @@ def migrate(stamp):
     emit("migration-complete")
 
 
+def expand_offline():
+    # Stop and back up explicitly before entering this path. A live cluster
+    # can only expand via the gated bridge rollout.
+    need(not kube("get","pod","-l","app in (tinode,gateway)","-o","name") and
+         not kube("get","pod/notify","--ignore-not-found","-o","name"),"stop writers with lab.sh backup first")
+    need(schema()==119, "expected schema 119")
+    mode,_=(STATE/"profile").read_text().split()
+    target="im-"+NEXT+("-fault" if mode in ("all","bridge-all") else "")
+    digest(target)
+    snapshots=sorted(STATE.glob("snapshot-*/SHA256SUMS"))
+    need(snapshots and (snapshots[-1].parent/"version").read_text().strip()=="119","missing offline snapshot")
+    lab.run("sha256sum","-c","SHA256SUMS",cwd=snapshots[-1].parent)
+    migrate(target)
+
+
 def inventory():
     names = ["statefulset/"+s for s in SLOTS] + ["pod/"+s for s in PODS]
     items = json.loads(kube("get", *names, "--ignore-not-found", "-o", "json"))["items"]
@@ -474,11 +489,13 @@ def main(args):
             prepare()
         elif cmd=="backup":
             backup()
+        elif cmd=="expand-offline":
+            expand_offline()
         elif cmd in ("resume","rollback","up","down","raise","lower"):
             state=journal() if cmd in ("resume","rollback") else begin(cmd)
             advance(state,cmd=="rollback","--step" in args)
         else:
-            raise Stop("use prepare, status, backup, up, down, raise, lower, resume or rollback")
+            raise Stop("use prepare, status, backup, expand-offline, up, down, raise, lower, resume or rollback")
 
 
 if __name__=="__main__":

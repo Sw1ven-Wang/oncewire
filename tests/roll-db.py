@@ -10,7 +10,7 @@ import time
 sys.path.insert(0,str(Path("deploy/k8s")))
 import fault
 import lab
-from roll import backup, digest, emit, inventory, healthy, image, kube, migrate, need, schema, sql, start_migration, NEXT, DB, AUTH
+from roll import expand_offline, backup, digest, emit, inventory, healthy, image, kube, migrate, need, schema, sql, start_migration, NEXT, DB, AUTH
 
 lab.verify()
 bridge="im-"+lab.BRIDGE
@@ -99,7 +99,7 @@ def legacy():
     data("legacy")
     after=summary()
     lab.backup()
-    migrate(new)
+    expand_offline()
     lab.deploy("next")
     need(after==summary(),"second expansion changed rows")
     data("verify")
