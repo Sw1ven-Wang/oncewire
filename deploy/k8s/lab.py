@@ -322,6 +322,7 @@ def quick(rolling=False):
         if mode not in ("bridge", "next"):
             raise SystemExit("roll-quick requires bridge or next")
         run(HERE/"lab.sh","roll","prepare")
+        os.environ.setdefault("EVIDENCE",str(STATE/"rolling.jsonl"))
         args = ["tests/k8s-roll.mjs","up" if mode=="bridge" else "down","quick"]
     else:
         args = ["tests/k8s-recovery.mjs","delete-access,delete-owner"]
