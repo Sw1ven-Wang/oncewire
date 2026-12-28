@@ -17,4 +17,5 @@ scripts/lab.sh mod restore "$snap" >>"$log" 2>&1
 scripts/lab.sh mod up >>"$log" 2>&1
 node tests/m6-upgrade-data.mjs check
 node tests/m6-upgrade-data.mjs new
+if [[ ${REPLAY_CHUNKS:-} == 1 ]]; then node tests/roll-chunks.mjs replay; fi
 date -u
