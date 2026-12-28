@@ -20,8 +20,24 @@ const invoke=(command,args,events)=>new Promise((resolve,reject)=>{
   createInterface({input:child.stdout}).on('line',l=>{
     try {events.push(JSON.parse(l));}catch{events.push({event:'unparsed'});}
   });
-  child.stderr.resume();
-  child.on('close',code=>code?reject(Error('controller')):resolve());
+  // roll.Stop carries fixed diagnostics. Other exceptions can quote the
+  // entire command (including a topic), so retain only type and source line.
+  let reason,location;
+  createInterface({input:child.stderr}).on('line',line=>{
+    const frame=line.match(/File "(?:.*\/)?(roll-fault|roll|lab)\.py", line (\d+)/);
+    const stop=line.match(/^roll\.Stop: ([a-z0-9 ]{1,100})$/);
+    const exception=line.match(/^(?:\w+\.)*(\w+(?:Error|Exception|Expired)|Stop):/);
+    if(frame)location=frame[1]+'.py:'+frame[2];
+    if(exception)reason=stop?.[1]||exception[1];
+  });
+  child.on('error',e=>{reason=e.code;});
+  child.on('close',(code,signal)=>{
+    if(code===0)return resolve();
+    reason??=events.findLast(e=>e.event==='stopped')?.reason||signal||'nonzero exit';
+    events.push({event:'controller-failure',code,reason,location});
+    console.error('controller failed',code,reason,location||'');
+    reject(Error('controller'));
+  });
 });
 const roll=(action,events)=>invoke('deploy/k8s/lab.sh',['roll',action,'--step'],events);
 const inject=(action,events)=>invoke('python3',['-B','tests/roll-fault.py',action],events);
